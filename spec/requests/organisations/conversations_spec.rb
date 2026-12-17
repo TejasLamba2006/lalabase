@@ -905,6 +905,34 @@ RSpec.describe 'Conversations of an organisation', :ci_guard, type: :request do
       expect(frame.at_css('[data-section-crumb]')).to be_nil
     end
 
+    # A conversation opened in the lane focuses its reply field (focus-on-open, never
+    # the autofocus attribute Turbo would follow whatever holds the focus); the
+    # participants panel, a field locked for somebody alone and the phone's page
+    # do not.
+    it 'asks for the focus of the reply field only for a conversation just opened in the lane' do
+      reply_mount = lambda do
+        field = Nokogiri::HTML(response.body).at_css('textarea#conversation_reply')
+        expect(field['autofocus']).to be_nil
+        field['data-controller'].to_s.split
+      end
+
+      sign_in ben
+      frame_answer
+      expect(reply_mount.call).to eq(['focus-on-open'])
+
+      frame_answer(people: 1)
+      expect(Nokogiri::HTML(response.body).at_css('[data-conversation-people-panel]')).to be_present
+      expect(reply_mount.call).to be_empty
+
+      get organisation_conversation_path(organisation, conversation, viewport: 'mobile')
+      expect(reply_mount.call).to be_empty
+
+      Membership.where(user_id: ada.id, organisation_id: organisation.id).update_all(active: false)
+      frame_answer
+      expect(Nokogiri::HTML(response.body).at_css('#conversation_composer fieldset')['disabled']).to be_present
+      expect(reply_mount.call).to be_empty
+    end
+
     it 'takes the frame id from no parameter' do
       sign_in ben
       frame_answer(frame_id: 'people_results')

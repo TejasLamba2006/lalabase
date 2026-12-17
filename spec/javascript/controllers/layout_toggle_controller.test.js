@@ -599,57 +599,80 @@ test('an answer for a lane that clears on close is cleared again, not left behin
 // A conversation focuses its reply field as it opens in the lane. Shut, the lane
 // hides that field: the focus goes back to the row that opened it, so a keyboard
 // goes on from there and not from the top of the page.
-function laneWithFocus({ active, row, insideLane = true }) {
+const ROW_SELECTOR = '.selected-row[data-conversation-open]'
+
+// A row of a page, found by its mark as the browser finds it: once the shut takes
+// the mark off, the selector finds nothing.
+function markedRow({ tag = 'a', tabindex = false } = {}) {
+  const steps = []
+  const row = {
+    steps,
+    marked: true,
+    matches: selector => selector.split(',').map(part => part.trim())
+      .some(part => part === (tag === 'a' ? 'a[href]' : tag) || (tabindex && part === '[tabindex]')),
+    focus: () => steps.push('focus'),
+    classList: { remove: () => { row.marked = false; steps.push('unmark') } }
+  }
+  return row
+}
+
+function laneWithFocus({ active, row, insideLane = true, selector = ROW_SELECTOR }) {
   const frame = { id: 'ticket_pane', hasAttribute: () => false, contains: (element) => insideLane && element === active }
   const page = {
     activeElement: active,
     getElementById: id => id === frame.id ? frame : null,
-    querySelector: selector => selector === '.selected-row[data-conversation-open]' ? row : null,
-    querySelectorAll: () => []
+    // As the browser: an empty selector is no selector.
+    querySelector: wanted => {
+      if (!wanted) throw new SyntaxError('empty selector')
+      return wanted === ROW_SELECTOR && row?.marked ? row : null
+    },
+    querySelectorAll: wanted => wanted.includes('.selected-row') && row?.marked ? [row] : []
   }
   const window = { location: { href: 'http://lalabase.test/conversations?conversation=C' }, history: { pushState: () => {} } }
   const controller = controllerWith(page, { window, groups: { selection: ['conversation'], preview: [], form: [] } })
   controller.detailFrameIdValue = 'ticket_pane'
-  controller.selectedRowSelectorValue = '.selected-row[data-conversation-open]'
+  controller.selectedRowSelectorValue = selector
   controller.layoutState = { content: true }
-  controller.updateLayout = () => {}
+  controller.updateLayout = () => row?.steps.push('layout')
   return controller
 }
 
-function focusableRow(selectorTakesFocus = true) {
-  const row = { focused: 0, matches: selector => selectorTakesFocus && selector === 'a[href], button, [tabindex]', focus() { this.focused += 1 } }
-  return row
-}
+const focusCount = row => row.steps.filter(step => step === 'focus').length
 
-test('shutting the lane gives the focus from inside it back to the open row', () => {
-  const row = focusableRow()
+test('shutting the lane gives the focus from inside it back to the open row, once the list shows again', () => {
+  const row = markedRow()
   laneWithFocus({ active: { id: 'conversation_reply' }, row }).closeContent()
 
-  assert.equal(row.focused, 1)
+  // Found while it still carried its mark; a lane at the full width hid the list,
+  // so the focus waits for the layout.
+  assert.equal(JSON.stringify(row.steps), JSON.stringify(['unmark', 'layout', 'focus']))
 })
 
-test('a focus outside the lane stays where it is when the lane shuts', () => {
-  const row = focusableRow()
-  laneWithFocus({ active: { id: 'search' }, row, insideLane: false }).closeContent()
-
-  assert.equal(row.focused, 0)
+test('a row that takes the focus itself gets it: a link, a button, a row with a tabindex', () => {
+  for (const options of [{ tag: 'a' }, { tag: 'button' }, { tag: 'div', tabindex: true }]) {
+    const row = markedRow(options)
+    laneWithFocus({ active: { id: 'conversation_reply' }, row }).closeContent()
+    assert.equal(focusCount(row), 1, JSON.stringify(options))
+  }
 })
 
 test('a row that takes no focus itself (a table row) is not handed it', () => {
-  const row = focusableRow(false)
+  const row = markedRow({ tag: 'tr' })
   laneWithFocus({ active: { id: 'conversation_reply' }, row }).closeContent()
 
-  assert.equal(row.focused, 0)
+  assert.equal(focusCount(row), 0)
 })
 
-test('the row takes the focus once the list shows again, also after a lane at full width', () => {
-  const steps = []
-  const row = { matches: () => true, focus: () => steps.push('focus'), classList: { remove: () => steps.push('unmark') } }
-  const controller = laneWithFocus({ active: { id: 'conversation_reply' }, row })
-  controller.updateLayout = () => steps.push('layout')
+test('a focus outside the lane stays where it is when the lane shuts', () => {
+  const row = markedRow()
+  laneWithFocus({ active: { id: 'search' }, row, insideLane: false }).closeContent()
 
-  controller.closeContent()
+  assert.equal(focusCount(row), 0)
+})
 
-  // Found while it still carried its mark, focused after the layout showed the list.
-  assert.equal(JSON.stringify(steps), JSON.stringify(['layout', 'focus']))
+test('a page that names no open row hands the focus to nobody', () => {
+  const row = markedRow()
+  laneWithFocus({ active: { id: 'conversation_reply' }, row, selector: '' }).closeContent()
+
+  assert.equal(focusCount(row), 0)
 })
