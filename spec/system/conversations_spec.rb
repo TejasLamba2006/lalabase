@@ -180,6 +180,12 @@ RSpec.describe 'A conversation between two people', type: :system do
     # and the row it came from is still on the page.
     expect(page).to have_current_path(organisation_conversations_path(organisation, conversation: result.resource.id))
     expect(page).to have_css("[data-conversation-row='#{result.resource.id}'] a.selected-row")
+
+    # Escape shuts the lane, and the focus goes back to the row it came from: the
+    # keyboard goes on from there, not from the top of the page.
+    page.send_keys(:escape)
+    expect(page).to have_current_path(organisation_conversations_path(organisation))
+    expect(page).to have_css("[data-conversation-row='#{result.resource.id}'] a:focus")
   end
 
   # The live signal: a message of somebody else appears in an open

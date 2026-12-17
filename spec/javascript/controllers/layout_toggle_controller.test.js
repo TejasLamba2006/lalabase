@@ -595,3 +595,49 @@ test('an answer for a lane that clears on close is cleared again, not left behin
   assert.equal(JSON.stringify(events), JSON.stringify(['lane:clear-detail', 'lane:clear-detail']))
   assert.equal(controller.layoutState.content, false)
 })
+
+// A conversation focuses its reply field as it opens in the lane. Shut, the lane
+// hides that field: the focus goes back to the row that opened it, so a keyboard
+// goes on from there and not from the top of the page.
+function laneWithFocus({ active, row, insideLane = true }) {
+  const frame = { id: 'ticket_pane', hasAttribute: () => false, contains: (element) => insideLane && element === active }
+  const page = {
+    activeElement: active,
+    getElementById: id => id === frame.id ? frame : null,
+    querySelector: selector => selector === '.selected-row[data-conversation-open]' ? row : null,
+    querySelectorAll: () => []
+  }
+  const window = { location: { href: 'http://lalabase.test/conversations?conversation=C' }, history: { pushState: () => {} } }
+  const controller = controllerWith(page, { window, groups: { selection: ['conversation'], preview: [], form: [] } })
+  controller.detailFrameIdValue = 'ticket_pane'
+  controller.selectedRowSelectorValue = '.selected-row[data-conversation-open]'
+  controller.layoutState = { content: true }
+  controller.updateLayout = () => {}
+  return controller
+}
+
+function focusableRow(selectorTakesFocus = true) {
+  const row = { focused: 0, matches: selector => selectorTakesFocus && selector === 'a[href], button, [tabindex]', focus() { this.focused += 1 } }
+  return row
+}
+
+test('shutting the lane gives the focus from inside it back to the open row', () => {
+  const row = focusableRow()
+  laneWithFocus({ active: { id: 'conversation_reply' }, row }).closeContent()
+
+  assert.equal(row.focused, 1)
+})
+
+test('a focus outside the lane stays where it is when the lane shuts', () => {
+  const row = focusableRow()
+  laneWithFocus({ active: { id: 'search' }, row, insideLane: false }).closeContent()
+
+  assert.equal(row.focused, 0)
+})
+
+test('a row that takes no focus itself (a table row) is not handed it', () => {
+  const row = focusableRow(false)
+  laneWithFocus({ active: { id: 'conversation_reply' }, row }).closeContent()
+
+  assert.equal(row.focused, 0)
+})

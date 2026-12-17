@@ -563,6 +563,7 @@ export default class extends Controller {
     this.shutWhileLoading = this.detailFrameBusy()
     // The meeting beside the ticket belongs to the ticket (F3).
     this.closePanel()
+    this.returnFocusToOpenRow()
 
     // Deselect the chosen row or card, wherever it is. .selected-row is the
     // one class of the list pages with a lane (tickets, knowledge and meetings,
@@ -588,6 +589,19 @@ export default class extends Controller {
 
     this.updateLayout()
     if (this.clearDetailOnCloseValue) this.clearDetailFrame()
+  }
+
+  // A focus inside the lane (the reply field a conversation focused as it opened,
+  // the ✕) goes back to the row that opened it: hidden, the lane would drop it
+  // on the body, and the next Tab would start at the top of the page. Only a row
+  // that takes the focus itself (the link of a conversation); a table row is left
+  // alone rather than handing the focus to whichever control it holds first.
+  returnFocusToOpenRow() {
+    const frame = this.detailFrameIdValue && document.getElementById?.(this.detailFrameIdValue)
+    if (!this.selectedRowSelectorValue || !frame?.contains?.(document.activeElement)) return
+
+    const row = document.querySelector(this.selectedRowSelectorValue)
+    if (row?.matches('a[href], button, [tabindex]')) row.focus()
   }
 
   // Whether the detail frame waits for an answer (Turbo marks it `busy` from the

@@ -227,6 +227,7 @@ else
   pin 'controllers/file_upload_controller', to: 'controllers/file_upload_controller.js'
   pin 'controllers/filter_bar_controller', to: 'controllers/filter_bar_controller.js'
   pin 'controllers/filter_menu_search_controller', to: 'controllers/filter_menu_search_controller.js'
+  pin 'controllers/focus_on_open_controller', to: 'controllers/focus_on_open_controller.js'
   pin 'controllers/frame_error_controller', to: 'controllers/frame_error_controller.js'
   pin 'controllers/frame_search_controller', to: 'controllers/frame_search_controller.js'
   pin 'controllers/glossary_run_poll_controller', to: 'controllers/glossary_run_poll_controller.js'

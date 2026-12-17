@@ -24,7 +24,9 @@
     the reason is read from the page, not from the field's description. `alone` as the page asked it (_conversation, which draws
     the notice above by the same answer); the answers of a reply, sent or
     refused, hand in nothing and it is asked here. conversation-head locks and
-    opens the fieldset when the notice is drawn again. %>
+    opens the fieldset when the notice is drawn again. `autofocus` (a conversation just
+    opened in the lane) focuses the field through focus-on-open, never the attribute:
+    Turbo would take the focus from wherever the person types by then. %>
 <% alone = conversation.alone_for?(current_user) if alone.nil? %>
 <div id="conversation_composer">
   <%= form_with url: organisation_conversation_posts_path(current_organisation, conversation), scope: :post,
@@ -50,13 +52,13 @@
       <% actions << 'keydown->neo-chat-composer#submitOnEnter' if conversation_enter_sends?(viewport_mode) %>
       <div class="message-files-box">
         <%= form.text_area :body, id: 'conversation_reply', value: body, rows: (body.present? ? 2 : 1),
-                                  autofocus: autofocus,
                                   placeholder: t('views.organisations.conversations.composer.placeholder'),
                                   class: 'people-input people-input--area message-files-field',
                                   aria: { describedby: ['conversation-composer-hint', ('conversation-composer-error' if error.present?)].compact.join(' '),
                                           invalid: (error.present? || nil) },
                                   data: { neo_chat_composer_target: 'field', neo_translate_target: 'field',
-                                          action: actions.join(' '), lane_draft: true } %>
+                                          action: actions.join(' '), lane_draft: true }
+                                    .merge(autofocus ? { controller: 'focus-on-open' } : {}) %>
         <%= render 'organisations/conversations/message_files_button', scope: :post %>
       </div>
     </div>
