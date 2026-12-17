@@ -641,3 +641,15 @@ test('a row that takes no focus itself (a table row) is not handed it', () => {
 
   assert.equal(row.focused, 0)
 })
+
+test('the row takes the focus once the list shows again, also after a lane at full width', () => {
+  const steps = []
+  const row = { matches: () => true, focus: () => steps.push('focus'), classList: { remove: () => steps.push('unmark') } }
+  const controller = laneWithFocus({ active: { id: 'conversation_reply' }, row })
+  controller.updateLayout = () => steps.push('layout')
+
+  controller.closeContent()
+
+  // Found while it still carried its mark, focused after the layout showed the list.
+  assert.equal(JSON.stringify(steps), JSON.stringify(['layout', 'focus']))
+})

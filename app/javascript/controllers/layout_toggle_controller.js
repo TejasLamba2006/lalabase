@@ -561,9 +561,10 @@ export default class extends Controller {
     // answer is let pass; the next thing asked for opens the lane as before
     // (showContent, noteLaneRequest).
     this.shutWhileLoading = this.detailFrameBusy()
+    // Read before the row loses its mark; focused once the list shows again.
+    const focusReturn = this.openRowTakingFocus()
     // The meeting beside the ticket belongs to the ticket (F3).
     this.closePanel()
-    this.returnFocusToOpenRow()
 
     // Deselect the chosen row or card, wherever it is. .selected-row is the
     // one class of the list pages with a lane (tickets, knowledge and meetings,
@@ -588,6 +589,8 @@ export default class extends Controller {
     }
 
     this.updateLayout()
+    // A lane opened to the full width hid the list: the row takes the focus only now.
+    focusReturn?.focus()
     if (this.clearDetailOnCloseValue) this.clearDetailFrame()
   }
 
@@ -596,12 +599,12 @@ export default class extends Controller {
   // on the body, and the next Tab would start at the top of the page. Only a row
   // that takes the focus itself (the link of a conversation); a table row is left
   // alone rather than handing the focus to whichever control it holds first.
-  returnFocusToOpenRow() {
+  openRowTakingFocus() {
     const frame = this.detailFrameIdValue && document.getElementById?.(this.detailFrameIdValue)
-    if (!this.selectedRowSelectorValue || !frame?.contains?.(document.activeElement)) return
+    if (!this.selectedRowSelectorValue || !frame?.contains?.(document.activeElement)) return null
 
     const row = document.querySelector(this.selectedRowSelectorValue)
-    if (row?.matches('a[href], button, [tabindex]')) row.focus()
+    return row?.matches('a[href], button, [tabindex]') ? row : null
   }
 
   // Whether the detail frame waits for an answer (Turbo marks it `busy` from the
