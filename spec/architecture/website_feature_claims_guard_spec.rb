@@ -242,9 +242,46 @@ RSpec.describe 'Mechanisms behind the claims on lalabase.com' do
         .to include(Lalabase::Tools::CreateTicket, Lalabase::Tools::PostComment)
     end
 
-    # "Nur GitHub und GitLab."
-    it 'accepts exactly the two repository providers the page names' do
-      expect(ProjectRepository::PROVIDERS).to contain_exactly('github', 'gitlab')
+    # "Nur GitHub. GitLab oder ein selbst betriebener Git-Server ist heute nicht angebunden."
+    #
+    # Until 2026-12-19 the page said "Nur GitHub und GitLab.", and this example compared
+    # ProjectRepository::PROVIDERS with those two names. That list says what a row may be
+    # called, and the schema is prepared for a second name. A name in it connects
+    # nothing: the page promised a host the code never reached. So the question goes to
+    # the three places that reach a repository, not to the list: the door that writes a
+    # row, the address the code is cloned from, and the API that is asked whether a
+    # token reads the repository. The request half of the door is
+    # spec/controllers/organisations/project_repositories_controller_spec.rb ("ignores
+    # the params-provided provider").
+    it 'connects a repository to GitHub and to no other host' do
+      rewrite = 'The documentation chapter on lalabase.com says only GitHub is connected ' \
+                '(gboyke/lalabase-website, static.features_page.sections.docs.detail.limits, and ' \
+                'spec/requests/static/features_spec.rb there). If another host is connected now, ' \
+                'that sentence is false and has to be rewritten there.'
+
+      # The connect form names no provider: the door takes a name and a token and writes
+      # the provider itself.
+      door = Organisations::ProjectRepositoriesController.new
+      door.params = ActionController::Parameters.new(
+        project_repository: { full_name: 'acme/app', access_token: 'token', provider: 'gitlab' }
+      )
+      expect(door.send(:repository_params).to_h.keys).to contain_exactly('full_name', 'access_token'), rewrite
+
+      written = Rails.root.join('app/controllers/organisations/project_repositories_controller.rb').read
+                     .scan(/\bprovider:\s*([^,)\s]+)/).flatten
+      expect(written).to be_present.and(all(eq("'github'"))),
+                         "The connect door writes provider #{written.join(', ')}. #{rewrite}"
+
+      # Whatever a row is called, its code is cloned from github.com, and the token is
+      # checked against GitHub's API.
+      clone_hosts = ProjectRepository::PROVIDERS.to_h do |name|
+        row = ActsAsTenant.without_tenant do
+          ProjectRepository.new(provider: name, full_name: 'acme/app', access_token: 'token')
+        end
+        [name, URI.parse(Lalabase::Indexer::GitCloner.new(row).send(:clone_url)).host]
+      end
+      expect(clone_hosts.values.uniq).to eq(['github.com']), "Rows are cloned from #{clone_hosts}. #{rewrite}"
+      expect(URI.parse(Lalabase::Github::Client::BASE_URL).host).to eq('api.github.com'), rewrite
     end
 
     # "Im Auslieferungszustand ist ein Gespräch nicht durchsuchbar." The sentence is about
