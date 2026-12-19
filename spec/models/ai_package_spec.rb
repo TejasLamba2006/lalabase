@@ -980,8 +980,13 @@ RSpec.describe AiPackage, 'review regressions' do
 
     after { ActsAsTenant.current_tenant = nil }
 
+    # No system default selects search: the org's current destination is the
+    # embedding credential of the package it stands on.
     it 'is false for a package that leaves the triple untouched' do
       embedding = create(:ai_credential, :embedding_only, provider: 'openai', region: 'eu')
+      current = create(:ai_package, embedding_credential: embedding,
+                                    embedding_model: 'text-embedding-3-small', embedding_dims: 1536)
+      organisation.update!(ai_package: current)
       package = build(:ai_package, embedding_credential: embedding,
                                    embedding_model: 'text-embedding-3-small', embedding_dims: 1536)
 

@@ -49,6 +49,23 @@ RSpec.describe Embeddings::EnsureSpace do
     expect(described_class.call(organisation: organisation).id).to eq(first.id)
   end
 
+  # A snapshot names a credential or holds a key: nothing is written while AI is
+  # off, and the watcher's staged call writes only for a switch that is pending.
+  it 'writes no snapshot while AI is off' do
+    choose_package
+    organisation.update!(ai_enabled: false)
+
+    expect { described_class.call(organisation: organisation) }.to raise_error(Lalabase::Llm::AiDisabledError)
+    expect(EmbeddingSpace.where(organisation_id: organisation.id)).to be_empty
+  end
+
+  it 'writes nothing for a staged call without a pending switch' do
+    choose_package
+
+    expect(described_class.call(organisation: organisation, staged: true)).to be_nil
+    expect(EmbeddingSpace.where(organisation_id: organisation.id)).to be_empty
+  end
+
   describe 'credential snapshot' do
     it 'stores the org BYOK credentials' do
       organisation.update!(embedding_provider: 'openai_compatible', embedding_model: 'bge-1536',

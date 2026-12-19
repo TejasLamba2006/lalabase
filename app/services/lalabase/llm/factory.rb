@@ -697,7 +697,8 @@ module Lalabase
 
         source = descriptor_from_space(row)
         # Same destination, possibly a rotated own key: the same vectors with
-        # the current access. Nothing refreshes the snapshot on rotation.
+        # the current access. The snapshot takes a rotated key only when
+        # EnsureSpace runs next, so the reader must not wait for it.
         return target if source.destination == target.destination
 
         params = switch_selection(organisation, row, target)&.parameters
