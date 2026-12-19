@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-RSpec.shared_context 'assistant ticket suggestions' do
+RSpec.shared_context 'assistant ticket suggestions' do |stub_llm: true|
   let(:organisation) do
     create(:organisation, assistant_enabled: true, ai_enabled: true, ai_provider: 'openai',
                           ai_access_token: 'sk-org-own-1234567890abcdef', preferred_chat_model: 'gpt-test')
@@ -20,6 +20,8 @@ RSpec.shared_context 'assistant ticket suggestions' do
     create(:permission, role: role, category: 'assistant', action: 'use_assistant', allowed: true)
     create(:membership, user: user, organisation: organisation, role: role, active: true)
     create(:project_permission, user: user, project: project, meetings_access: 'read_write', tickets_access: 'read_write')
+    next unless stub_llm
+
     allow(Lalabase::Llm::Factory).to receive(:for_feature).with(:meeting_ticket_suggestions, organisation).and_return(provider)
     allow(Lalabase::Llm::UsageTracking).to receive(:record)
     allow(Lalabase::QueryEmbedding).to receive(:embed).and_return(nil)

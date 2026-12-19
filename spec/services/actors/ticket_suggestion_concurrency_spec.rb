@@ -83,7 +83,7 @@ RSpec.describe 'Ticket suggestion concurrency' do
     next_run.update!(status: :running)
     outcomes = race(
       -> { Actors::AcceptTicketSuggestion.call(meeting: Meeting.find(meeting.id), suggestion: suggestion, current_user: user) },
-      -> { Meetings::TicketSuggestionService.new(meeting: Meeting.find(meeting.id), run: next_run).send(:persist_run, [{ title: 'New', description: 'New task' }]) }
+      -> { Meetings::TicketSuggestionService.new(meeting: Meeting.find(meeting.id), run: next_run).send(:persist_run, [{ title: 'New', description: 'New task', similarity_check: 'unchecked' }]) }
     )
     expect(Ticket.count).to eq(outcomes.first.success? ? 1 : 0)
     old = MeetingTicketSuggestion.find_by(id: id)

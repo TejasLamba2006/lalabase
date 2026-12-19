@@ -35,6 +35,7 @@ RSpec.describe Meetings::TicketSuggestionService, :ci_guard do
     ActsAsTenant.current_tenant = organisation
     next if RSpec.current_example.metadata[:chat_wire]
 
+    organisation.update!(embedding_provider: 'openai', embedding_access_token: 'sk-test-embedding-access')
     stub_default_embedding_space
     pin_exact_vector_scans
     # Default: no real embedding, no match — matching tests opt in with a real vector.

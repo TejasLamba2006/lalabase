@@ -53,6 +53,12 @@ class MeetingTicketSuggestion < ApplicationRecord
   # guards the same invariant so a crafted write can't persist an oversized title.
   validates :title, presence: true, length: { maximum: 255 }
 
+  # A missing link alone says nothing about the check. Historical snapshots
+  # and suggestions whose personal chat was deleted can lack the outcome.
+  def similarity_check
+    meeting_ticket_suggestion_run&.results&.find { |entry| entry['id'] == id }&.dig('similarity_check')
+  end
+
   # One conditional write shared by both authorized controller surfaces.
   def dismiss_if_open
     self.class.open.where(id: id, meeting_id: meeting_id).update_all(status: self.class.statuses[:dismissed], updated_at: Time.current)

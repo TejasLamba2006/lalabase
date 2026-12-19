@@ -72,7 +72,9 @@ class MeetingTicketSuggestionRun < ApplicationRecord
     readable = chatpost && ChatPolicy.new(user, chatpost.chat).show? && readable_by?(user)
     state = [I18n.locale, readable]
     if readable
-      state += [error, cache_key_with_version, stale?, writable_by?(user), ProjectPolicy.new(user, meeting.project).area_access?(:tickets, :write)]
+      project_policy = ProjectPolicy.new(user, meeting.project)
+      state += [error, cache_key_with_version, stale?, writable_by?(user),
+                project_policy.area_access?(:tickets, :read), project_policy.area_access?(:tickets, :write)]
       state << meeting_ticket_suggestions.sort_by(&:id).map do |suggestion|
         [suggestion.cache_key_with_version, *[suggestion.similar_ticket, suggestion.created_ticket].map { |ticket| ticket && [ticket.cache_key_with_version, TicketPolicy.new(user, ticket).show?] }]
       end

@@ -45,7 +45,7 @@ module Meetings
         elsif instance_of?(TicketSuggestionJob) && !MeetingTicketSuggestionRun.where(meeting: meeting).exists?
           # Already queued pre-migration jobs retain their original signature.
           # A legacy delivery must never replace a newer, explicitly bound result.
-          Meetings::TicketSuggestionService.call(meeting: meeting)
+          Meetings::TicketSuggestionService.call(meeting: meeting, legacy_job_id: job_id)
         else
           clear_abandoned_flag(meeting)
         end

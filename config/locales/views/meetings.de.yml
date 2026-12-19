@@ -287,6 +287,9 @@ de:
           empty: Noch keine Vorschläge. Leite Aufgaben über den Assistenten ab.
           description_toggle: Beschreibung
           similar_ticket: "Ähnliches Ticket:"
+          unchecked: Nicht auf ähnliche Tickets geprüft.
+          no_match: Kein ähnliches Ticket gefunden.
+          check_unknown: Prüfung auf ähnliche Tickets nicht dokumentiert.
           accept: Ticket anlegen
           dismiss: Verwerfen
       meetings_overview:

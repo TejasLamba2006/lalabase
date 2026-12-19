@@ -25,8 +25,9 @@ RSpec.describe Meetings::TicketSuggestionJob, type: :job do
     tenant_seen = nil
     allow(Meetings::TicketSuggestionService).to receive(:call) { tenant_seen = ActsAsTenant.current_tenant }
 
-    expect { described_class.new.perform(meeting_id: meeting.id) }.not_to raise_error
-    expect(Meetings::TicketSuggestionService).to have_received(:call).with(meeting: meeting)
+    job = described_class.new
+    expect { job.perform(meeting_id: meeting.id) }.not_to raise_error
+    expect(Meetings::TicketSuggestionService).to have_received(:call).with(meeting: meeting, legacy_job_id: job.job_id)
     expect(tenant_seen).to eq(organisation)
   end
 
