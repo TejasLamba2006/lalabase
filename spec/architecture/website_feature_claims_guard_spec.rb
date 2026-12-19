@@ -253,26 +253,27 @@ RSpec.describe 'Mechanisms behind the claims on lalabase.com' do
     #
     # ⚠️ A tripwire, not a proof. Asked, in two examples: what the connect form may name,
     # and that the code of the connect door mentions a provider only where it writes
-    # 'github' itself; that a row holds no address of its own; the address GitCloner
-    # clones a row of each provider from; the host of the one API client; and that no
-    # Ruby code under app/, lib/ and config/ names GitLab beside the list of the model.
+    # 'github' itself; that a row has no column beside the ones the example lists, none
+    # of which says where a repository lives; the address GitCloner clones a row of each
+    # provider from; the host of the one API client; and that no Ruby code under app/,
+    # lib/ and config/ names GitLab beside the list of the model.
     #
     # Not seen:
     # * a host connected under a name this guard does not know (another service, a class
     #   that never says "gitlab");
     # * an address that does not stand in this code: read from the environment, from a
-    #   setting of the instance or the organisation, or from a column of another table.
-    #   GitHub Enterprise or a self-hosted server would come that way, under the name
-    #   "github";
+    #   setting of the instance or the organisation, from a column of another table, or
+    #   from a column of today that is given another meaning. GitHub Enterprise or a
+    #   self-hosted server would come that way, under the name "github";
     # * a second writer of rows (another door, a service, a job, a task);
     # * code put together at run time, files that are not Ruby, and code outside app/,
     #   lib/ and config/.
     #
     # It can also turn red where nothing is connected: "provider" in the door's code may
     # mean something else (the AI provider in a message), a constant may hold 'github',
-    # a column may hold an address that is no host of its own (a page on GitHub). The
-    # message names the line or the column. Whoever reads it decides, and writes the
-    # exception down in the example.
+    # a new column may say nothing about a host, a text may only mention GitLab (the
+    # description of a tool, a hint). The message names the line or the column. Whoever
+    # reads it decides, and writes the exception down in the example.
     #
     # What the door answers to a request is pinned in
     # spec/controllers/organisations/project_repositories_controller_spec.rb ("ignores
@@ -287,10 +288,11 @@ RSpec.describe 'Mechanisms behind the claims on lalabase.com' do
     # The Ruby code of a file by line number, comments left out: a comment that names a
     # host connects nothing. The reader of rack_attack_params_guard_spec.rb, repeated
     # here on purpose: two users are no shared helper yet. A token of several lines
-    # counts for the line it starts on.
+    # counts for the line it starts on. Bytes that are no UTF-8 are replaced first, so
+    # such a file is read like every other.
     def code_lines(file)
       comments = %i[on_comment on_embdoc_beg on_embdoc on_embdoc_end]
-      Ripper.lex(Rails.root.join(file).read).reject { |(_, type, _)| comments.include?(type) }
+      Ripper.lex(Rails.root.join(file).read.scrub).reject { |(_, type, _)| comments.include?(type) }
             .group_by { |((line, _), _, _)| line }
             .transform_values { |tokens| tokens.map { |(_, _, text)| text }.join }
     end
@@ -323,12 +325,15 @@ RSpec.describe 'Mechanisms behind the claims on lalabase.com' do
         #{repository_sentence}
       MESSAGE
 
-      # A row holds a name and a token, and no address of its own.
-      addresses = ProjectRepository.column_names.grep(/host|url|server|endpoint|domain/)
-      expect(addresses).to be_empty, <<~MESSAGE
-        A repository row has a column that reads like an address: #{addresses.join(', ')}.
-        A column that cannot name another host (a page on GitHub) connects nothing: except it
-        in this example. For a column that says where a repository lives:
+      # A row holds a name and a token, and no address of its own. Its columns are a closed
+      # list, so no name of a column is guessed: a new one is read before it joins the list.
+      read_columns = %w[id organisation_id project_id provider provider_repo_id full_name default_branch
+                        access_token connected_by_user_id connected_at created_at updated_at webhook_secret]
+      unread = ProjectRepository.column_names - read_columns
+      expect(unread).to be_empty, <<~MESSAGE
+        A repository row has a column this example has not read: #{unread.join(', ')}.
+        A column that says nothing about where a repository lives joins the list in this
+        example. For a column that names a host or an address:
         #{repository_sentence}
       MESSAGE
 
@@ -359,6 +364,8 @@ RSpec.describe 'Mechanisms behind the claims on lalabase.com' do
       expect(named - list).to be_empty, <<~MESSAGE
         Code names GitLab outside ProjectRepository::PROVIDERS:
         #{(named - list).join("\n")}
+        A text that only mentions GitLab (the description of a tool, a hint) connects
+        nothing: except its line in this example. For code that reaches GitLab:
         #{repository_sentence}
       MESSAGE
     end
