@@ -123,6 +123,8 @@ module Lalabase
           index&.update!(status: 'failed', error_message: index_error_message(e, repo))
           record_index_run(repo: repo, trigger: trigger, status: 'failed', started_at: started_at,
                            incremental: incremental, error: e, triggered_by_user_id: triggered_by_user_id)
+          # A pause is a failed index like any other (#fail_index!): tell the connector.
+          Notifications::IndexOutcomeNotifier.call(repository: repo, outcome: :failed)
           false
         end
       end

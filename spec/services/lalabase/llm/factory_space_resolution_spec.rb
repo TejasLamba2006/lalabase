@@ -132,6 +132,19 @@ RSpec.describe Lalabase::Llm::Factory do
       expect(provider.api_base).to eq('https://old.example.test/v1')
     end
 
+    # A rotated key on the same endpoint reaches the same vectors. Nothing refreshes
+    # the snapshot on rotation, so the active reader must not wait for one.
+    it 'serves the active space with a rotated own key on the same endpoint' do
+      organisation.update!(embedding_api_base: old_space.api_base, embedding_model: old_space.embedding_model,
+                           embedding_access_token: 'sk-ROTATED-endpoint')
+
+      provider = described_class.for_embeddings(organisation, space: :active)
+
+      expect(provider.api_key).to eq('sk-ROTATED-endpoint')
+      expect(provider.api_base).to eq('https://old.example.test/v1')
+      expect(described_class.embedding_switch_pending?(organisation)).to be(false)
+    end
+
     it 'builds the configured space with the NEW credentials (the two do not bleed)' do
       provider = described_class.for_embeddings(organisation, space: :configured)
 

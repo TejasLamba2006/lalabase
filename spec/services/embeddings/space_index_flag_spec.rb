@@ -85,12 +85,16 @@ RSpec.describe Embeddings::SpaceIndexFlag do
   # THE reason 6a carries reactivation (sheet §3). Both halves run the same scenario;
   # only the reactivation step differs.
   describe 'roll-back regression: a retired space cannot serve' do
-    let(:old_space) { create(:embedding_space, organisation: organisation, embedding_model: 'old') }
+    # Search reads only an explicit selection: the organisation's own access,
+    # whose snapshot the old space holds.
+    let(:old_space) { create(:embedding_space, :byok, organisation: organisation, embedding_model: 'old') }
     let(:fragment)  { create(:fragment, :for_ticket, organisation: organisation) }
 
     before do
+      organisation.update!(embedding_provider: old_space.embedding_provider, embedding_model: 'old', embedding_dims: 1536,
+                           embedding_api_base: old_space.api_base, embedding_access_token: old_space.access_token)
       create(:content_embedding, organisation: organisation, embeddable: fragment,
-                                 embedding_provider: 'openai', embedding_model: 'old',
+                                 embedding_provider: old_space.embedding_provider, embedding_model: 'old',
                                  embedding_dims: 1536, indexed: true)
       # Flip away, then retire: the state an org is in after switching to a new model.
       described_class.call(space: old_space, indexed: false)

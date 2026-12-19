@@ -696,7 +696,9 @@ module Lalabase
         raise MissingCredentialError.new(reason: :conflict) if row.retired_at
 
         source = descriptor_from_space(row)
-        return source if source.key == target.key
+        # Same destination, possibly a rotated own key: the same vectors with
+        # the current access. Nothing refreshes the snapshot on rotation.
+        return target if source.destination == target.destination
 
         params = switch_selection(organisation, row, target)&.parameters
         raise MissingCredentialError.new(reason: :conflict) unless params && params['embedding_source_key'] == source.destination && source.triple != target.triple

@@ -90,7 +90,10 @@ RSpec.describe 'Repository embedding access', :ci_guard, :chat_wire, :real_trans
   end
 
   def expect_paused(job, calls: [], clone_count: 0)
+    allow(Notifications::IndexOutcomeNotifier).to receive(:call)
     expect { execute(job) }.not_to raise_error
+    # A pause is a failed index like any other: the connector hears of it once.
+    expect(Notifications::IndexOutcomeNotifier).to have_received(:call).with(repository: repo, outcome: :failed).once
     expect(wire.calls).to eq(calls)
     expect(clones.size).to eq(clone_count)
     expect(deletes).to be_empty
