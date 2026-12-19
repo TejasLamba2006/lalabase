@@ -7,7 +7,7 @@ require 'rails_helper'
 # off one it keeps the provider-only wording. Every claim comes from ONE
 # Factory.routing_disclosure call — these examples pin the rendered text, the
 # factory spec pins the resolution behind it.
-RSpec.describe Neo::Chat::TransparencyNoticeComponent,
+RSpec.describe Neo::Chat::TransparencyNoticeComponent, :ci_guard,
                type: :component,
                legal_identity: { privacy_page_url: 'https://public.example/datenschutz' } do
   let(:organisation) do
@@ -39,6 +39,17 @@ RSpec.describe Neo::Chat::TransparencyNoticeComponent,
   end
 
   context 'without a curated package (custom semantics)' do
+    it 'does not claim that chat input reaches a historical or unrelated search recipient' do
+      other = create(:ai_credential, :active, :embedding_only, display_name: 'Other service')
+      space = create(:embedding_space, organisation:, ai_credential_id: other.id)
+      organisation.update!(ai_provider: 'anthropic', preferred_chat_model: 'chosen-model', active_embedding_space: space)
+
+      text = rendered_text
+
+      expect(text).to include('Anthropic (Claude)')
+      expect(text).not_to match(/semantische Suche|Other service|OpenAI/)
+    end
+
     it 'keeps the privacy link and explains a missing model without naming a recipient' do
       organisation.update!(preferred_chat_model: nil)
       text = rendered_text
@@ -160,10 +171,17 @@ RSpec.describe Neo::Chat::TransparencyNoticeComponent,
     # input that still flows to a US provider would be a false claim, not an
     # understatement.
     it 'names the still-serving search recipient and drops the jurisdiction line during a staged switch' do
-      create(:ai_credential, :active, provider: 'openai', display_name: 'OpenAI (System)')
-      space = create(:embedding_space, organisation: organisation)
-      put_on_package
-      organisation.update!(active_embedding_space_id: space.id)
+      target = create(:ai_package, :with_tiers, active: true,
+                                                embedding_credential: create(:ai_credential, :openai_compatible, :eu_company))
+      target.tier_for('fast').update!(chat_credential: mistral_chat)
+      access = create(:ai_credential, :embedding_only, region: 'eu', display_name: 'OpenAI (System)')
+      space = create(:embedding_space, organisation:, ai_credential_id: access.id)
+      current = create(:ai_package, :with_tiers, embedding_credential: access,
+                                                 embedding_model: space.embedding_model, embedding_dims: space.embedding_dims)
+      organisation.update!(active_embedding_space: space, ai_package: current, ai_package_tier_key: 'fast', ai_enabled: false)
+      params = Actors::SelectAiPackage.selection_params(organisation, package: target, tier_key: 'fast')
+      expect(Actors::SelectAiPackage.call(organisation:, params:, current_user: create(:user))).to be_success
+      organisation.update!(ai_enabled: true)
 
       text = rendered_text
 
@@ -178,9 +196,9 @@ RSpec.describe Neo::Chat::TransparencyNoticeComponent,
     # embedding credential, the search runs in the package's legal space again
     # and the jurisdiction line comes back.
     it 'states the jurisdiction again once the active space pins the package credential' do
-      package = put_on_package
+      package = put_on_package(embedding_credential: create(:ai_credential, :openai_compatible, :eu_company))
       space = create(:embedding_space, organisation: organisation,
-                                       embedding_provider: 'openai_compatible',
+                                       embedding_provider: package.embedding_credential.provider,
                                        embedding_model: package.embedding_model,
                                        embedding_dims: package.embedding_dims,
                                        ai_credential_id: package.embedding_credential_id)

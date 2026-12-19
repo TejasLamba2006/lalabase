@@ -16,7 +16,7 @@ RSpec.describe 'Document forms', type: :request do
   # state is reached by refusing one lane below.
   let(:organisation) do
     create(:organisation, ai_provider: 'openai', preferred_chat_model: 'gpt-test', ai_access_token: 'sk-test-1234567890abcdef',
-                          embedding_access_token: 'sk-test-1234567890abcdef')
+                          embedding_provider: 'openai', embedding_access_token: 'sk-test-1234567890abcdef')
   end
   let(:user) { create(:user) }
   let(:project) do

@@ -218,7 +218,7 @@ RSpec.describe 'Organisations::Meetings toggle_search', type: :request do
     it 'reports preparation once the EMBEDDING lane is configured' do
       allow(AiCredential).to receive(:active_for_provider).and_return(nil)
       organisation.update!(ai_enabled: true, ai_provider: 'openai',
-                           embedding_access_token: 'sk-org-own-embed-1234567890')
+                           embedding_provider: 'openai', embedding_access_token: 'sk-org-own-embed-1234567890')
 
       body = badge_for(released)
 
@@ -237,14 +237,14 @@ RSpec.describe 'Organisations::Meetings toggle_search', type: :request do
     end
 
     it 'reads :content_indexing — refusing it alone flips the badge' do
-      organisation.update!(ai_enabled: true, embedding_access_token: 'sk-org-own-embed-1234567890')
+      organisation.update!(ai_enabled: true, embedding_provider: 'openai', embedding_access_token: 'sk-org-own-embed-1234567890')
       stub_feature(:content_indexing, false)
 
       expect(badge_for(released)).to include(label(:waiting_ai))
     end
 
     it 'ignores a NEIGHBOURING key being refused' do
-      organisation.update!(ai_enabled: true, embedding_access_token: 'sk-org-own-embed-1234567890')
+      organisation.update!(ai_enabled: true, embedding_provider: 'openai', embedding_access_token: 'sk-org-own-embed-1234567890')
       stub_feature(:semantic_search, false)
 
       expect(badge_for(released)).to include(label(:processing))
@@ -267,7 +267,7 @@ RSpec.describe 'Organisations::Meetings toggle_search', type: :request do
         allow(AiCredential).to receive(:active_for_provider).and_return(nil)
         organisation.update!(ai_enabled: true, ai_provider: 'openai',
                              ai_access_token: setup[:ai_access_token], preferred_chat_model: setup[:ai_access_token] && 'gpt-test',
-                             embedding_access_token: setup[:embedding_access_token])
+                             embedding_provider: setup[:embedding_access_token] && 'openai', embedding_access_token: setup[:embedding_access_token])
 
         expect(badge_for(released)).to include(label(setup[:expected]))
       end

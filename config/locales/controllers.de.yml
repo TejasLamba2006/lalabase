@@ -448,10 +448,9 @@ de:
       # der Inhalt fehlte also auch der TEXTSUCHE. Das stimmt nicht mehr, und der Satz
       # unten sagt deshalb das engere: betroffen sind KI-Chat und semantische Suche.
       activated_without_embedding_access: >-
-        KI-Features sind aktiviert. Ein Zugang zur Einbettung fehlt aber noch. Neuer Inhalt
-        bleibt ueber die Textsuche auffindbar, KI-Chat und semantische Suche finden ihn
-        aber nicht. Hinterlege den Zugang unter „Zugang“, danach holt „Neu verarbeiten“
-        das Versaeumte nach.
+        KI ist aktiviert. Neue Inhalte lassen sich per Volltext durchsuchen.
+        Für die semantische Suche fehlt ein nutzbarer Zugang zur Indexierung.
+        Unter „Zugang“ finden Sie die Pakete. Mit „Neu verarbeiten“ können Sie die Indexierung später nachholen.
       activated_backfill_failed: >-
         KI-Features sind aktiviert. Das Nachholen der bereits vorhandenen Inhalte hat nicht
         begonnen: %{error}

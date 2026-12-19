@@ -56,7 +56,7 @@ en:
           tasks:
             chat: Chat and analysis
             utility: Helper tasks
-            search: Search
+            search: Semantic search
             indexing: Indexing
             dictation: Dictation
           privacy_link: Details in the privacy policy.
@@ -174,15 +174,15 @@ en:
         rows:
           access:
             title: "Access"
-            value_none: "not set up"
+            value_none: "chat not set up"
             value_custom: "own credentials"
-            description_none: "Pick a system package or store your own credentials"
+            description_none: "Pick a system package or store your own credentials for chat"
             description_custom: "Own credentials, no package"
             description_package: "Processing: %{jurisdiction} · Tier: %{tier}"
             no_tier: "No tier selected"
             description_switching: "The switch is running. Search is rebuilding in the background."
             description_check_failed: "Connection check on %{date} failed"
-            state_missing: "needs to be set up"
+            state_missing: "set up chat access"
             state_failed: "connection failed"
           usage:
             title: "Usage"
@@ -195,7 +195,7 @@ en:
             value_failed_html: "%{failed} failed"
             value_pending_html: "%{pending} outstanding"
             value_clear: "nothing outstanding"
-            description_clear: "All content is searchable"
+            description_clear: "All selected content has been processed"
             description_pending: "Processing continues in the background"
             description_failed: "Some content could not be processed"
             description_failed_pending: "%{pending} outstanding · some content could not be processed"
@@ -215,6 +215,9 @@ en:
             description: "Every change with timestamp and person"
         index_summary:
           heading_stalled: "Nobody is working on this right now"
+          heading_unavailable: "Semantic indexing paused"
+          body_unavailable: "Indexing needs a working search connection. Full-text search remains available."
+          access_hint: "Open AI settings"
           heading_paused: "AI is switched off"
           body_paused: >-
             While AI is off, nothing is embedded. The figure below says how many items
@@ -227,10 +230,11 @@ en:
           heading_clear: Everything is processed
           heading_pending: Processing is under way
           heading_failed: Errors have occurred
-          body_clear: All content meant for AI processing is in the index. AI chat and semantic search find it.
+          quota_hint: View quota
+          body_clear: All content selected for indexing has been processed.
           pending:
-            one: "%{count} item is queued and not processed yet. Until then the AI does not find it."
-            other: "%{count} items are queued and not processed yet. Until then the AI does not find them."
+            one: "%{count} item still needs semantic indexing."
+            other: "%{count} items still need semantic indexing."
           failed:
             one: Processing failed for %{count} item.
             other: Processing failed for %{count} items.

@@ -29,7 +29,7 @@
     <%# One row of figures, cells parted by a hairline (gap-px over the divider tone). %>
     <dl class="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-cream-300 bg-cream-200 md:grid-cols-3 xl:grid-cols-6">
       <% [[:total_content, overview[:total_content]],
-          [:with_embeddings, overview[:with_embeddings]],
+          [:enabled, overview[:with_embeddings]],
           [:pending, overview[:pending_embeddings]],
           [:errors, overview[:embedding_errors]],
           [:total_fragments, overview[:total_fragments]],

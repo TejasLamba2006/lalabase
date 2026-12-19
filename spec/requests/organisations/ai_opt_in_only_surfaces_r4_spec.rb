@@ -26,7 +26,7 @@ RSpec.describe 'AI opt-in-only surfaces ask their feature row (R4)', type: :requ
   let(:organisation) do
     create(:organisation, code_indexing_enabled: true,
                           ai_provider: 'openai', preferred_chat_model: 'gpt-test', ai_access_token: 'sk-test-1234567890abcdef',
-                          embedding_access_token: 'sk-test-1234567890abcdef')
+                          embedding_provider: 'openai', embedding_access_token: 'sk-test-1234567890abcdef')
   end
   let(:user) { create(:user) }
   let(:role) { ActsAsTenant.with_tenant(organisation) { create(:admin_role, organisation: organisation) } }

@@ -438,9 +438,9 @@ en:
       connection_refused: "Connection test failed: %{provider} refused the request. The provider said: “%{detail}”"
       activated: "AI features have been activated for this organisation."
       activated_without_embedding_access: >-
-        AI features are active. Embedding access is still missing. New content stays
-        findable through text search, but AI chat and semantic search will not see it. Set
-        the access up under "Access", then "Reprocess" catches up on what was missed.
+        AI is enabled. Full-text search covers new content.
+        Semantic search needs a working connection to index that content.
+        See “Access” for available packages. Use “Reprocess” to index existing content later.
       activated_backfill_failed: >-
         AI features are active. Catching up on existing content did not start: %{error}
       deactivated: "AI features have been deactivated for this organisation."

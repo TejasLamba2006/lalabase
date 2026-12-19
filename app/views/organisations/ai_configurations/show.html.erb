@@ -37,9 +37,10 @@
   <%# One subject, one value per row: capped (.width-capped--wide), the head above it
       stays full width. %>
   <div class="width-capped--wide">
-    <p class="width-text mb-6 text-sm text-cream-700">
-      <%= t('views.organisations.ai_overview.configuration.intro') %>
-    </p>
+    <div class="width-text mb-6 text-sm text-cream-700">
+      <p><%= t('views.organisations.ai_overview.configuration.intro') %></p>
+      <%= render 'organisations/shared/ai_recipients', organisation: @stored %>
+    </div>
 
     <% unless @organisation.ai_enabled? %>
       <%# Deliberately NOT a blocker. "Erst konfigurieren, dann anschalten" is the natural

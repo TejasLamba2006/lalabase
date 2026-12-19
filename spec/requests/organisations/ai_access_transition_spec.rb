@@ -53,9 +53,24 @@ RSpec.describe 'Organisation chat access transitions', :ci_guard, :chat_wire, ty
     expect(wire.calls).to be_empty
   end
 
-  it 'keeps the active search space available without a new embedding or chat choice' do
+  it 'preserves a historical snapshot without treating the stored key as an active choice' do
     space = ActsAsTenant.with_tenant(organisation) { create(:embedding_space, :byok, organisation: organisation) }
     organisation.update!(active_embedding_space_id: space.id)
+
+    with_test_queue_adapter { expect { activate }.not_to have_enqueued_job }
+    expect(response).to redirect_to(organisation_ai_settings_path(organisation))
+    expect(organisation.reload).not_to be_ai_enabled
+    expect(organisation.active_embedding_space_id).to eq(space.id)
+    expect(organisation.ai_available_for?(:semantic_search)).not_to be_available
+    expect { chat }.to raise_error(Lalabase::Llm::AiDisabledError)
+    expect(wire.calls).to be_empty
+  end
+
+  it 'keeps a separately chosen active search space available without a chat choice' do
+    space = ActsAsTenant.with_tenant(organisation) { create(:embedding_space, :byok, organisation: organisation) }
+    organisation.update!(active_embedding_space: space, embedding_provider: space.embedding_provider,
+                         embedding_model: space.embedding_model, embedding_dims: space.embedding_dims,
+                         embedding_access_token: space.access_token, embedding_api_base: space.api_base)
     activate
     expect(organisation.reload).to be_ai_enabled
     expect(organisation.active_embedding_space_id).to eq(space.id)
@@ -172,9 +187,9 @@ RSpec.describe 'Organisation chat access transitions', :ci_guard, :chat_wire, ty
     post select_path, params: { ai_package_id: package.id }
     expect(flash[:alert]).to be_present
     expect(organisation.reload.ai_package_id).to be_nil
-    post select_path, params: { ai_package_id: package.id, ai_package_tier_key: 'fast' }
+    post select_path, params: Actors::SelectAiPackage.selection_params(organisation, package:)
     expect(organisation.reload).to have_attributes(ai_package: package, ai_package_tier_key: 'fast')
-    post select_path, params: { ai_package_id: '' }
+    post select_path, params: Actors::SelectAiPackage.selection_params(organisation, package: nil)
     expect(organisation.reload).to have_attributes(ai_package: nil, ai_package_tier_key: nil)
     expect(flash[:notice]).to eq(I18n.t('flash.ai_settings.package_cleared'))
     create(:ai_credential, :active, :chat_only, access_token: wire.key('operator'))

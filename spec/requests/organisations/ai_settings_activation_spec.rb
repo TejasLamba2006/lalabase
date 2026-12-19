@@ -367,12 +367,18 @@ RSpec.describe 'Organisations::AiSettings activation (GDPR AI opt-in)', type: :r
       %i[de en].each do |locale|
         it "names both chat tiers, live search, new indexing and dictation in #{locale}" do
           package = create(:ai_package, :with_tiers, embedding_credential: endpoint('index'),
-                                                     embedding_model: 'new-index', embedding_dims: 1536)
+                                                     embedding_model: 'new-index', embedding_dims: 1536, active: true)
           package.tier_for('thorough').update!(chat_credential: endpoint('full'), chat_model: 'thorough-chat')
           package.tier_for('fast').update!(chat_credential: endpoint('quick'), chat_model: 'fast-chat')
           create(:ai_credential, :speech, display_name: 'Voice service')
-          space = ActsAsTenant.with_tenant(organisation) { create(:embedding_space, :byok, organisation: organisation) }
-          organisation.update!(ai_package: package, ai_package_tier_key: 'thorough', active_embedding_space_id: space.id)
+          ActsAsTenant.with_tenant(organisation) do
+            space = create(:embedding_space, :byok, organisation:)
+            organisation.update!(active_embedding_space: space, embedding_provider: space.embedding_provider,
+                                 embedding_model: space.embedding_model, embedding_dims: space.embedding_dims,
+                                 embedding_access_token: space.access_token, embedding_api_base: space.api_base)
+            params = Actors::SelectAiPackage.selection_params(organisation, package:, tier_key: 'thorough')
+            expect(Actors::SelectAiPackage.call(organisation:, params:, current_user: admin)).to be_success
+          end
 
           notice = activation_notice(locale)
           exercise_routes
@@ -384,11 +390,19 @@ RSpec.describe 'Organisations::AiSettings activation (GDPR AI opt-in)', type: :r
             %w[POST index.invalid /v1/embeddings new-index]
           ]
           expect(llm_requests).to eq(routes)
-          tasks = locale == :de ? %w[Chat Hilfsaufgaben Suche Indexierung] : ['Chat', 'Helper tasks', 'Search', 'Indexing']
+          tasks = if locale == :de
+                    ['Chat', 'Hilfsaufgaben', 'Semantische Suche', 'Indexierung']
+                  else
+                    ['Chat', 'Helper tasks', 'Semantic search', 'Indexing']
+                  end
           rows = Nokogiri::HTML(response.body).css('#ai_activation li').map { |item| item.text.squish }
           tasks.zip(llm_requests).each do |task, request|
             expect(rows).to include(a_string_including(task, request.second))
           end
+          location = locale == :de ? 'Verarbeitungsort' : 'Processing location'
+          unknown = locale == :de ? 'unbekannt' : 'unknown'
+          expect(rows).to include(a_string_including('vectors.example.test', "#{location} #{unknown}"),
+                                  a_string_including('index.invalid', "#{location} EU"))
           expect(notice).to include('Service full', 'Service quick', 'Service index', 'Voice service')
           expect(notice).not_to match(/OpenAI|Anthropic|USA/)
         end
@@ -501,7 +515,7 @@ RSpec.describe 'Organisations::AiSettings activation (GDPR AI opt-in)', type: :r
         activation_notice
 
         rows = Nokogiri::HTML(response.body).css('#ai_activation li').map { |item| item.text.squish }
-        expect(rows).to contain_exactly(a_string_ending_with('· Anthropic (Claude)'))
+        expect(rows).to contain_exactly(a_string_ending_with('· Anthropic (Claude) · Verarbeitungsort unbekannt'))
       end
 
       it 'names no recipient when there is no access' do
@@ -643,14 +657,6 @@ RSpec.describe 'Organisations::AiSettings activation (GDPR AI opt-in)', type: :r
     end
   end
 
-  # What the admin is TOLD, which until now was "activated" over every outcome.
-  #
-  # `ai_enabled` is the GDPR opt-in, not a statement that an embedding lane exists, and
-  # the two failed independently. An organisation activated without embedding access got a
-  # green notice, its content never entered the index at all (EmbeddingProcessingService
-  # writes the fragment only after the embedding call returns), and the first symptom was
-  # a search missing content days later, with the banner blaming "AI ranking".
-  #
   # Chat can be enabled independently of a missing embedding lane.
   describe 'what activation reports back' do
     before do
@@ -681,7 +687,11 @@ RSpec.describe 'Organisations::AiSettings activation (GDPR AI opt-in)', type: :r
     end
 
     context 'with a usable embedding lane' do
-      before { create(:ai_credential, provider: 'openai', active: true, enabled: true, purpose: 'both') }
+      before do
+        create(:ai_credential, provider: 'openai', active: true, enabled: true, purpose: 'both')
+        organisation.update!(embedding_provider: 'openai', embedding_access_token: "sk-#{'x' * 24}",
+                             embedding_model: 'text-embedding-3-small', embedding_dims: 1536)
+      end
 
       it 'reports plain success' do
         expect(flash_after_activate[:notice]).to eq(I18n.t('flash.ai_settings.activated'))

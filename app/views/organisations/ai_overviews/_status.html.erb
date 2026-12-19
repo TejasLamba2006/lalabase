@@ -36,6 +36,7 @@
     <% end %>
   </p>
   <% if ai_on %>
+    <%= render 'organisations/shared/ai_search_status', organisation: @organisation %>
     <%# A div, not a p: the switch action is a form, and a <p> cannot hold one — the
         browser would close the paragraph and drop the form onto its own line. %>
     <div class="mt-2 flex flex-wrap items-center gap-x-2">
