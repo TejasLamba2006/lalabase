@@ -35,8 +35,10 @@ RSpec.describe ChatResponseJob, type: :job do
     { type: 'capability', id: id, name: name }
   end
 
-  let(:organisation) { create(:organisation) }
-  let(:project)      { create(:project, organisation: organisation) }
+  let(:organisation) do
+    create(:organisation, embedding_provider: 'openai', embedding_access_token: 'sk-test-embedding-access')
+  end
+  let(:project) { create(:project, organisation: organisation) }
   # ⚠️ The owner needs REACH for the retrieval to run at all. Since projekt_chat_abbau
   # every chat takes the org path, which resolves the asker's per-area projects FIRST
   # and returns an empty Result without embedding anything when that map is empty. An
@@ -59,11 +61,9 @@ RSpec.describe ChatResponseJob, type: :job do
     ActsAsTenant.current_tenant = organisation
     # Embedding v2 PR 4b: the RAG layers read the content_embeddings sidecar, whose
     # vector space is resolved via Lalabase::Llm::Factory.embedding_space_for — which
-    # resolves a credential and would raise here (the retriever's rescue would then
-    # silently return nil). Pinned to the default triple, exactly what the real
-    # resolution yields for an unconfigured org, so the sidecar rows seeded below
-    # match. The credential-missing behaviour of the RAG path stays pinned separately
-    # through Factory.for_embeddings.
+    # needs a configured space. Match the triple of the sidecar rows seeded below.
+    # The transport and the reader's notice are exercised without this stub in
+    # spec/components/neo/chat/semantic_context_spec.rb.
     stub_default_embedding_space
     pin_exact_vector_scans
   end
@@ -198,7 +198,8 @@ RSpec.describe ChatResponseJob, type: :job do
 
   describe '#retrieve_rag_context — RAG-context retrieval (M7)' do
     let(:embed_provider) do
-      instance_double(Lalabase::Llm::OpenAiProvider, billing_credential: nil,
+      instance_double(Lalabase::Llm::OpenAiProvider, billing_credential: nil, organisation: organisation,
+                                                     verify_search_access!: Lalabase::Llm::Factory.embedding_source_key(organisation),
                                                      embed_with_usage: { embedding: Array.new(1536, 0.1), total_tokens: 5 },
                                                      provider_name: 'openai',
                                                      default_embedding_model: 'text-embedding-3-small')
@@ -255,20 +256,26 @@ RSpec.describe ChatResponseJob, type: :job do
       end
     end
 
-    it 'returns nil if embedding provider raises (RAG must never break chat)' do
+    it 'returns a blank result with a warning when the embedding provider rejects the key' do
       ActsAsTenant.with_tenant(organisation) do
         chat.chatposts.create!(organisation: organisation, role: 'user', content: 'q')
         allow(embed_provider).to receive(:embed_with_usage).and_raise(Lalabase::Llm::Provider::AuthError.new('unauthorised'))
-        expect(described_class.new.send(:retrieve_rag_context, chat)).to be_blank
+        result = described_class.new.send(:retrieve_rag_context, chat, asker: chat_owner)
+        expect(embed_provider).to have_received(:embed_with_usage).once
+        expect(result).to be_blank
+        expect(result).to have_attributes(coverage: { semantic_degraded: true })
       end
     end
 
-    it 'returns nil if no embedding credential is configured' do
+    it 'returns a blank result with a warning when no embedding credential is configured' do
       ActsAsTenant.with_tenant(organisation) do
         chat.chatposts.create!(organisation: organisation, role: 'user', content: 'q')
         allow(Lalabase::Llm::Factory).to receive(:for_embeddings)
           .and_raise(Lalabase::Llm::Factory::MissingCredentialError.new('no creds'))
-        expect(described_class.new.send(:retrieve_rag_context, chat)).to be_blank
+        result = described_class.new.send(:retrieve_rag_context, chat, asker: chat_owner)
+        expect(Lalabase::Llm::Factory).to have_received(:for_embeddings).with(organisation, space: :active).once
+        expect(result).to be_blank
+        expect(result).to have_attributes(coverage: { semantic_degraded: true })
       end
     end
 
@@ -900,7 +907,8 @@ RSpec.describe ChatResponseJob, type: :job do
 
   describe '#respond — persists source_citations on assistant chatpost (M7)' do
     let(:embed_provider) do
-      instance_double(Lalabase::Llm::OpenAiProvider, billing_credential: nil,
+      instance_double(Lalabase::Llm::OpenAiProvider, billing_credential: nil, organisation: organisation,
+                                                     verify_search_access!: Lalabase::Llm::Factory.embedding_source_key(organisation),
                                                      embed_with_usage: { embedding: Array.new(1536, 0.1), total_tokens: 5 },
                                                      provider_name: 'openai',
                                                      default_embedding_model: 'text-embedding-3-small')
@@ -1154,7 +1162,8 @@ RSpec.describe ChatResponseJob, type: :job do
 
   describe 'citation hygiene on LLM failure (M7)' do
     let(:embed_provider) do
-      instance_double(Lalabase::Llm::OpenAiProvider, billing_credential: nil,
+      instance_double(Lalabase::Llm::OpenAiProvider, billing_credential: nil, organisation: organisation,
+                                                     verify_search_access!: Lalabase::Llm::Factory.embedding_source_key(organisation),
                                                      embed_with_usage: { embedding: Array.new(1536, 0.1), total_tokens: 5 },
                                                      provider_name: 'openai',
                                                      default_embedding_model: 'text-embedding-3-small')
@@ -1262,7 +1271,8 @@ RSpec.describe ChatResponseJob, type: :job do
 
   describe "#respond — error copy renders in the chat's pinned language (M8.3.9 R3)" do
     let(:embed_provider) do
-      instance_double(Lalabase::Llm::OpenAiProvider, billing_credential: nil, embed_with_usage: { embedding: Array.new(1536, 0.1), total_tokens: 5 },
+      instance_double(Lalabase::Llm::OpenAiProvider, billing_credential: nil, organisation: organisation,
+                                                     verify_search_access!: Lalabase::Llm::Factory.embedding_source_key(organisation), embed_with_usage: { embedding: Array.new(1536, 0.1), total_tokens: 5 },
                                                      provider_name: 'openai',
                                                      default_embedding_model: 'text-embedding-3-small')
     end
@@ -1362,7 +1372,8 @@ RSpec.describe ChatResponseJob, type: :job do
   describe '#respond — a question about Lalabase itself (product knowledge S2)',
            :product_knowledge_table_as_given do
     let(:embed_provider) do
-      instance_double(Lalabase::Llm::OpenAiProvider, billing_credential: nil, embed_with_usage: { embedding: Array.new(1536, 0.1), total_tokens: 5 },
+      instance_double(Lalabase::Llm::OpenAiProvider, billing_credential: nil, organisation: organisation,
+                                                     verify_search_access!: Lalabase::Llm::Factory.embedding_source_key(organisation), embed_with_usage: { embedding: Array.new(1536, 0.1), total_tokens: 5 },
                                                      provider_name: 'openai',
                                                      default_embedding_model: 'text-embedding-3-small')
     end
@@ -1410,7 +1421,8 @@ RSpec.describe ChatResponseJob, type: :job do
   # ==========================================================================
   describe '#respond — tool-loop integration (M8.3.8)' do
     let(:embed_provider) do
-      instance_double(Lalabase::Llm::OpenAiProvider, billing_credential: nil, embed_with_usage: { embedding: Array.new(1536, 0.1), total_tokens: 5 },
+      instance_double(Lalabase::Llm::OpenAiProvider, billing_credential: nil, organisation: organisation,
+                                                     verify_search_access!: Lalabase::Llm::Factory.embedding_source_key(organisation), embed_with_usage: { embedding: Array.new(1536, 0.1), total_tokens: 5 },
                                                      provider_name: 'openai',
                                                      default_embedding_model: 'text-embedding-3-small')
     end
@@ -1591,7 +1603,8 @@ RSpec.describe ChatResponseJob, type: :job do
   # provider is a double here. Embeddings stay OpenAI — hardcoded project-wide.)
   describe '#respond — Anthropic chat provider path (M8.3.9)' do
     let(:embed_provider) do
-      instance_double(Lalabase::Llm::OpenAiProvider, billing_credential: nil, embed_with_usage: { embedding: Array.new(1536, 0.1), total_tokens: 5 },
+      instance_double(Lalabase::Llm::OpenAiProvider, billing_credential: nil, organisation: organisation,
+                                                     verify_search_access!: Lalabase::Llm::Factory.embedding_source_key(organisation), embed_with_usage: { embedding: Array.new(1536, 0.1), total_tokens: 5 },
                                                      provider_name: 'openai',
                                                      default_embedding_model: 'text-embedding-3-small')
     end
@@ -1704,7 +1717,8 @@ RSpec.describe ChatResponseJob, type: :job do
   # touched by the 2-call integration tests. Drive it through the real job.
   describe '#respond — forced-final stream_chat path (M8.3.8)' do
     let(:embed_provider) do
-      instance_double(Lalabase::Llm::OpenAiProvider, billing_credential: nil, embed_with_usage: { embedding: Array.new(1536, 0.1), total_tokens: 5 },
+      instance_double(Lalabase::Llm::OpenAiProvider, billing_credential: nil, organisation: organisation,
+                                                     verify_search_access!: Lalabase::Llm::Factory.embedding_source_key(organisation), embed_with_usage: { embedding: Array.new(1536, 0.1), total_tokens: 5 },
                                                      provider_name: 'openai',
                                                      default_embedding_model: 'text-embedding-3-small')
     end
@@ -1764,7 +1778,8 @@ RSpec.describe ChatResponseJob, type: :job do
   # normally (final answer + succeeded:false audit), NOT hit its error handler.
   describe '#respond — tool crash resilience (M8.3.8)' do
     let(:embed_provider) do
-      instance_double(Lalabase::Llm::OpenAiProvider, billing_credential: nil, embed_with_usage: { embedding: Array.new(1536, 0.1), total_tokens: 5 },
+      instance_double(Lalabase::Llm::OpenAiProvider, billing_credential: nil, organisation: organisation,
+                                                     verify_search_access!: Lalabase::Llm::Factory.embedding_source_key(organisation), embed_with_usage: { embedding: Array.new(1536, 0.1), total_tokens: 5 },
                                                      provider_name: 'openai',
                                                      default_embedding_model: 'text-embedding-3-small')
     end
@@ -1813,7 +1828,8 @@ RSpec.describe ChatResponseJob, type: :job do
   # baseline and a tool must appear ONCE in the persisted source_citations.
   describe '#respond — job-level citation dedup overlap (M8.3.8)' do
     let(:embed_provider) do
-      instance_double(Lalabase::Llm::OpenAiProvider, billing_credential: nil, embed_with_usage: { embedding: Array.new(1536, 0.1), total_tokens: 5 },
+      instance_double(Lalabase::Llm::OpenAiProvider, billing_credential: nil, organisation: organisation,
+                                                     verify_search_access!: Lalabase::Llm::Factory.embedding_source_key(organisation), embed_with_usage: { embedding: Array.new(1536, 0.1), total_tokens: 5 },
                                                      provider_name: 'openai',
                                                      default_embedding_model: 'text-embedding-3-small')
     end
@@ -1977,7 +1993,8 @@ RSpec.describe ChatResponseJob, type: :job do
 
   describe '#respond — regenerate in place (end-to-end)' do
     let(:embed_provider) do
-      instance_double(Lalabase::Llm::OpenAiProvider, billing_credential: nil, embed_with_usage: { embedding: Array.new(1536, 0.1), total_tokens: 5 },
+      instance_double(Lalabase::Llm::OpenAiProvider, billing_credential: nil, organisation: organisation,
+                                                     verify_search_access!: Lalabase::Llm::Factory.embedding_source_key(organisation), embed_with_usage: { embedding: Array.new(1536, 0.1), total_tokens: 5 },
                                                      provider_name: 'openai',
                                                      default_embedding_model: 'text-embedding-3-small')
     end
@@ -2203,7 +2220,8 @@ RSpec.describe ChatResponseJob, type: :job do
   describe '#respond — source attribution (Slice 2)', :ci_guard do
     let(:query_vector) { Array.new(EmbeddingSidecarHelpers::DEFAULT_EMBEDDING_SPACE[:embedding_dims], 0.1) }
     let(:embed_provider) do
-      instance_double(Lalabase::Llm::OpenAiProvider, billing_credential: nil, embed_with_usage: { embedding: query_vector, total_tokens: 5 },
+      instance_double(Lalabase::Llm::OpenAiProvider, billing_credential: nil, organisation: organisation,
+                                                     verify_search_access!: Lalabase::Llm::Factory.embedding_source_key(organisation), embed_with_usage: { embedding: query_vector, total_tokens: 5 },
                                                      provider_name: 'openai',
                                                      default_embedding_model: 'text-embedding-3-small')
     end
@@ -2868,7 +2886,8 @@ RSpec.describe ChatResponseJob, type: :job do
   # The examples above stub the Runner; this pins the seam between them.
   describe 'org-wide thread end to end (S3a T3)' do
     let(:embed_provider) do
-      instance_double(Lalabase::Llm::OpenAiProvider, billing_credential: nil,
+      instance_double(Lalabase::Llm::OpenAiProvider, billing_credential: nil, organisation: organisation,
+                                                     verify_search_access!: Lalabase::Llm::Factory.embedding_source_key(organisation),
                                                      embed_with_usage: { embedding: Array.new(1536, 0.1), total_tokens: 5 },
                                                      provider_name: 'openai',
                                                      default_embedding_model: 'text-embedding-3-small')

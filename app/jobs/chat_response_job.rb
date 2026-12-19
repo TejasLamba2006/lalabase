@@ -356,15 +356,16 @@ class ChatResponseJob < ApplicationJob
   # applies between tools. nil when nothing reported a reach.
   def narrowest_coverage(*coverages)
     present = coverages.compact
-    narrowest = present.min_by { |coverage| coverage[:searched] }
-    # ⚠️ Same rule as Runner#track_coverage, and for the same reason (review of
-    # #642): the numbers compete, `outside` is OR-ed. The retrieval coverage counts
-    # only the projects that actually returned content, so it is usually the
-    # narrower one and it never sets the flag -- min_by would hand back the hash
-    # without it and the sentence under the answer would be gone.
-    return narrowest if narrowest.nil? || present.none? { |coverage| coverage[:outside] }
+    return if present.empty?
 
-    narrowest.merge(outside: true)
+    # A failed search has no project count. Preserve its warning alongside
+    # the actual reach of any direct reads, including on a later revision.
+    narrowest = present.min_by { |coverage| coverage.fetch(:searched, Float::INFINITY) }.dup
+    # Each source reports the scope it could search. A wider source may
+    # still be the only one reporting that results were out of scope.
+    narrowest[:outside] = true if present.any? { |coverage| coverage[:outside] }
+    narrowest[:semantic_degraded] = true if present.any? { |coverage| coverage[:semantic_degraded] }
+    narrowest
   end
 
   # Observability for the marker follow rate in production (Plan §6.2). info-level:
@@ -778,8 +779,9 @@ class ChatResponseJob < ApplicationJob
     Rails.logger.warn "ChatResponseJob: language detection failed: #{e.class}: #{e.message}"
   end
 
-  # Returns a Retriever::Result or nil. Never raises — RAG failure must not
-  # break chat. A failed embedding call just downgrades to a context-free reply.
+  # A failed lookup still permits the chat and authorised tool reads. Only
+  # failures carry the warning. A normal empty result and a skipped lookup
+  # (no question) say nothing about search availability.
   #
   # `before` (regenerate, Plan §9): retrieve context for the question that the
   # target answer responded to — the latest non-assistant post strictly before
@@ -803,18 +805,19 @@ class ChatResponseJob < ApplicationJob
   # Quota exhausted on the embedding side: degrade to a context-free reply (the
   # chat itself still runs if it's on a non-quota/BYOK provider). Info, not warn —
   # a paused quota is expected, not a failure.
-  rescue Lalabase::Llm::QuotaExceededError => e
-    Rails.logger.info "ChatResponseJob: RAG skipped, AI quota exhausted: #{e.message}"
-    nil
+  rescue Lalabase::Llm::QuotaExceededError
+    Rails.logger.info 'ChatResponseJob: RAG skipped, AI quota exhausted'
+    unavailable_context
   rescue Lalabase::Llm::Provider::Error => e
-    Rails.logger.warn "ChatResponseJob: RAG embedding failed, falling back: #{e.message}"
-    nil
-  rescue Lalabase::Llm::Factory::MissingCredentialError => e
-    Rails.logger.warn "ChatResponseJob: RAG skipped, no embedding credential: #{e.message}"
-    nil
+    Rails.logger.warn "ChatResponseJob: RAG embedding failed: #{Lalabase::Llm::Provider.error_kind(e)}"
+    unavailable_context
   rescue StandardError => e
-    Rails.logger.error "ChatResponseJob: unexpected RAG error: #{e.class}: #{e.message}"
-    nil
+    Rails.logger.error "ChatResponseJob: unexpected RAG error: #{e.class}"
+    unavailable_context
+  end
+
+  def unavailable_context
+    Lalabase::ProjectRag::Retriever::Result.empty(coverage: { semantic_degraded: true })
   end
 
   # The question's author — the same post the RAG query comes from (latest non-assistant

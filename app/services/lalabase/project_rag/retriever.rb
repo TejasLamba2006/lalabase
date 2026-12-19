@@ -46,9 +46,13 @@ module Lalabase
       # tool rounds' coverage (narrowest wins) so a tool-free answer is labelled too.
       Result = Struct.new(:vision, :capabilities, :symbols, :content, :citations, :coverage,
                           keyword_init: true) do
+        def self.empty(coverage: nil)
+          new(vision: nil, capabilities: [], symbols: [], content: [], citations: [], coverage: coverage)
+        end
+
         def empty?
           # content is nil ONLY for a Result built without the field — the code-layer
-          # Result unit specs do this; the real paths (#call / #empty_result) always
+          # Result unit specs do this; the real paths (#call / .empty) always
           # set it. to_a keeps #empty? safe for that spec case.
           vision.nil? && capabilities.empty? && symbols.empty? && content.to_a.empty?
         end
@@ -75,7 +79,7 @@ module Lalabase
       # costs is recall on a question that does not sound like a code question but
       # needs code to answer.
       def call
-        return empty_result if @query.empty?
+        return Result.empty if @query.empty?
 
         org_call
       end
@@ -191,10 +195,6 @@ module Lalabase
         # Dedup by target (R4): several fragments of the same ticket/note/document
         # collapse to ONE citation. Code-layer ids are unique, so they pass through.
         cites.compact.uniq { |c| [c[:type], c[:id]] }
-      end
-
-      def empty_result
-        Result.new(vision: nil, capabilities: [], symbols: [], content: [], citations: [])
       end
     end
   end
