@@ -18,6 +18,7 @@ RSpec.describe ProjectIndexerJob, type: :job do
   let(:chat_provider)  { instance_double(Lalabase::Llm::OpenAiProvider, provider_name: 'openai') }
   let(:embed_provider) do
     instance_double(Lalabase::Llm::OpenAiProvider, provider_name: 'openai',
+                                                   verify_indexing_access!: nil,
                                                    default_embedding_model: 'text-embedding-3-small',
                                                    expected_embedding_dims: 1536)
   end
@@ -277,8 +278,9 @@ RSpec.describe ProjectIndexerJob, type: :job do
 
     before do
       stub_external!
-      real = Lalabase::Llm::OpenAiProvider.new(api_key: 'sk-test-secret', organisation: organisation)
-      allow(Lalabase::Llm::Factory).to receive(:for_embeddings).and_return(real)
+      organisation.update!(embedding_provider: 'openai', embedding_access_token: "sk-#{SecureRandom.hex(16)}",
+                           embedding_model: 'text-embedding-3-small', embedding_dims: 1536)
+      allow(Lalabase::Llm::Factory).to receive(:for_embeddings).and_call_original
       answer_open_ai_clients_from_the_socket
       open_ai_answers(:post, '/v1/embeddings', status: 429, body: { error: { message: words } })
     end
@@ -1051,6 +1053,7 @@ RSpec.describe ProjectIndexerJob, type: :job do
     let(:embedding) { Array.new(1024, 0.1) }
     let(:embed_provider) do
       instance_double(Lalabase::Llm::OpenAiProvider, provider_name: 'openai_compatible',
+                                                     verify_indexing_access!: nil,
                                                      default_embedding_model: 'mistral-embed',
                                                      expected_embedding_dims: 1024)
     end

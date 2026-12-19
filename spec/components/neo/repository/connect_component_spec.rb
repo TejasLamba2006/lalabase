@@ -16,7 +16,7 @@ RSpec.describe Neo::Repository::ConnectComponent, type: :component do
   let(:organisation) do
     create(:organisation, code_indexing_enabled: true,
                           ai_provider: 'openai', preferred_chat_model: 'gpt-test', ai_access_token: 'sk-test-1234567890abcdef',
-                          embedding_access_token: 'sk-test-1234567890abcdef')
+                          embedding_provider: 'openai', embedding_access_token: 'sk-test-1234567890abcdef')
   end
   let(:project)      { create(:project, organisation: organisation) }
   let(:new_repo)     { ProjectRepository.new(project: project, organisation: organisation, provider: 'github') }

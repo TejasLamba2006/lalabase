@@ -5,7 +5,7 @@ require 'rails_helper'
 # Covers the manual "reindex now" trigger (POST reindex): who may fire it, that it
 # enqueues an incremental RepoReindexJob attributed to the clicking user, and that
 # it refuses to stack a second run while one is already in flight.
-RSpec.describe 'Project repository manual reindex', type: :request do
+RSpec.describe 'Project repository manual reindex', :ci_guard, type: :request do
   include ActiveJob::TestHelper
 
   # R4 (doc/ai_feature_registry_plan.md): the index UI stopped asking the bare opt-in and
@@ -16,7 +16,7 @@ RSpec.describe 'Project repository manual reindex', type: :request do
   let(:organisation) do
     create(:organisation, code_indexing_enabled: true,
                           ai_provider: 'openai', preferred_chat_model: 'gpt-test', ai_access_token: 'sk-test-1234567890abcdef',
-                          embedding_access_token: 'sk-test-1234567890abcdef')
+                          embedding_provider: 'openai', embedding_access_token: 'sk-test-1234567890abcdef')
   end
   let(:project) { ActsAsTenant.with_tenant(organisation) { create(:project, organisation: organisation) } }
   let(:repository) do
@@ -60,6 +60,18 @@ RSpec.describe 'Project repository manual reindex', type: :request do
       expect { post reindex_path }
         .to have_enqueued_job(RepoReindexJob)
         .with(repository, trigger: 'manual', triggered_by_user_id: user.id)
+    end
+
+    it 'refuses a stale reindex request when only an orphaned key and operator default remain', :chat_wire, :aggregate_failures do
+      create(:ai_credential, :active, :embedding_only, access_token: wire.key('other'))
+      organisation.update!(embedding_provider: nil, embedding_access_token: wire.key('orphan'))
+
+      expect { post reindex_path }.not_to have_enqueued_job(RepoReindexJob)
+      expect(response).to redirect_to(organisation_project_project_repositories_path(organisation, project))
+      expect(flash[:alert]).to eq(I18n.t('shared.ai.unavailable.not_configured'))
+      expect(flash[:notice]).to be_blank
+      expect(repository.project_index.reload.status).to eq('ready')
+      expect(wire.calls).to be_empty
     end
 
     it 'redirects back to the repositories page with a started notice' do

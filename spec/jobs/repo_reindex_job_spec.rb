@@ -3,8 +3,12 @@
 require 'rails_helper'
 
 RSpec.describe RepoReindexJob, type: :job do
-  let(:organisation) { create(:organisation, code_indexing_enabled: true) } # per-org beta feature on
-  let(:project)      { create(:project, organisation: organisation) }
+  let(:organisation) do
+    create(:organisation, code_indexing_enabled: true, embedding_provider: 'openai',
+                          embedding_access_token: 'sk-example-indexing-credential', embedding_model: 'text-embedding-3-small',
+                          embedding_dims: 1536)
+  end
+  let(:project) { create(:project, organisation: organisation) }
   let(:repository) do
     ActsAsTenant.with_tenant(organisation) do
       create(:project_repository, project: project, organisation: organisation,
@@ -27,6 +31,7 @@ RSpec.describe RepoReindexJob, type: :job do
   let(:embedding) { Array.new(1536, 0.1) }
   let(:embed_provider) do
     instance_double(Lalabase::Llm::OpenAiProvider, provider_name: 'openai',
+                                                   verify_indexing_access!: nil,
                                                    default_embedding_model: 'text-embedding-3-small',
                                                    expected_embedding_dims: 1536)
   end

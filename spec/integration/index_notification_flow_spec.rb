@@ -104,6 +104,7 @@ RSpec.describe 'Index-outcome notification flow' do
            start_line: 1, end_line: 2, signature: 'class A; end', language: 'ruby', metadata: {} }]
       )
       embed = instance_double(Lalabase::Llm::OpenAiProvider, provider_name: 'openai',
+                                                             verify_indexing_access!: nil,
                                                              default_embedding_model: 'm')
       allow(Lalabase::Llm::Factory).to receive(:for_embeddings).and_return(embed)
       allow(embed).to receive(:embed_batch).and_raise(StandardError, 'embed boom')

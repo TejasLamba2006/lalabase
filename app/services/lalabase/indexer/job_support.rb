@@ -74,6 +74,8 @@ module Lalabase
           I18n.t('shared.ai.quota_exhausted_member_hint')
         when Lalabase::Llm::Factory::MissingCredentialError
           error.hint || I18n.t('views.organisations.indexing.errors.ai_access_missing')
+        when Lalabase::Llm::Provider::NotSupportedError
+          I18n.t('views.organisations.indexing.errors.ai_access_missing')
         # AI switched off under a running job, after the gate at its start: the text
         # of the gate (#ai_enabled_or_settle_index!), so switching the AI on brings
         # the index back (Embeddings::ActivationBackfill.revivable_index?).
@@ -96,16 +98,33 @@ module Lalabase
             .truncate(2000)
       end
 
-      # Memoised per perform so Layer 4/3 + Layer 1 (initial index) and the
-      # incremental reindex each resolve the org's BYOK embedding provider once.
-      # Safe ONLY because one perform handles exactly one repo → one org: the
-      # memo ignores its argument after the first call. If a job ever loops over
-      # multiple orgs in a single perform, this must key by organisation instead.
+      # Keep the same configured writer across the layers of one repository run.
       def embedding_provider(organisation)
         # :configured — indexing WRITES, so it fills the target space (PR 6a).
         @embedding_provider ||= Lalabase::Llm::Factory.for_feature(
           :repository_indexing, organisation, lane: :embedding, space: :configured
         )
+      end
+
+      # Pin one destination for a run, but revalidate it after remote work
+      # before further spend, a symbol swap or advancing the commit. This
+      # also covers deletes and empty diffs that never call an embedding API.
+      def embedding_access_check(repo, index, trigger:, incremental:, triggered_by_user_id: nil)
+        @embedding_provider = nil
+        started_at = Time.current
+        lambda do
+          if @embedding_provider
+            @embedding_provider.verify_indexing_access!(repo.organisation)
+          else
+            embedding_provider(repo.organisation).default_embedding_model
+          end
+          true
+        rescue Lalabase::Llm::Provider::Error => e
+          index&.update!(status: 'failed', error_message: index_error_message(e, repo))
+          record_index_run(repo: repo, trigger: trigger, status: 'failed', started_at: started_at,
+                           incremental: incremental, error: e, triggered_by_user_id: triggered_by_user_id)
+          false
+        end
       end
 
       # The per-org beta gate (M10/D3) applies to BACKGROUND indexing too, not

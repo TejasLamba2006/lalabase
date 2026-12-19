@@ -328,6 +328,7 @@ RSpec.describe 'Webhooks::Repositories', :ci_guard, type: :request do
       )
 
       embed = instance_double(Lalabase::Llm::OpenAiProvider, provider_name: 'openai',
+                                                             verify_indexing_access!: nil,
                                                              default_embedding_model: 'text-embedding-3-small',
                                                              expected_embedding_dims: 1536)
       allow(Lalabase::Llm::Factory).to receive(:for_embeddings).and_return(embed)

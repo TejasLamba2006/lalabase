@@ -40,7 +40,10 @@ class ProjectIndexerJob < ApplicationJob
     ActsAsTenant.with_tenant(project_repository.organisation) do
       repo = ProjectRepository.find(project_repository.id)
       index = ensure_index(repo)
-      run_indexing(repo, index, trigger)
+      check_access = embedding_access_check(repo, index, trigger:, incremental: false, triggered_by_user_id: triggerer_id(repo, trigger))
+      return unless check_access.call
+
+      run_indexing(repo, index, trigger, &check_access)
     end
   end
 
@@ -58,7 +61,7 @@ class ProjectIndexerJob < ApplicationJob
     repo.reload.project_index
   end
 
-  def run_indexing(repo, index, trigger)
+  def run_indexing(repo, index, trigger, &check_access)
     started_at = Time.current
     index.update!(status: 'indexing', layer_4_status: 'indexing',
                   layer_3_status: 'indexing', layer_1_status: 'indexing',
@@ -68,8 +71,8 @@ class ProjectIndexerJob < ApplicationJob
     cloner = Lalabase::Indexer::GitCloner.new(repo)
     cloner.call do |path|
       scan = Lalabase::Indexer::RepoScanner.new(path).call
-      generate_layer_4_and_3(project, repo.organisation, scan) if first_repo_for_project?(project)
-      generate_layer_1(repo, index, path)
+      return false if first_repo_for_project?(project) && !generate_layer_4_and_3(project, repo.organisation, scan, &check_access)
+      return false unless generate_layer_1(repo, index, path, &check_access)
     end
 
     # last_indexed_commit FIX: without it EVERY first push webhook falls back to a
@@ -115,7 +118,9 @@ class ProjectIndexerJob < ApplicationJob
     !ProjectLayer4Vision.exists?(project_id: project.id)
   end
 
-  def generate_layer_4_and_3(project, organisation, scan)
+  def generate_layer_4_and_3(project, organisation, scan, &check_access)
+    return false unless check_access.call
+
     # The CHAT half of :repository_indexing (KI-Pakete P3). `lane:` is mandatory
     # here because the row spans both lanes — this line builds the chat provider,
     # the next one the embedding provider, and they route independently.
@@ -126,13 +131,18 @@ class ProjectIndexerJob < ApplicationJob
     chat_provider  = Lalabase::Llm::Factory.for_feature(:repository_indexing, organisation, lane: :chat)
     embed_provider = embedding_provider(organisation)
 
-    persist_vision(project, organisation, chat_provider, embed_provider, scan)
+    return false unless persist_vision(project, organisation, chat_provider, embed_provider, scan, &check_access)
+
     persist_capabilities(project, organisation, chat_provider, embed_provider, scan)
+    true
   end
 
-  def persist_vision(project, organisation, chat_provider, embed_provider, scan)
+  def persist_vision(project, organisation, chat_provider, embed_provider, scan, &check_access)
     result = Lalabase::Indexer::VisionGenerator.new(provider: chat_provider, scan: scan).call
     embedding = embed_provider.embed(text: result[:content])
+    # A saved vision makes the next run skip both generators. If access
+    # changed in flight, leave it retryable and skip the capabilities chat.
+    return false unless check_access.call
 
     # Vision + its sidecar row (triple + source_hash) in ONE transaction (m1). The
     # rescue below stays OUTSIDE it, so a Vision unique conflict rolls BOTH back
@@ -154,12 +164,14 @@ class ProjectIndexerJob < ApplicationJob
         indexed: true, embedded_at: Time.current
       )
     end
+    true
   rescue ActiveRecord::RecordNotUnique
     # A concurrent job already created the Vision for this project — treat as
     # success and move on (idempotent at the project level). By construction this
     # can only be the VISION's unique index: the sidecar row references the fresh
     # Vision UUID, so its triple row can never pre-exist.
     Rails.logger.info "ProjectIndexerJob: Vision already exists for project #{project.id}, skipping"
+    true
   end
 
   def persist_capabilities(project, organisation, chat_provider, embed_provider, scan)
@@ -202,9 +214,11 @@ class ProjectIndexerJob < ApplicationJob
 
   # ------------------------------------------------------------------ Layer 1 --
 
-  def generate_layer_1(repo, index, repo_path)
+  def generate_layer_1(repo, index, repo_path, &check_access)
     walker = Lalabase::Indexer::Symbols::Walker.new(repo_path)
     total = walker.file_count
+    return false unless check_access.call
+
     index.update!(layer_1_files_total: total, layer_1_files_done: 0)
 
     embed_provider = embedding_provider(repo.organisation)
@@ -240,5 +254,6 @@ class ProjectIndexerJob < ApplicationJob
       Lalabase::Indexer::SymbolPersistence.persist(repo:, embed_provider:, symbols: pending_symbols) if pending_symbols.any?
       index.update_columns(layer_1_files_done: files_done)
     end
+    true
   end
 end
