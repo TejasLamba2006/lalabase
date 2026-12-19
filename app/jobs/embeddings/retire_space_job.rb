@@ -51,10 +51,16 @@ module Embeddings
         locked = Organisation.lock.find_by(id: organisation.id)
         # nil   → the org was deleted while this job waited; nothing to retire.
         # equal → this space is active AGAIN (flip → roll-back within queue latency).
-        next if locked.nil? || locked.active_embedding_space_id == space.id
+        next unless locked&.ai_enabled?
+        next if locked.active_embedding_space_id == space.id
+        # A queued retirement can outlive a deselection or a return to
+        # this space. Neither permits retiring its vectors now.
+        next if Lalabase::Llm::Factory.embedding_space_for(locked, space: :configured) == space.triple
 
         Embeddings::SpaceIndexFlag.call(space: space, indexed: false)
       end
+    rescue Lalabase::Llm::Factory::MissingCredentialError
+      nil
     end
   end
 end

@@ -52,11 +52,11 @@ module Embeddings
     #   tell an INCOMPLETE space (rows missing) from a merely RETIRED one (rows present but
     #   de-indexed), which need opposite repairs (Actors::FlipEmbeddingModel).
     # @return [Hash{String => Integer}] per-model missing count
-    def self.missing_in_space(organisation:, space:, require_indexed: true)
+    def self.missing_in_space(organisation:, space:, require_indexed: true, check_source: false)
       TARGETS.to_h do |target|
         klass = target[:model].constantize
         scope = klass.where(organisation_id: organisation.id)
-        [target[:model], scope.where(missing_readable_row_sql(klass, require_indexed:), *space.values_at(
+        [target[:model], scope.where(missing_readable_row_sql(klass, require_indexed:, check_source:), *space.values_at(
           :embedding_provider, :embedding_model, :embedding_dims
         )).count]
       end
@@ -68,7 +68,7 @@ module Embeddings
     # load-bearing with PR 6a: retirement is the first writer that clears the flag, and
     # without it a retired row would read as a finished re-index while the read seam
     # cannot see it.
-    def self.missing_readable_row_sql(klass, require_indexed: true)
+    def self.missing_readable_row_sql(klass, require_indexed: true, check_source: false)
       <<~SQL.squish
         NOT EXISTS (
           SELECT 1 FROM content_embeddings ce
@@ -78,8 +78,21 @@ module Embeddings
             AND ce.embedding_model    = ?
             AND ce.embedding_dims     = ?
             #{'AND ce.indexed' if require_indexed}
+            #{"AND ce.source_hash = #{source_hash_expression(klass).to_sql}" if check_source}
         )
       SQL
+    end
+
+    # PostgreSQL equivalent of ContentEmbedding.source_hash_for. A delayed
+    # retirement can leave a retained space indexed even after its sources
+    # changed. Verify the hash before reactivation and before a return flip.
+    def self.source_hash_expression(klass)
+      column = TARGETS.find { |target| target[:model] == klass.name }.fetch(:text)
+      functions = Arel::Nodes::NamedFunction
+      text = functions.new('COALESCE', [klass.arel_table[column], Arel::Nodes.build_quoted('')])
+      bytes = functions.new('convert_to', [text, Arel::Nodes.build_quoted('UTF8')])
+      digest = functions.new('sha256', [bytes])
+      functions.new('encode', [digest, Arel::Nodes.build_quoted('hex')])
     end
 
     # Entry point per the app/services convention (CLAUDE.md): keyword args only.
@@ -111,13 +124,12 @@ module Embeddings
     #
     #   `true` is the customer-triggered switch (Actors::SelectAiPackage → the job):
     #   they chose the package, they pay for the re-embedding (E6).
-    #   `false` is every OPERATOR path — the rake tasks and DefaultModelMigrator's
-    #   ada-002 rollout. Those runs happen because WE changed something; billing a
+    #   `false` is every OPERATOR path. Those runs are maintenance: billing a
     #   customer's monthly quota for our own migration would also push them into the
     #   quota gate, i.e. break their chat and search as a side effect of our repair.
     #   Unmetered still means unmetered, not free: the spend is real, it is simply
     #   not attributed to the org's budget.
-    def initialize(organisation:, metered:, provider: nil, force: false, delta: false, target_space: nil,
+    def initialize(organisation:, metered:, force: false, delta: false, target_space: nil, rollback: false,
                    logger: Rails.logger)
       raise ArgumentError, 'force and delta are mutually exclusive (force is the superset)' if force && delta
 
@@ -131,7 +143,9 @@ module Embeddings
 
       @organisation = organisation
       @metered = metered
-      @provider = provider
+      raise Lalabase::Llm::Factory::MissingCredentialError.new(reason: :conflict) if target_space && !rollback
+      raise ArgumentError, 'rollback requires a held target and delta mode' if rollback && !(target_space && delta)
+
       @force = force
       @delta = delta
       @target_space = target_space
@@ -147,6 +161,9 @@ module Embeddings
     # @return [Hash{String => Result}] per-model summary
     def call
       ActsAsTenant.with_tenant(@organisation) do
+        @target_space&.reload
+        provider # Authorise even an empty corpus before any index flags can change.
+        reuse_retained_vectors unless @force
         TARGETS.to_h { |target| [target[:model], reindex_target(target)] }
       ensure
         # ensure, not a trailing call: a run that dies on table 4 has already PAID
@@ -169,10 +186,42 @@ module Embeddings
       # flip's anti-join would then never pass. With target_space: the provider comes
       # from THAT space's credential snapshot instead (roll-back, B2).
       @provider ||= if @target_space
-                      Lalabase::Llm::Factory.for_embedding_space(@target_space, @organisation)
+                      Lalabase::Llm::Factory.for_embedding_space(@target_space, @organisation, rollback: true)
                     else
                       Lalabase::Llm::Factory.for_embeddings(@organisation, space: :configured)
                     end
+    end
+
+    # A retained space is safe to reuse only for the confirmed destination.
+    # An interrupted build can leave indexed rows in it, so run the delta
+    # check on those too. Never advertise a stale row as readable.
+    def reuse_retained_vectors
+      space = @target_space || EmbeddingSpace.where(organisation_id: @organisation.id, **target_triple)
+                                             .where.not(retired_at: nil).first
+      return unless space
+
+      @organisation.with_lock do
+        authorize_return!(space)
+        @delta = true
+        TARGETS.each do |target|
+          klass = target[:model].constantize
+          vectors = ContentEmbedding.arel_table
+          matching_source = scope(klass).where(klass.arel_table[:id].eq(vectors[:embeddable_id]))
+                                        .where(self.class.source_hash_expression(klass).eq(vectors[:source_hash]))
+          space.content_embeddings.where(embeddable_type: klass.name, indexed: false)
+               .where(matching_source.arel.exists).update_all(indexed: true)
+        end
+      end
+    end
+
+    def authorize_return!(space)
+      factory = Lalabase::Llm::Factory
+      if @target_space
+        factory.for_embedding_space(space, @organisation, rollback: true)
+      elsif !@organisation.ai_enabled? || factory.embedding_space_for(@organisation, space: :configured) != space.triple ||
+            (@metered && !factory.embedding_switch_pending?(@organisation))
+        raise factory::MissingCredentialError.new(reason: :conflict)
+      end
     end
 
     # The space being written to. With target_space: the ROW is the authority; without

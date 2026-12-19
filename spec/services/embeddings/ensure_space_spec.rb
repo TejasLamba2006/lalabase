@@ -18,7 +18,13 @@ RSpec.describe Embeddings::EnsureSpace do
   let(:organisation) { create(:organisation) }
 
   let!(:system_credential) do
-    create(:ai_credential, :active, :embedding_only, provider: 'openai', access_token: 'sk-system')
+    create(:ai_credential, :active, :embedding_only, :eu_company, region: 'eu', provider: 'openai', access_token: 'sk-system')
+  end
+
+  def choose_package
+    package = create(:ai_package, :with_tiers, active: true, embedding_credential: system_credential,
+                                               embedding_model: 'text-embedding-3-small', embedding_dims: 1536)
+    organisation.update!(ai_package: package, ai_package_tier_key: 'fast')
   end
 
   before { ActsAsTenant.current_tenant = organisation }
@@ -26,6 +32,7 @@ RSpec.describe Embeddings::EnsureSpace do
   after { ActsAsTenant.current_tenant = nil }
 
   it 'creates the row for the org configured triple' do
+    choose_package
     space = described_class.call(organisation: organisation)
 
     expect(space.triple).to eq(
@@ -34,6 +41,7 @@ RSpec.describe Embeddings::EnsureSpace do
   end
 
   it 'is idempotent — a second call returns the same row' do
+    choose_package
     first = described_class.call(organisation: organisation)
 
     expect { described_class.call(organisation: organisation) }
@@ -82,9 +90,10 @@ RSpec.describe Embeddings::EnsureSpace do
 
     # A DIFFERENT triple is a different space — that is the whole point of the key.
     it 'creates a SECOND row when the triple itself changes' do
+      choose_package
       described_class.call(organisation: organisation)
 
-      organisation.update!(embedding_provider: 'openai_compatible', embedding_model: 'bge-1536',
+      organisation.update!(ai_package: nil, ai_package_tier_key: nil, embedding_provider: 'openai_compatible', embedding_model: 'bge-1536',
                            embedding_api_base: 'https://two.example.test/v1',
                            embedding_access_token: 'sk-two')
       described_class.call(organisation: organisation)
@@ -92,32 +101,21 @@ RSpec.describe Embeddings::EnsureSpace do
       expect(EmbeddingSpace.where(organisation_id: organisation.id).count).to eq(2)
     end
 
-    # NULL means "resolve the system credential", so dropping BYOK must clear the
-    # snapshot — leaving the old token would keep a revoked secret alive in the row.
-    it 'clears the snapshot when the org drops its BYOK setup for the same triple' do
-      # A system credential for the same provider must exist — without a token of its
-      # own the org falls back to it, and its default_model is what keeps the triple
-      # unchanged across the two calls.
-      compatible = create(:ai_credential, :active, :embedding_only, provider: 'openai_compatible',
-                                                                    access_token: 'sk-sys-compatible',
-                                                                    default_model: 'bge-1536',
-                                                                    additional_config: { 'uri_base' => 'https://sys.example.test/v1' })
+    it 'keeps the snapshot unchanged when BYOK is removed, even with a provider default' do
+      create(:ai_credential, :active, :embedding_only, :openai_compatible, default_model: 'bge-1536')
       organisation.update!(embedding_provider: 'openai_compatible', embedding_model: 'bge-1536',
                            embedding_api_base: 'https://one.example.test/v1',
                            embedding_access_token: 'sk-one')
       first = described_class.call(organisation: organisation)
 
       organisation.update!(embedding_access_token: nil)
-      space = described_class.call(organisation: organisation)
-
-      expect(space.id).to eq(first.id)
-      expect(space.access_token).to be_nil
-      # Dropping BYOK does not just clear the secret, it hands the row over to a
-      # NAMED system credential — the pin is what records which one (P0).
-      expect(space.ai_credential_id).to eq(compatible.id)
+      before = first.attributes
+      expect { described_class.call(organisation:) }.to raise_error(Lalabase::Llm::Factory::MissingCredentialError)
+      expect(first.reload.attributes).to eq(before)
     end
 
     it 'stores no copy of the system credential on the system path' do
+      choose_package
       space = described_class.call(organisation: organisation)
 
       expect([space.access_token, space.api_base, space.organization_id]).to all(be_nil)
@@ -127,16 +125,14 @@ RSpec.describe Embeddings::EnsureSpace do
     # the rotating token — it freezes WHICH credential this space belongs to, so a
     # second system credential of the same provider cannot take the row over (P0).
     it 'pins the resolved system credential by id on the system path' do
+      choose_package
       space = described_class.call(organisation: organisation)
 
       expect(space.ai_credential_id).to eq(system_credential.id)
     end
 
-    # THE point of the column, on the refresh path. Every other snapshot value here is
-    # rewritten on each call; re-resolving the pin too would hand the held space to
-    # whichever credential owns the provider's default slot today — the swap the column
-    # exists to prevent, reached through `flip`/`build_target` instead of through a read.
     it 'keeps an existing pin when another credential has become the provider default' do
+      choose_package
       first = described_class.call(organisation: organisation)
       successor = create(:ai_credential, :embedding_only, provider: 'openai',
                                                           access_token: 'sk-successor',
@@ -150,39 +146,27 @@ RSpec.describe Embeddings::EnsureSpace do
       expect(AiCredential.active_for_provider('openai')).to eq(successor)
     end
 
-    # A divergence is legitimate, not a fault — but silent it would look like the pin
-    # had followed the default. Once per refresh is what makes the P1 repoint an
-    # explicit act instead of something a reindex quietly did.
-    it 'warns when the pin and the current provider default diverge' do
-      described_class.call(organisation: organisation)
-      successor = create(:ai_credential, :embedding_only, provider: 'openai',
-                                                          access_token: 'sk-successor',
-                                                          default_model: system_credential.default_model)
-      AiCredential.activate!(successor.id)
-
-      expect(Rails.logger).to receive(:warn).with(/stays pinned to credential/)
-
-      described_class.call(organisation: organisation)
+    it 'does not look up the provider default when refreshing the package binding' do
+      choose_package
+      first = described_class.call(organisation:)
+      expect(AiCredential).not_to receive(:active_for_provider)
+      expect(described_class.call(organisation:)).to eq(first)
     end
 
-    # The one case that still clears the pin: from here on the row's own token serves it,
-    # and the read path (Factory#descriptor_from_space) never consults a pin again — a
-    # leftover would name a credential nothing reads.
-    it 'clears the pin when a pinned row switches to BYOK' do
-      first = described_class.call(organisation: organisation)
-      expect(first.ai_credential_id).to eq(system_credential.id)
-
-      organisation.update!(embedding_access_token: 'sk-own',
-                           embedding_api_base: 'https://own.example.test/v1')
-      space = described_class.call(organisation: organisation)
-
-      expect(space.id).to eq(first.id)
-      expect(space.ai_credential_id).to be_nil
+    it 'does not hand a package space to an own credential with the same triple' do
+      choose_package
+      first = described_class.call(organisation:)
+      organisation.update!(ai_package: nil, ai_package_tier_key: nil, embedding_provider: 'openai',
+                           embedding_access_token: 'sk-test-embedding-key-1234567')
+      expect { described_class.call(organisation:) }.to raise_error(Lalabase::Llm::Factory::MissingCredentialError)
+      expect(first.reload.ai_credential_id).to eq(system_credential.id)
+      expect(first.access_token).to be_nil
     end
   end
 
   it 'scopes the row to the organisation it was called for' do
-    other = create(:organisation, name: 'Other', subdomain: 'other-ensure')
+    other = create(:organisation, name: 'Other', subdomain: 'other-ensure', embedding_provider: 'openai',
+                                  embedding_access_token: 'sk-test-embedding-key-1234567')
 
     space = ActsAsTenant.with_tenant(other) { described_class.call(organisation: other) }
 

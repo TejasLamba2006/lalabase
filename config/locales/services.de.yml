@@ -133,6 +133,7 @@ de:
       # landen im Admin-Bereich und in der Rake-Ausgabe — beide lesen Betreiber, keine
       # Endnutzer, deshalb dürfen sie konkret werden (Modell + Fehlzahl).
       flip_embedding_model:
+        unauthorized_target: "Für diesen Vektorraum fehlt eine gültige Freigabe."
         foreign_space: "Der Ziel-Raum gehört zu einer anderen Organisation."
         organisation_gone: "Die Organisation existiert nicht mehr — während der Prüfung wurde sie gelöscht."
         already_active: "Dieser Vektorraum bedient bereits die Suche."

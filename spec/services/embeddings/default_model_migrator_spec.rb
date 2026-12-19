@@ -2,11 +2,6 @@
 
 require 'rails_helper'
 
-# Covers the ada-002 → text-embedding-3-small rollout task. Intent per example:
-# WHICH orgs the migrator touches (only system-default ones), that it relabels a
-# materialised legacy default to nil, that BYOK/divergent orgs are left alone, and
-# that a second run is a no-op. The actual re-embedding is stubbed here — its own
-# behaviour lives in organisation_reindexer_spec.
 RSpec.describe Embeddings::DefaultModelMigrator do
   # Stub the reindexer so no example reaches the real Factory/OpenAI. It returns an
   # empty per-model hash; we assert on WHO gets reindexed, not on vector output.
@@ -23,15 +18,15 @@ RSpec.describe Embeddings::DefaultModelMigrator do
   end
 
   describe '#call — selection' do
-    it 'processes a nil/nil system-default org and re-embeds it' do
-      org = create(:organisation, subdomain: 'sysdefault',
-                                  embedding_provider: nil, embedding_model: nil)
+    it 'skips an organisation with no chosen provider or model' do
+      create(:organisation, subdomain: 'sysdefault',
+                            embedding_provider: nil, embedding_model: nil)
 
       summary = run
 
-      expect(summary.results.map(&:organisation_id)).to contain_exactly(org.id)
-      expect(summary.skipped).to eq(0)
-      expect(reindexer).to have_received(:call).once
+      expect(summary.results).to be_empty
+      expect(summary.skipped).to eq(1)
+      expect(reindexer).not_to have_received(:call)
     end
 
     it 'leaves a BYOK org (own embedding_access_token) untouched' do
@@ -67,58 +62,51 @@ RSpec.describe Embeddings::DefaultModelMigrator do
       expect(reindexer).not_to have_received(:call)
     end
 
-    it 'processes system-default orgs and skips BYOK/divergent in one mixed run' do
-      sys_default = create(:organisation, subdomain: 'mixed-sys', embedding_provider: 'openai')
+    it 'also skips a provider-only choice among other organisations' do
+      create(:organisation, subdomain: 'mixed-sys', embedding_provider: 'openai')
       create(:organisation, subdomain: 'mixed-byok', embedding_provider: 'openai',
                             embedding_access_token: 'sk-x')
       create(:organisation, subdomain: 'mixed-compat', embedding_provider: 'openai_compatible')
 
       summary = run
 
-      expect(summary.migrated).to eq(1)
-      expect(summary.skipped).to eq(2)
-      expect(summary.results.map(&:organisation_id)).to contain_exactly(sys_default.id)
+      expect(summary.migrated).to be_zero
+      expect(summary.skipped).to eq(3)
+      expect(summary.results).to be_empty
     end
   end
 
-  describe '#call — model normalisation' do
-    it 'resets a materialised legacy ada-002 model to nil (follow system default)' do
-      org = create(:organisation, subdomain: 'legacy', embedding_provider: 'openai',
-                                  embedding_model: 'text-embedding-ada-002')
+  it 'preserves a materialised legacy model even when reindex is disabled' do
+    org = create(:organisation, embedding_provider: 'openai', embedding_model: 'text-embedding-ada-002')
+    before = org.attributes
 
-      result = run(reindex: false).results.first
-
-      expect(result.normalised).to be(true)
-      expect(org.reload.embedding_model).to be_nil
-    end
-
-    it 'does not write when the model is already nil' do
-      create(:organisation, subdomain: 'already-nil', embedding_provider: 'openai', embedding_model: nil)
-
-      expect(run(reindex: false).results.first.normalised).to be(false)
-    end
-
-    it 'is idempotent — a second run normalises nothing' do
-      create(:organisation, subdomain: 'idem', embedding_provider: 'openai',
-                            embedding_model: 'text-embedding-ada-002')
-
-      run(reindex: false)
-      second = run(reindex: false)
-
-      expect(second.results.first.normalised).to be(false)
-    end
+    expect(run(reindex: false)).to have_attributes(migrated: 0, skipped: 1, results: [])
+    expect(org.reload.attributes).to eq(before)
+    expect(reindexer).not_to have_received(:call)
   end
 
-  describe '#call — reindex resilience' do
-    it 'skips (logs) an org whose reindex raises a provider error instead of aborting the run' do
-      create(:organisation, subdomain: 'no-cred', embedding_provider: 'openai')
-      allow(reindexer).to receive(:call)
-        .and_raise(Lalabase::Llm::Factory::MissingCredentialError, 'no credential')
+  it 'remains idempotent on a second run with reindex enabled' do
+    org = create(:organisation, embedding_provider: 'openai', embedding_model: 'text-embedding-ada-002')
+    first = run
+    before = org.reload.attributes
 
-      summary = run
+    expect(run).to eq(first)
+    expect(org.reload.attributes).to eq(before)
+    expect(reindexer).not_to have_received(:call)
+  end
 
-      expect(summary.migrated).to eq(1)
-      expect(summary.results.first.reindex).to be_nil
-    end
+  it 'does not rewrite an unset model' do
+    org = create(:organisation, embedding_provider: 'openai', embedding_model: nil)
+    expect { run(reindex: false) }.not_to(change { org.reload.attributes })
+  end
+
+  it 'explains the skipped run to the operator without attempting a provider lookup' do
+    create(:organisation, embedding_provider: 'openai')
+    logger = instance_spy(Logger)
+    summary = described_class.new(logger:).call
+
+    expect(logger).to have_received(:warn).with(/No implicit embedding default/)
+    expect(summary).to have_attributes(migrated: 0, skipped: 1, results: [])
+    expect(reindexer).not_to have_received(:call)
   end
 end

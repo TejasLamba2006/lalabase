@@ -3,7 +3,7 @@
 require 'rails_helper'
 
 RSpec.describe Embeddings::ReindexOrganisationJob do
-  let(:organisation) { create(:organisation) }
+  let(:organisation) { create(:organisation, embedding_provider: 'openai', embedding_access_token: 'sk-test-embedding-key-1234567') }
 
   # metered: true is asserted, not just presence of the call: this job IS the
   # customer-triggered path (P4a), and it is the ONE caller of the reindexer that

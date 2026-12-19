@@ -16,9 +16,9 @@ require 'rails_helper'
 # records" and the first still passes while the second fails. Without it the weaker
 # implementation would look fully tested (M3, series plan §5.3 step 3).
 RSpec.describe Actors::FlipEmbeddingModel do
-  let(:organisation) { create(:organisation) }
+  let(:organisation) { create(:organisation, embedding_provider: 'openai', embedding_access_token: 'sk-test-embedding-key-1234567') }
   let(:user)         { create(:user) }
-  let(:target)       { create(:embedding_space, organisation: organisation, embedding_model: 'target-model') }
+  let(:target)       { create(:embedding_space, organisation:, access_token: organisation.embedding_access_token) }
 
   before { ActsAsTenant.current_tenant = organisation }
   after  { ActsAsTenant.current_tenant = nil }
@@ -31,7 +31,8 @@ RSpec.describe Actors::FlipEmbeddingModel do
   def covered_fragment
     create(:fragment, :for_ticket, organisation: organisation).tap do |fragment|
       create(:content_embedding, organisation: organisation, embeddable: fragment,
-                                 embedding_provider: 'openai', embedding_model: 'target-model',
+                                 source_hash: ContentEmbedding.source_hash_for(fragment.plain_text_content),
+                                 embedding_provider: 'openai', embedding_model: 'text-embedding-3-small',
                                  embedding_dims: 1536, indexed: true)
     end
   end
@@ -126,7 +127,7 @@ RSpec.describe Actors::FlipEmbeddingModel do
         2.times do
           orphan_source = create(:fragment, :for_ticket, organisation: organisation)
           create(:content_embedding, organisation: organisation, embeddable: orphan_source,
-                                     embedding_provider: 'openai', embedding_model: 'target-model',
+                                     embedding_provider: 'openai', embedding_model: 'text-embedding-3-small',
                                      embedding_dims: 1536, indexed: true)
           orphan_source.delete # callback-free: the sidecar row stays behind as an orphan
         end
@@ -154,7 +155,7 @@ RSpec.describe Actors::FlipEmbeddingModel do
     it 'reports a fully-populated but retired target space as retired, not incomplete' do
       fragment = create(:fragment, :for_ticket, organisation: organisation)
       create(:content_embedding, organisation: organisation, embeddable: fragment,
-                                 embedding_provider: 'openai', embedding_model: 'target-model',
+                                 embedding_provider: 'openai', embedding_model: 'text-embedding-3-small',
                                  embedding_dims: 1536, indexed: false)
 
       result = flip
@@ -182,7 +183,7 @@ RSpec.describe Actors::FlipEmbeddingModel do
     it 'prefers incomplete over retired when rows are missing as well' do
       retired = create(:fragment, :for_ticket, organisation: organisation)
       create(:content_embedding, organisation: organisation, embeddable: retired,
-                                 embedding_provider: 'openai', embedding_model: 'target-model',
+                                 embedding_provider: 'openai', embedding_model: 'text-embedding-3-small',
                                  embedding_dims: 1536, indexed: false)
       create(:fragment, :for_ticket, organisation: organisation) # no row at all
 

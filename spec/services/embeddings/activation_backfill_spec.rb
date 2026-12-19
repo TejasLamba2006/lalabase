@@ -14,7 +14,7 @@
 require 'rails_helper'
 
 RSpec.describe Embeddings::ActivationBackfill do
-  let(:organisation) { create(:organisation, code_indexing_enabled: true) }
+  let(:organisation) { create(:organisation, code_indexing_enabled: true, embedding_provider: 'openai', embedding_access_token: 'sk-test-embedding-key-1234567') }
 
   before { ActsAsTenant.current_tenant = organisation }
 
@@ -97,7 +97,7 @@ RSpec.describe Embeddings::ActivationBackfill do
     end
 
     # Ordering, not decoration: the repo revive must still run when the content half
-    # refused, or a quota-paused organisation would quietly lose its index revival too.
+    # refused for a reason independent of the shared access and quota checks.
     it 'still revives repo indexes when the content half refused' do
       allow(reprocessing).to receive(:call).and_return({ success: false, total_jobs: 0, error: 'nope' })
       revivable = instance_double(ProjectRepository, project_index: ProjectIndex.new(status: 'pending'))

@@ -28,13 +28,15 @@ RSpec.describe Embeddings::SwitchWatcherJob do
   let(:target_space) do
     create(:embedding_space, organisation: organisation, embedding_model: 'new-model')
   end
+  let(:credential) { create(:ai_credential, :embedding_only) }
   let(:flipped) { Actors::BaseActor::Result.new(success: true) }
 
   before do
     ActsAsTenant.current_tenant = organisation
     # Never let an example reach a real credential resolution: the watcher's own
     # decisions are what is under test here, not the factory's.
-    allow(Lalabase::Llm::Gate).to receive(:exhausted?).and_return(false)
+    allow(Lalabase::Llm::Factory).to receive(:embedding_billing_credential).and_return(credential)
+    allow(Lalabase::Llm::Gate).to receive(:ensure_within_quota!).and_call_original
   end
 
   after { ActsAsTenant.current_tenant = nil }
@@ -42,6 +44,7 @@ RSpec.describe Embeddings::SwitchWatcherJob do
   # The two lanes as the factory reports them. `configured` is what the org WOULD write
   # into, `active` what search reads from today.
   def lanes(configured:, active:, org: organisation)
+    allow(Lalabase::Llm::Factory).to receive(:embedding_switch_pending?).with(org).and_return(configured != active)
     allow(Lalabase::Llm::Factory).to receive(:embedding_space_for)
       .with(org, space: :configured).and_return(configured)
     allow(Lalabase::Llm::Factory).to receive(:embedding_space_for)
@@ -102,7 +105,7 @@ RSpec.describe Embeddings::SwitchWatcherJob do
       described_class.perform_now
 
       expect(Actors::FlipEmbeddingModel).to have_received(:call)
-        .with(organisation: organisation, target_space: target_space, current_user: nil)
+        .with(organisation: organisation, target_space: target_space, current_user: nil, staged: true)
     end
 
     # Not a style point. Asking for completeness here and flipping if it holds would run
@@ -135,8 +138,8 @@ RSpec.describe Embeddings::SwitchWatcherJob do
     # of a PAUSED state. Resumption needs no trigger of its own: the next tick simply
     # stops skipping once the budget rolls.
     it 'skips silently while the AI quota is exhausted' do
-      allow(Lalabase::Llm::Gate).to receive(:exhausted?)
-        .with(organisation, 'openai', kind: :embedding).and_return(true)
+      allow(Lalabase::Llm::Gate).to receive(:ensure_within_quota!)
+        .with(organisation, credential:).and_raise(Lalabase::Llm::QuotaExceededError)
       expect(Embeddings::ReindexOrganisationJob).not_to receive(:perform_later)
 
       described_class.perform_now
@@ -151,17 +154,12 @@ RSpec.describe Embeddings::SwitchWatcherJob do
 
       described_class.perform_now
 
-      expect(Lalabase::Llm::Gate).to have_received(:exhausted?)
-        .with(organisation, 'openai', kind: :embedding)
+      expect(Lalabase::Llm::Gate).to have_received(:ensure_within_quota!)
+        .with(organisation, credential:)
     end
   end
 
-  # A retired space HAS a row for every record and is only missing `indexed`; the repair
-  # is reactivation, not a build. Reading "not complete" off a count of one's own and
-  # re-enqueueing would re-embed a full corpus every 15 minutes and never change the
-  # outcome. The actor already tells the two states apart — this proves the watcher
-  # respects the distinction instead of flattening it.
-  it 'does not re-drive a build for a merely RETIRED target' do
+  it 'does not re-drive a target that needs manual intervention' do
     lanes(configured: new_triple, active: old_triple)
     allow(Embeddings::EnsureSpace).to receive(:call).and_return(target_space)
     flip_returns(:retired_target)
@@ -179,8 +177,8 @@ RSpec.describe Embeddings::SwitchWatcherJob do
   it 'carries on to the next organisation when one raises a provider error' do
     second = create(:organisation)
     [organisation, second].each do |org|
-      allow(Lalabase::Llm::Factory).to receive(:embedding_space_for)
-        .with(org, space: :configured).and_raise(Lalabase::Llm::AiDisabledError, 'no credential')
+      allow(Lalabase::Llm::Factory).to receive(:embedding_switch_pending?)
+        .with(org).and_raise(Lalabase::Llm::AiDisabledError, 'no credential')
     end
     allow(Rails.logger).to receive(:warn)
 

@@ -42,7 +42,7 @@ module Embeddings
       # BEFORE the embedding work, so the pointer already names the space those
       # vectors land in (writes go to the CONFIGURED triple, which is exactly what
       # EnsureSpace resolves).
-      ensure_active_space_pointer
+      @organisation.with_lock { ensure_active_space_pointer if @organisation.ai_enabled? }
       result = EmbeddingReprocessingService.new(@organisation).call
       revive_gate_settled_repository_indexes
       result
@@ -61,30 +61,9 @@ module Embeddings
 
     private
 
-    # Give the org the pointer that makes a STAGED switch possible at all.
-    #
-    # Without one, Factory.embedding_space_for(:active) falls back to the configured
-    # triple (factory.rb:263-276), so "which space serves" and "which space would be
-    # written" become the same expression. That reads as healthy everywhere — the
-    # switch watcher, SpaceAlignment and `embeddings:check_alignment` all inherit the
-    # fallback — while the org is quietly incapable of a staged switch: a package
-    # change would move reads onto the new, empty space immediately (a HARD switch,
-    # search empty until the rebuild finishes) and no flip would ever end it.
-    #
-    # Activation is the right seam because it is the only moment where the answer is
-    # UNAMBIGUOUS: nothing has been embedded yet, so there is exactly one candidate
-    # space. Asked later — say from the watcher, for an org that already holds vectors
-    # — "which space is this org actually on" needs a content_embeddings scan, the cost
-    # E1 rules out.
-    #
-    # Never overwrites: an org that already points somewhere (re-activation after a
-    # deactivate) keeps its space, exactly like `embeddings:backfill_spaces`.
-    #
-    # FAIL-SOFT on purpose. Activation is the GDPR opt-in and must not be blocked by a
-    # missing or undecryptable credential — EnsureSpace resolves one and therefore
-    # raises. The org then simply stays as it was before this method existed, and
-    # `embeddings:check_alignment` reports it (the same rescue-and-report shape
-    # SpaceAlignment#resolve_space uses for the same reason).
+    # Initialise the reader only for an explicitly selected destination.
+    # An existing pointer survives reactivation. Its use still depends on
+    # current access, and a missing choice must not prevent chat opt-in.
     def ensure_active_space_pointer
       return if @organisation.active_embedding_space_id.present?
 
@@ -96,7 +75,7 @@ module Embeddings
                         "now serves from #{space.label}")
     rescue StandardError => e
       Rails.logger.warn("Embeddings::ActivationBackfill: organisation #{@organisation.id} " \
-                        "activated WITHOUT a vector-space pointer (#{e.class}: #{e.message}). " \
+                        "activated WITHOUT a vector-space pointer (#{e.class}). " \
                         'Staged switches are unavailable until it has one — run ' \
                         "\"embeddings:backfill_spaces[#{@organisation.id}]\" once credentials resolve.")
     end
@@ -105,6 +84,7 @@ module Embeddings
       # Without the operator switch the indexer job would skip anyway — don't enqueue
       # guaranteed no-ops.
       return unless @organisation.code_indexing?
+      return if EmbeddingReprocessingService.pause_reason(@organisation)
 
       ProjectRepository.where(organisation: @organisation).includes(:project_index).find_each do |repo|
         next unless self.class.revivable_index?(repo.project_index)

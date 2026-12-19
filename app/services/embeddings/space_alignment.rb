@@ -160,14 +160,9 @@ module Embeddings
     Result = Struct.new(:organisation, :space, :configured_space, :error, :error_class,
                         :credential_error, :credential_error_class,
                         :ai_enabled, :groups, :orphan_groups, :stranded_groups,
-                        :pending_flip_groups, :pointer_state, keyword_init: true) do
-      # True when configuration and serving name DIFFERENT spaces — an ongoing staged
-      # switch. nil configured_space (unresolvable) counts as "no switch": without a
-      # target space nothing can be pending for it.
-      #
-      # ⚠️ Structurally FALSE while #pointer_resolved? is false — both sides then come
-      # from the same fallback derivation. That is not a bug in this predicate but the
-      # reason #pointer_state exists next to it.
+                        :pending_flip_groups, :pointer_state, :full_text_only, keyword_init: true) do
+      # A mismatch is useful for diagnostics. Only a confirmed selection
+      # authorises a staged build or the continued use of an old reader.
       def switch_in_progress?
         !configured_space.nil? && configured_space != space
       end
@@ -176,17 +171,9 @@ module Embeddings
         !space.nil?
       end
 
-      # Whether `space` above came from the org's POINTER or from the fallback.
-      #
-      # #resolved? cannot answer this: embedding_space_for falls back to the configured
-      # triple when no pointer row resolves, so it is true either way. The distinction
-      # matters because an org serving off the fallback is fully functional TODAY and
-      # still incapable of a staged switch — the failure only appears when it changes
-      # package, at which point reads jump to the new empty space and no flip ever ends
-      # it (KI-Pakete P4b precondition 3).
-      #
-      # nil means "not determined" (a Result built by hand in a spec), and reads as ok —
-      # this must never turn an unrelated example red.
+      # A genuinely absent pointer permits first use of a selected target.
+      # A dangling or foreign pointer blocks resolution. Either way, record
+      # the pointer state independently of the local metadata.
       def pointer_resolved?
         pointer_state.nil? || pointer_state == :resolved
       end
@@ -203,6 +190,7 @@ module Embeddings
       # :misaligned hangs on STRANDED rows only — see the bucket list on the class for
       # why neither the broader misaligned_count nor the orphans may decide this.
       def status
+        return :full_text if full_text_only
         return :unresolved unless resolved?
 
         stranded_count.zero? ? :aligned : :misaligned
@@ -221,6 +209,7 @@ module Embeddings
 
       def space_severity
         case status
+        when :full_text then :ok
         when :aligned then aligned_severity
         when :misaligned then ai_enabled ? :error : :warning
         else unresolved_severity
@@ -385,6 +374,7 @@ module Embeddings
         live = live_rows
         unreadable = space.nil? ? nil : live.where(NO_ACTIVE_SIBLING_SQL, binds_for(space))
         credential_error = resolve_credential_error(space)
+        pointer = resolve_pointer_state
         Result.new(organisation: @organisation, space: space, configured_space: configured,
                    error: error && error_label(error), error_class: error&.class,
                    credential_error: credential_error && error_label(credential_error),
@@ -394,11 +384,20 @@ module Embeddings
                    orphan_groups: build_groups(orphan_rows.count),
                    stranded_groups: stranded_groups(unreadable, space, configured),
                    pending_flip_groups: pending_flip_groups(unreadable, space, configured),
-                   pointer_state: resolve_pointer_state)
+                   pointer_state: pointer,
+                   full_text_only: configured.nil? && !credential_error && pointer != :dangling && full_text_only?)
       end
     end
 
     private
+
+    # A working own chat can be used without semantic search. Keep broken
+    # credentials and foreign pointers visible to the operator.
+    def full_text_only?
+      factory = Lalabase::Llm::Factory
+      @organisation.ai_enabled? && factory.embedding_failure(@organisation) == :not_configured &&
+        factory.own_chat_access?(@organisation)
+    end
 
     # embedding_space_for is gate-free (no ai_enabled, no quota — see Factory), but it
     # still resolves a CREDENTIAL and therefore raises.
@@ -417,19 +416,8 @@ module Embeddings
       [nil, e]
     end
 
-    # Did `space` come from the POINTER or from the fallback? Two distinct faults that
-    # #resolve_space cannot tell apart, because the fallback makes both look resolved.
-    #
-    #   :missing  — no pointer at all. Repairable, and normal for an org activated
-    #               before this was written (or one whose credentials did not resolve
-    #               at activation time). `embeddings:backfill_spaces` fixes it.
-    #   :dangling — a pointer naming a row that is gone. A DATA FAULT: the FK nullifies
-    #               on delete, so reaching this needs a lost UPDATE or a cross-org id.
-    #               Factory already logs it per query; this surfaces it in the gate.
-    #
-    # One extra existence query per org, in a tool that already runs four aggregate
-    # scans. It deliberately does NOT go anywhere near the read path, which must stay
-    # on the cheap building blocks (E1).
+    # Distinguish an absent pointer from an id that is not held by this
+    # organisation. Neither state warrants an automatic repair.
     def resolve_pointer_state
       space_id = @organisation.active_embedding_space_id
       return :missing if space_id.blank?

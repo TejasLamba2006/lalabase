@@ -133,6 +133,7 @@ en:
       # in the admin area and in rake output — both read by operators, not end users,
       # so they may be concrete (model + missing count).
       flip_embedding_model:
+        unauthorized_target: "Access to this vector space is no longer authorised."
         foreign_space: "The target space belongs to a different organisation."
         organisation_gone: "The organisation no longer exists — it was deleted while the checks ran."
         already_active: "This vector space already serves search."

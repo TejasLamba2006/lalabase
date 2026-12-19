@@ -40,8 +40,18 @@ RSpec.describe Embeddings::OrganisationReindexer do
     end
   end
 
-  def run(provider)
-    described_class.new(organisation: organisation, metered: true, provider: provider).call
+  # Stub the adapter returned by the authorised path only in these unit
+  # tests. Production callers cannot inject a different tenant's provider.
+  def run(provider, metered: true, **options)
+    if (space = options[:target_space])
+      allow(Lalabase::Llm::Factory).to receive(:for_embedding_space)
+        .with(space, organisation, rollback: true).and_return(provider)
+      options.merge!(rollback: true, delta: true)
+    else
+      allow(Lalabase::Llm::Factory).to receive(:for_embeddings)
+        .with(organisation, space: :configured).and_return(provider)
+    end
+    described_class.new(organisation:, metered:, **options).call
   end
 
   describe '#call' do
@@ -84,7 +94,7 @@ RSpec.describe Embeddings::OrganisationReindexer do
       create(:fragment, :for_ticket, organisation: organisation)
       provider = fake_provider
 
-      result = described_class.new(organisation: organisation, metered: true, provider: provider, force: true).call['Fragment']
+      result = run(provider, force: true)['Fragment']
 
       expect(result.reindexed).to eq(1)
       expect(result.skipped).to eq(0)
@@ -137,7 +147,7 @@ RSpec.describe Embeddings::OrganisationReindexer do
       provider = fake_provider
 
       run(provider)
-      second = described_class.new(organisation: organisation, metered: true, provider: fake_provider).call['Fragment']
+      second = run(fake_provider)['Fragment']
 
       expect(second.reindexed).to eq(0)
     end
@@ -177,7 +187,7 @@ RSpec.describe Embeddings::OrganisationReindexer do
       # model would attribute the spend to a space this run never wrote to.
       provider = fake_provider(name: 'openai', model: 'text-embedding-3-small')
 
-      described_class.new(organisation: organisation, metered: true, provider: provider, target_space: space).call
+      run(provider, target_space: space)
 
       expect(AiUsage.last.model_used).to eq('text-embedding-ada-002')
     end
@@ -189,7 +199,7 @@ RSpec.describe Embeddings::OrganisationReindexer do
       # The idempotent re-run — the COMMON case, since the P4d watcher re-drives an
       # unfinished switch. A zero-token row per attempt would turn a healing loop
       # into a stream of empty usage rows.
-      expect { described_class.new(organisation: organisation, metered: true, provider: fake_provider).call }
+      expect { run(fake_provider) }
         .not_to change(AiUsage, :count)
     end
 
@@ -219,7 +229,7 @@ RSpec.describe Embeddings::OrganisationReindexer do
       allow(provider).to receive(:billing_credential).and_return(credential)
       create(:fragment, :for_ticket, organisation: organisation)
 
-      described_class.new(organisation: organisation, metered: true, provider: provider).call
+      run(provider)
 
       usage = AiUsage.last
       # document_indexing is token-metered at 1 credit per STARTED 1k tokens
@@ -244,7 +254,7 @@ RSpec.describe Embeddings::OrganisationReindexer do
       allow(provider).to receive(:billing_credential).and_return(credential)
       create(:fragment, :for_ticket, organisation: organisation)
 
-      expect { described_class.new(organisation: organisation, metered: false, provider: provider).call }
+      expect { run(provider, metered: false) }
         .not_to change(AiUsage, :count)
       # The work still happened — unmetered means unattributed, not skipped.
       expect(ContentEmbedding.count).to eq(1)
@@ -269,7 +279,7 @@ RSpec.describe Embeddings::OrganisationReindexer do
       # for) before the second one blows up.
       create(:project_capability, organisation: organisation, project: project)
 
-      expect { described_class.new(organisation: organisation, metered: true, provider: provider).call }
+      expect { run(provider) }
         .to raise_error('endpoint exploded')
 
       expect(AiUsage.last.tokens_used).to eq(tokens_per_text)
@@ -306,7 +316,7 @@ RSpec.describe Embeddings::OrganisationReindexer do
                                  embedding_provider: 'openai_compatible', embedding_model: 'bge-1536',
                                  embedding_dims: 1536, source_hash: ContentEmbedding.source_hash_for('old'))
 
-      expect { described_class.new(organisation: organisation, metered: true, provider: fake_provider, force: true).call }
+      expect { run(fake_provider, force: true) }
         .not_to change(ContentEmbedding, :count)
       expect(ContentEmbedding.find_by(embeddable: fragment).source_hash)
         .to eq(ContentEmbedding.source_hash_for('reindex me'))
@@ -469,7 +479,7 @@ RSpec.describe Embeddings::OrganisationReindexer do
   # which is the bulk of what a roll-back has to catch up on.
   describe 'delta mode' do
     def delta_run(provider)
-      described_class.new(organisation: organisation, metered: true, provider: provider, delta: true).call
+      run(provider, delta: true)
     end
 
     # The pairing that gives this block teeth: same setup, one record edited. Only the
@@ -548,18 +558,14 @@ RSpec.describe Embeddings::OrganisationReindexer do
       # A provider whose OWN model differs from the space's — exactly the constant trap.
       provider = fake_provider(name: 'openai', model: 'text-embedding-3-small')
 
-      described_class.new(organisation: organisation, metered: true, provider: provider, target_space: space).call
+      run(provider, target_space: space)
 
       row = ContentEmbedding.find_by(embeddable_id: fragment.id)
       expect(row.embedding_model).to eq('text-embedding-ada-002')
       expect(provider).to have_received(:embed_batch_with_usage).with(hash_including(model: 'text-embedding-ada-002'))
     end
 
-    # [T2, review 2026-08-01] Every other example here injects `provider:`, so the branch
-    # that builds the provider from the SPACE's own credential snapshot never ran — the
-    # B2 roll-back path was untested in the reindexer, and deleting it left the suite
-    # green.
-    it 'builds its provider from the SPACE credential snapshot when none is injected' do
+    it 'builds the rollback provider from the space credential snapshot' do
       space = create(:embedding_space, :byok, organisation: organisation,
                                               embedding_model: 'bge-1536',
                                               access_token: 'sk-space-snapshot')
@@ -568,9 +574,9 @@ RSpec.describe Embeddings::OrganisationReindexer do
       allow(Lalabase::Llm::Factory).to receive(:for_embedding_space).and_return(snapshot_provider)
       allow(Lalabase::Llm::Factory).to receive(:for_embeddings)
 
-      described_class.new(organisation: organisation, metered: true, target_space: space).call
+      described_class.new(organisation:, metered: false, target_space: space, rollback: true, delta: true).call
 
-      expect(Lalabase::Llm::Factory).to have_received(:for_embedding_space).with(space, organisation)
+      expect(Lalabase::Llm::Factory).to have_received(:for_embedding_space).with(space, organisation, rollback: true).at_least(:once)
       # ...and NOT through the configured path, which would use the org's current
       # (already overwritten) BYOK columns — the exact failure B2 exists to prevent.
       expect(Lalabase::Llm::Factory).not_to have_received(:for_embeddings)

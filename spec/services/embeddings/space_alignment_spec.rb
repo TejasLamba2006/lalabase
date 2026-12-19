@@ -249,19 +249,13 @@ RSpec.describe Embeddings::SpaceAlignment do
     end
   end
 
-  # The case that exposes the premise this object was first built on — and that was
-  # wrong: "unresolved is the normal state of an AI-disabled org". It is not.
-  # Factory.embedding_space_for is deliberately gate-free: it never reads ai_enabled,
-  # it resolves a CREDENTIAL. With an active SYSTEM credential (the production state)
-  # the space resolves for every org, AI on or off. What hid this was the dev DB with
-  # zero active credentials, where everything fell into :unresolved.
-  #
-  # No stub here on purpose: a stubbed factory can only ever confirm the assumption
-  # that was stubbed in.
-  describe 'when AI is switched off but a system credential exists' do
-    let(:organisation) { create(:organisation, :ai_disabled) }
-
-    before { create(:ai_credential, :active, provider: 'openai') }
+  # Diagnostics may inspect an explicit destination while opt-in is off.
+  # A real embedding call still requires opt-in.
+  describe 'when AI is switched off but an explicit search credential exists' do
+    let(:organisation) do
+      create(:organisation, :ai_disabled, embedding_provider: 'openai',
+                                          embedding_access_token: 'sk-test-embedding-key-1234567')
+    end
 
     it 'resolves the space for the AI-disabled org (no ai_enabled gate in the resolution)' do
       expect(result).to have_attributes(resolved?: true, space: active_space, error: nil)
@@ -398,8 +392,10 @@ RSpec.describe Embeddings::SpaceAlignment do
   # the real resolution produces (and thus the one the write paths stamp) — a stub
   # would let the two drift apart without a single spec turning red.
   describe 'resolution through the real Factory (unstubbed)' do
-    it 'resolves the system-credential default space and matches rows stamped with it' do
-      create(:ai_credential, :active, provider: 'openai')
+    it 'resolves the chosen package space and matches rows stamped with it' do
+      package = create(:ai_package, :with_tiers, active: true, embedding_model: 'text-embedding-3-small',
+                                                 embedding_dims: 1536)
+      organisation.update!(ai_package: package, ai_package_tier_key: 'fast')
       sidecar_row(code_symbol, active_space)
 
       expect(result).to have_attributes(space: active_space, status: :aligned)
@@ -577,7 +573,8 @@ RSpec.describe Embeddings::SpaceAlignment do
     # A BYOK space serves itself from its own snapshot and resolves no system credential
     # at all — asking one of it would invent a fault out of a healthy row.
     it 'asks nothing of a BYOK space' do
-      space.update!(access_token: 'sk-space-own', api_base: 'https://own.example.test/v1')
+      organisation.update!(embedding_provider: 'openai', embedding_access_token: 'sk-test-embedding-key-1234567')
+      space.update!(access_token: organisation.embedding_access_token, ai_credential_id: nil)
       credential.update!(enabled: false)
 
       expect(result.credential_error).to be_nil

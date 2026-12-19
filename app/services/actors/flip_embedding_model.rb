@@ -18,11 +18,13 @@ module Actors
 
     # @param organisation [Organisation] whose pointer moves
     # @param target_space [EmbeddingSpace] the space that should serve from now on
-    def initialize(organisation:, target_space:, current_user:)
+    def initialize(organisation:, target_space:, current_user:, staged: false, rollback: false)
       super()
       @organisation = organisation
       @target_space = target_space
       @current_user = current_user
+      @staged = staged
+      @rollback = rollback
     end
 
     def record
@@ -86,6 +88,8 @@ module Actors
       # would wave through.
       reject!(:already_active) if locked.active_embedding_space_id == @target_space.id
 
+      ActsAsTenant.with_tenant(locked) { authorize_target!(locked) }
+
       @previous_space_id = locked.active_embedding_space_id
       # THE flip: one column, one UPDATE, no callbacks, no dependent writes.
       #
@@ -98,6 +102,23 @@ module Actors
       # it back after a successful flip.
       @organisation.reload if @organisation.persisted?
       stamp_retirement
+    end
+
+    def authorize_target!(locked)
+      reject!(:unauthorized_target) unless locked.ai_enabled?
+      target = EmbeddingSpace.find_by(id: @target_space.id, organisation_id: locked.id)
+      reject!(:unauthorized_target) unless target && target.triple == @target_space.triple &&
+                                           target.retired_at == @target_space.retired_at
+
+      factory = Lalabase::Llm::Factory
+      if @rollback
+        factory.for_embedding_space(target, locked, rollback: true)
+      else
+        reject!(:unauthorized_target) if @staged && !factory.embedding_switch_pending?(locked)
+        reject!(:unauthorized_target) unless target.triple == factory.embedding_space_for(locked, space: :configured)
+      end
+    rescue Lalabase::Llm::Provider::Error
+      reject!(:unauthorized_target)
     end
 
     # `retired_at` answers "when did this space last STOP serving" — the ordering the
@@ -140,7 +161,8 @@ module Actors
     def incomplete_targets
       ActsAsTenant.with_tenant(@organisation) do
         Embeddings::OrganisationReindexer
-          .missing_in_space(organisation: @organisation, space: @target_space.triple)
+          .missing_in_space(organisation: @organisation, space: @target_space.triple,
+                            check_source: @rollback || @target_space.retired_at.present?)
           .reject { |_model, count| count.zero? }
       end
     end
@@ -151,6 +173,10 @@ module Actors
     # The roll-back task performs the reactivation itself; this branch exists for the
     # operator who flips by hand.
     def retired_target?
+      # A registered return is handled by the incremental rebuild. An
+      # unrelated de-indexed target still requires operator intervention.
+      return false if @target_space.retired_at || @rollback
+
       ActsAsTenant.with_tenant(@organisation) do
         Embeddings::OrganisationReindexer
           .missing_in_space(organisation: @organisation, space: @target_space.triple,
