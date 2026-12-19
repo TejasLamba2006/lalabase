@@ -179,12 +179,8 @@ module Embeddings
     # dialog says "das Kontingent deckt den Wechsel" and this page says "pausiert"
     # about the SAME run, so they must not be two derivations.
     #
-    # ⚠️ Embeddings::SwitchWatcherJob#resume_build still asks Gate.exhausted? with a
-    # provider NAME, which resolves through AiCredential.active_for_provider and can
-    # therefore judge a different row than the run bills (P4d follow-up). Gate's own
-    # docstring calls the name-based form a UX pre-check rather than the guarantee —
-    # the guarantee is Gate.ensure_within_quota! at the provider build, and that one is
-    # credential-based like this. So this page agrees with what actually stops the run.
+    # Embeddings::SwitchWatcherJob#attempt_flip asks the same credential before it
+    # starts another build, so this page agrees with what actually stops the run.
     def quota_blocked?
       credential = factory.embedding_billing_credential(@organisation)
       return false unless credential&.included_in_quota?

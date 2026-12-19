@@ -49,7 +49,12 @@ class PowerSearchService
       @semantic_degraded = true
       nil
     rescue StandardError => e
-      Rails.logger.warn "Embedding generation failed: #{e.message}. Falling back to full-text search only."
+      # No semantic search chosen is an ordinary state, not a failure.
+      if e.is_a?(Lalabase::Llm::Factory::MissingCredentialError) && e.reason == :not_configured
+        Rails.logger.debug { 'PowerSearchService: semantic search not set up — full-text search only.' }
+      else
+        Rails.logger.warn "Embedding generation failed: #{e.message}. Falling back to full-text search only."
+      end
       @semantic_degraded = true
       nil
     end

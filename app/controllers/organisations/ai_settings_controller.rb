@@ -544,11 +544,10 @@ module Organisations
     # rebuild starts next month" for a run that starts immediately, and green
     # reassuring about credits nobody books (#437 review, blocker 1).
     #
-    # Same predicate and same shape as Embeddings::SwitchWatcherJob#resume_build, so
-    # the page and the machinery cannot disagree about who is metered. The provider
-    # comes from the DERIVED target triple rather than the package's column — the
-    # constant-model trap makes those two different answers, which is why
-    # #embedding_triple_for exists (it also answers the `package: nil` way back).
+    # Same credential as Embeddings::SwitchWatcherJob#attempt_flip asks before a
+    # build (Factory.embedding_billing_credential), so the page and the machinery
+    # cannot disagree about who is metered. `package: nil` answers the way back to
+    # an own access, which bills nothing.
     def load_quota_consequences
       credential = target_billing_credential
       @quota_relevant = credential&.included_in_quota? || false

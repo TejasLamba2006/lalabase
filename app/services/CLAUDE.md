@@ -913,18 +913,15 @@ Directory overview (selection):
   the N+1 lesson from #368. Instead, `SwitchProgress` proceeds in stages: opt-in and pointer are
   column reads, `configured != active` does not touch `content_embeddings`, and
   anti-joins run only if a switch is actually pending.
-  ⚠️ **Without a pointer, the switch question cannot be answered** — `embedding_space_for(:active)`
-  falls back to the configured triplet, both sides of the predicate become identical, and
-  an ongoing switch reports “none”. `SwitchProgress` returns a dedicated
-  `:pointer_missing` state instead of `:none`; recreating the predicate elsewhere (the
-  watcher does) inherits the blindness without the notice. Repair: `embeddings:backfill_spaces`.
-  ⚠️ **`ensure_space.rb` refreshes ALL snapshot columns — except one.** `ai_credential_id`
-  (the P0 pin) is written only if the row has no pin, and cleared when it switches to
-  BYOK; an existing pin remains (log warning on mismatch). The reason is the
-  column's purpose: refreshing it too would let `flip`/`build_target` silently reassign a held space to
-  today's provider default — exactly the swap the pin was built to prevent, only
-  through the write path instead of the read path. Anyone adding a pin column to a refresh hash
-  needs this exception in code, not merely a model comment.
+  ⚠️ **Without a pointer there is no switch**: `Factory.embedding_switch_pending?` answers
+  false and `SwitchProgress` says `:none`. Only a genuinely unset pointer permits a first
+  use of the chosen target (`Actors::SelectAiPackage`, `ActivationBackfill`,
+  `embeddings:backfill_spaces`). A switch is pending only while the package choice
+  activity names its authorised source and destination.
+  ⚠️ **`ensure_space.rb` writes a snapshot once.** A new row takes the selected
+  destination's credential reference or own access; an existing row only takes a
+  rotated key of the same own endpoint. A missing system reference is never repaired:
+  a held space must not be reassigned to another credential through the write path.
   **Retention (PR 6b):** `orphan_gc.rb` has a third, **org-bound** sweep: spaces
   beyond `organisations.embedding_retention_limit` are deleted (sidecar rows +
   `embedding_spaces` row). Two protection rules whose ORDER matters — the active space is
@@ -971,8 +968,10 @@ Directory overview (selection):
   instead of red (the recommended reindex would raise `AiDisabledError`); AI on + space NOT
   resolvable → red (`NearestNeighbors` then raises on every query, while `PromptBuildingService`
   silently responds without context). **No resolvable space ≠ “org has AI off”**:
-  `Factory.embedding_space_for` is gate-free and resolves with an active system credential for EVERY
-  org — the state means “no credential at all” (or misconfiguration, then always red).
+  `Factory.embedding_space_for` is gate-free, but resolves only an explicit search
+  selection (a package's embedding credential or an own access); a system default
+  grants none. With AI on and a working own chat, no selection is `full_text_only`;
+  everything else unresolved is a misconfiguration (red).
   **Second, independent half of the verdict (AI packages P0):** the buckets above compare only
   TRIPLETS, and `embedding_space_for(:active)` answers from the snapshot row without ever touching a
   credential. A space whose pin (`embedding_spaces.ai_credential_id`) points to a

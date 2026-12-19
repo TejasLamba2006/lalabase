@@ -528,7 +528,7 @@ RSpec.describe 'Organisations::AiSettings package switch dialog (P4b)', type: :r
     #
     # Both rows exist here on purpose: AiCredential.active_for_provider returns the
     # single active: true row per provider name, and a curated package references an
-    # ENABLED row instead (Factory#resolve_embedding_credentials). With two
+    # ENABLED row instead (its own embedding_credential). With two
     # openai_compatible rows side by side — the normal case for the EU packages —
     # those are simply different credentials.
     it 'judges the PACKAGE credential, not the provider default' do

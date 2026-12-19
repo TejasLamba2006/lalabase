@@ -506,8 +506,7 @@ namespace :embeddings do
 
   desc 'Retired system default migration. Reports the number of skipped organisations.'
   task migrate_default_model: :environment do
-    summary = Embeddings::DefaultModelMigrator.new.call
-    puts "No implicit embedding default. No changes made. Skipped #{summary.skipped} organisation(s)."
+    puts "No implicit embedding default. No changes made. Skipped #{Organisation.count} organisation(s)."
   end
 
   desc 'Reclaim orphaned embedding rows (owner gone) AND vector spaces beyond the org ' \

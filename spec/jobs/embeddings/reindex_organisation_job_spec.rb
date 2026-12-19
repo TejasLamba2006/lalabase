@@ -7,7 +7,7 @@ RSpec.describe Embeddings::ReindexOrganisationJob do
 
   # metered: true is asserted, not just presence of the call: this job IS the
   # customer-triggered path (P4a), and it is the ONE caller of the reindexer that
-  # charges the org's quota. rake and DefaultModelMigrator pass false. A regression
+  # charges the org's quota. The rake tasks pass false. A regression
   # that dropped the flag here would silently stop billing every package switch.
   it 'delegates to OrganisationReindexer as a METERED run' do
     # Entry point is the class-level .call since the PR-6a service-convention migration.

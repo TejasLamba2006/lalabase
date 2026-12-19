@@ -102,12 +102,6 @@ module Lalabase
         package.tier_for(key) if ::AiPackageTier::KEYS.include?(key)
       end
 
-      # The embedding twin. Same reason for being public.
-      # @return [AiCredential, nil]
-      def curated_embedding_credential(organisation)
-        curated_package(organisation)&.embedding_credential
-      end
-
       def chat_provider_name(organisation, utility: false)
         resolve_chat(organisation, utility: utility)[:provider]
       rescue MissingCredentialError
@@ -535,8 +529,7 @@ module Lalabase
       # without charging quota twice for a query that just spent its last credit.
       def search_space_for(organisation, vector:)
         ::Organisation.uncached do
-          org = ::Organisation.eager_load(ai_package: :embedding_credential).find_by(id: organisation.id)
-          ensure_ai_enabled!(org)
+          org = current_embedding_organisation(organisation)
           access = embedding_descriptor(org, :active)
           raise MissingCredentialError.new(reason: :access_changed) if vector.is_a?(::Lalabase::QueryEmbedding::Vector) && vector.source_key != embedding_source_key(org, access)
 
@@ -825,11 +818,7 @@ module Lalabase
       def check_held_destination!(organisation, descriptor)
         return unless organisation.persisted?
 
-        row = if organisation.association_cached?(:embedding_spaces) && organisation.association(:embedding_spaces).loaded?
-                organisation.association(:embedding_spaces).target.detect { |space| space.organisation_id == organisation.id && space.triple == descriptor.triple }
-              else
-                ActsAsTenant.without_tenant { ::EmbeddingSpace.find_by(organisation_id: organisation.id, **descriptor.triple) }
-              end
+        row = held_row(organisation, **descriptor.triple)
         return unless row
 
         stored = descriptor_from_space(row)
@@ -880,21 +869,26 @@ module Lalabase
       private_class_method :active_space_row
 
       def held_space(organisation, id)
-        row = if organisation.association_cached?(:embedding_spaces) && organisation.association(:embedding_spaces).loaded?
-                organisation.association(:embedding_spaces).target.detect { |space| space.organisation_id == organisation.id && space.id == id }
-              else
-                ActsAsTenant.without_tenant { ::EmbeddingSpace.find_by(id: id, organisation_id: organisation.id) }
-              end
-        row || raise(MissingCredentialError.new(reason: :conflict))
+        held_row(organisation, id:) || raise(MissingCredentialError.new(reason: :conflict))
       end
       private_class_method :held_space
+
+      # A page that preloaded the spaces reads them from memory.
+      def held_row(organisation, **attributes)
+        spaces = organisation.association(:embedding_spaces) if organisation.association_cached?(:embedding_spaces)
+        if spaces&.loaded?
+          spaces.target.detect { |space| space.organisation_id == organisation.id && attributes.all? { |key, value| space.public_send(key) == value } }
+        else
+          ActsAsTenant.without_tenant { ::EmbeddingSpace.find_by(organisation_id: organisation.id, **attributes) }
+        end
+      end
+      private_class_method :held_row
 
       # Read from storage on construction AND immediately before each
       # transmission. A long-lived worker can span revocation or a switch.
       def current_embedding_access(organisation, space, row_id:, rollback:)
         ::Organisation.uncached do
-          org = ::Organisation.eager_load(ai_package: :embedding_credential).find_by(id: organisation.id)
-          ensure_ai_enabled!(org)
+          org = current_embedding_organisation(organisation)
           if rollback
             configured_descriptor(org)
             descriptor = descriptor_from_space(held_space(org, row_id))
@@ -908,6 +902,14 @@ module Lalabase
         end
       end
       private_class_method :current_embedding_access
+
+      # Call inside Organisation.uncached: the stored selection, not a cached one.
+      def current_embedding_organisation(organisation)
+        org = ::Organisation.eager_load(ai_package: :embedding_credential).find_by(id: organisation.id)
+        ensure_ai_enabled!(org)
+        org
+      end
+      private_class_method :current_embedding_organisation
 
       def provider_for_space(organisation, space, row_id: nil, rollback: false)
         ensure_ai_enabled!(organisation)

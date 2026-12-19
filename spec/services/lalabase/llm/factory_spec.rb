@@ -1363,7 +1363,7 @@ RSpec.describe Lalabase::Llm::Factory, :ci_guard do
       # own embedding credential (which is what ensure_space/flip stamp), the
       # search runs in the package's legal space again. Pin identity, not the
       # triple — two EU presets can produce an identical triple on different
-      # endpoints (embedding_identity_of), the pin is the endpoint-and-company
+      # endpoints (embedding_identity_for), the pin is the endpoint-and-company
       # fact the jurisdiction claim rests on.
       it 'reports the package lane as serving again after the flip' do
         put_on_package

@@ -10,9 +10,8 @@
     <span class="block text-muted"><%= ai_processing_location(Lalabase::Llm::Factory.embedding_region(@organisation, package:)) %></span>
   </p>
 <% else %>
-  <% failure = Lalabase::Llm::Factory.embedding_failure(@organisation, package:) %>
   <p class="mt-2 mb-3 text-sm text-body">
-    <strong class="block"><%= t("views.organisations.ai_settings.search.#{failure == :not_configured ? 'not_configured' : 'unavailable'}") %></strong>
+    <strong class="block"><%= ai_search_problem(@organisation, space: :configured, package:) || t('views.organisations.ai_settings.search.unavailable') %></strong>
     <%= t('views.organisations.ai_settings.search.full_text') %>
   </p>
 <% end %>

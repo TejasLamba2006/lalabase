@@ -72,7 +72,6 @@ module ServiceConventionDetectors
     app/services/embedding_processing_service.rb
     app/services/embedding_reprocessing_service.rb
     app/services/embeddings/activation_backfill.rb
-    app/services/embeddings/default_model_migrator.rb
     app/services/embeddings/pending_backlog.rb
     app/services/extract_plain_text_processing_service.rb
     app/services/kanban_board_presenter.rb

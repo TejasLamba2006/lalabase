@@ -244,8 +244,8 @@ RSpec.describe Embeddings::OrganisationReindexer do
     end
 
     # K2 (review of #422). The booking sits in this class, and this class has five
-    # callers — only ONE of them is the customer. rake and DefaultModelMigrator
-    # (the ada-002 rollout) run because WE changed something; billing a customer's
+    # callers — only ONE of them is the customer. The rake tasks run because WE
+    # changed something; billing a customer's
     # monthly budget for our own migration would also push them towards the quota
     # gate and break their chat and search as a side effect of an operator repair.
     it 'books nothing at all for an operator run' do

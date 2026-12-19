@@ -17,8 +17,9 @@ module AiConfigurationHelper
     t('views.organisations.ai_settings.search.location', region:)
   end
 
-  def ai_search_problem(organisation)
-    reason = Lalabase::Llm::Factory.embedding_failure(organisation, space: :active)
+  # `space: :configured` with a `package:` judges the destination a selection would write to.
+  def ai_search_problem(organisation, space: :active, package: :current)
+    reason = Lalabase::Llm::Factory.embedding_failure(organisation, space:, package:)
     return unless reason
 
     state = reason == :not_configured ? :not_configured : :unavailable

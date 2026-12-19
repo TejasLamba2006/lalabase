@@ -808,6 +808,14 @@ class ChatResponseJob < ApplicationJob
   rescue Lalabase::Llm::QuotaExceededError
     Rails.logger.info 'ChatResponseJob: RAG skipped, AI quota exhausted'
     unavailable_context
+  rescue Lalabase::Llm::Factory::MissingCredentialError => e
+    # Semantic search not chosen is an ordinary state; other reasons stay visible.
+    if e.reason == :not_configured
+      Rails.logger.debug { 'ChatResponseJob: RAG skipped, semantic search not set up' }
+    else
+      Rails.logger.warn "ChatResponseJob: RAG embedding failed: #{Lalabase::Llm::Provider.error_kind(e)}"
+    end
+    unavailable_context
   rescue Lalabase::Llm::Provider::Error => e
     Rails.logger.warn "ChatResponseJob: RAG embedding failed: #{Lalabase::Llm::Provider.error_kind(e)}"
     unavailable_context

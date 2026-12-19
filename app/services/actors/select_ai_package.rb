@@ -139,7 +139,6 @@ module Actors
     # its exact destination, carry the existing authority forward without
     # starting a second job. A completed switch or rollback has no such grant.
     def plan_search_change(previous, package)
-      @embedding_lane_moves = false
       return if previous&.id == package&.id
 
       destination = Factory.embedding_destination_key(@organisation, package:)
@@ -148,7 +147,6 @@ module Actors
       if Factory.embedding_switch?(@organisation, package:)
         reject!(:conflicting_deployment) if self.class.conflicting_deployment?(@organisation, package:)
 
-        @embedding_lane_moves = true
         @destination_key = destination
         @target_id = package&.id
         @transition = Factory.embedding_transition_parameters(@organisation, package:)
@@ -253,7 +251,7 @@ module Actors
         'to_jurisdiction' => package&.effective_jurisdiction,
         'from_tier_key' => previous_tier_key.presence,
         'to_tier_key' => tier_key,
-        'embedding_lane_moved' => @embedding_lane_moves
+        'embedding_lane_moved' => @destination_key.present?
       }.merge(@transition || {})
     end
 

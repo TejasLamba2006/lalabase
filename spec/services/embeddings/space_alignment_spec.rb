@@ -623,8 +623,8 @@ RSpec.describe Embeddings::SpaceAlignment do
 
     # A pointer that resolves to no space OF THIS ORG. Note how it has to be built: a
     # made-up id is rejected by the FK, and deleting the row nullifies the column into
-    # :missing — so the only way in is a FOREIGN org's space, exactly the "cross-org id"
-    # Factory#warn_dangling_pointer names. That is why :dangling is a DATA FAULT with a
+    # :missing — so the only way in is a FOREIGN org's space, a cross-org id.
+    # That is why :dangling is a DATA FAULT with a
     # different repair, not a backfill that was never run.
     it 'reports :dangling when the pointer names another organisation\'s space' do
       # with_tenant, not just `organisation:` — acts_as_tenant stamps the AMBIENT tenant

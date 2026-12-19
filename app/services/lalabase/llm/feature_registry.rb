@@ -340,10 +340,6 @@ module Lalabase
       end
       private_class_method :chat_failure
 
-      def embedding_ready?(organisation)
-        embedding_failure(organisation).nil?
-      end
-
       def embedding_failure(organisation, space = :configured)
         reason = Factory.embedding_failure(organisation, space: space)
         [reason, Factory.embedding_provider_name(organisation)] if reason

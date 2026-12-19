@@ -194,17 +194,6 @@ RSpec.describe 'Embedding access during maintenance', :ci_guard, :chat_wire, :re
       .to eq([['document_indexing', prior.embedding_credential_id, 3, 1]])
   end
 
-  it 'does not let the former system default migration rewrite a model or reindex an unchosen destination' do
-    standard
-    organisation.update!(embedding_provider: 'openai', embedding_model: 'text-embedding-ada-002')
-    content
-    before = organisation.slice(:embedding_provider, :embedding_model, :updated_at)
-    expect(Embeddings::DefaultModelMigrator.new.call.migrated).to be_zero
-    expect(organisation.reload.slice(*before.keys)).to eq(before)
-    expect(ContentEmbedding.count).to be_zero
-    expect_quiet
-  end
-
   it 'does not let a caller provide an adapter belonging to another organisation' do
     foreign = create(:organisation, ai_package: current, ai_package_tier_key: 'fast')
     provider = Lalabase::Llm::Factory.for_embeddings(foreign, space: :configured)
@@ -289,16 +278,5 @@ RSpec.describe 'Embedding access during maintenance', :ci_guard, :chat_wire, :re
     expect(AiUsage.order(:created_at).pluck(:action, :ai_credential_id, :tokens_used, :credits_used))
       .to eq([['document_indexing', current.embedding_credential_id, 3, 1],
               ['semantic_search', prior.embedding_credential_id, 3, 1]])
-  end
-
-  it 'does not treat a chosen package as an implicit system default needing migration' do
-    active = serve(current)
-    content
-    before = organisation.slice(:ai_package_id, :ai_package_tier_key, :embedding_model, :updated_at)
-    expect(Embeddings::DefaultModelMigrator.new.call.migrated).to be_zero
-    expect(organisation.reload.slice(*before.keys)).to eq(before)
-    expect(organisation.active_embedding_space_id).to eq(active.id)
-    expect(ContentEmbedding.count).to be_zero
-    expect_quiet
   end
 end
