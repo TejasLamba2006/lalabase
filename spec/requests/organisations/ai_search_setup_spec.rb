@@ -39,6 +39,10 @@ RSpec.describe 'Independent search access', :ci_guard, :chat_wire, :real_transac
     organisation.update!(ai_provider: 'anthropic', ai_access_token: wire.key('chat'), preferred_chat_model: 'claude-test')
   end
 
+  def search_recipients(page)
+    page.css('li').map { |item| item.text.squish }.grep(/\ASemantische Suche\b/)
+  end
+
   def expect_no_backfill
     expect(enqueued_jobs.pluck(:job) & [EmbeddingProcessingJob, ProjectIndexerJob, Embeddings::ReindexOrganisationJob]).to be_empty
     expect(wire.calls).to be_empty
@@ -169,7 +173,7 @@ RSpec.describe 'Independent search access', :ci_guard, :chat_wire, :real_transac
     overview = view(overview_path)
     expect(overview.at_css('#ai_overview_rows').text).to include('Chat nicht eingerichtet')
     [view(access_path), overview.at_css('#ai_activation')].each do |page|
-      expect(page.text).to include('vectors.example.com', 'Verarbeitungsort unbekannt')
+      expect(search_recipients(page)).to eq(['Semantische Suche, Indexierung · vectors.example.com · Verarbeitungsort unbekannt'])
       expect(page.text).not_to match(%r{private/v1|Other service|OpenAI})
     end
     expect(wire.calls).to be_empty
@@ -192,8 +196,7 @@ RSpec.describe 'Independent search access', :ci_guard, :chat_wire, :real_transac
                                                embedding_dims: 1536, active: true)
     organisation.update!(ai_package: package, ai_package_tier_key: 'fast')
     [view(access_path), view(overview_path).at_css('#ai_activation')].each do |page|
-      row = page.css('li').find { |item| item.text.include?('chosen.example.com') }
-      expect(row&.text).to include('Vector service', 'Semantische Suche', 'Verarbeitungsort EU')
+      expect(search_recipients(page)).to eq(['Semantische Suche, Indexierung · Vector service (chosen.example.com) · Verarbeitungsort EU'])
       expect(page.text).not_to include('other.example.com')
     end
     expect(wire.calls).to be_empty
