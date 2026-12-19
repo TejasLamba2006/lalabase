@@ -21,7 +21,9 @@ require 'rails_helper'
 # pinned by the EXPLAIN guards, correctness of results here.
 RSpec.describe 'Embeddings::NearestNeighbors in a 3072 space (PR 5b)' do
   let(:dims) { 3072 }
-  let(:organisation) { create(:organisation) }
+  let(:organisation) do
+    create(:organisation, embedding_provider: 'openai', embedding_access_token: 'sk-test-embedding-access')
+  end
   let(:project) { create(:project, organisation: organisation) }
 
   # Mass on the first axis — the query. Near shares that axis, far is orthogonal to it.
@@ -36,7 +38,7 @@ RSpec.describe 'Embeddings::NearestNeighbors in a 3072 space (PR 5b)' do
 
   before do
     ActsAsTenant.current_tenant = organisation
-    stub_embedding_space(dims: dims)
+    select_embedding_dimension(organisation, dims: dims)
     pin_exact_vector_scans
   end
 

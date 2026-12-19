@@ -117,11 +117,7 @@ module Embeddings
       @scope = scope
       @with_vectors = with_vectors
       @ef_search = ef_search.nil? ? nil : Integer(ef_search)
-      # :active — the served space (PR 6a). Row selection and the query embedding
-      # (Lalabase::QueryEmbedding) must resolve the SAME space, or a staged switch
-      # compares vectors across incompatible spaces.
-      @space = ::Lalabase::Llm::Factory.embedding_space_for(organisation, space: :active)
-      @query_vector = coerce_query_vector(query_vector)
+      @input_vector = query_vector
       validate_scope!
     end
 
@@ -134,6 +130,10 @@ module Embeddings
     # merges naturally — including for_project_context's string joins and
     # includes(:fragmentable) — and the hits materialize as real source records.
     def relation
+      # Check at execution, even when the caller prepared this search before
+      # an opt-out or a switch. Never validate dimensions against a stale row.
+      @space = ::Lalabase::Llm::Factory.search_space_for(@organisation, vector: @input_vector)
+      @query_vector = coerce_query_vector(@input_vector)
       (@scope || klass.all)
         # M1: unconditional INNER JOIN — the one structural guarantee of this seam.
         .joins("INNER JOIN content_embeddings ON content_embeddings.embeddable_id = #{klass.table_name}.id")

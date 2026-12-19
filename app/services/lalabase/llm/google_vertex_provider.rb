@@ -275,6 +275,7 @@ module Lalabase
       # client-side for EVERY configured dim (m4), otherwise cosine/inner-product
       # scores drift against the normalised vectors sharing the space.
       def embed_with_usage(text:, model: nil)
+        verify_embedding_access!
         model ||= default_embedding_model
         payload = {
           instances: [{ content: text }],
@@ -293,7 +294,7 @@ module Lalabase
       # Operator diagnostics remain independent. An organisation probe uses
       # the same guarded token for the optional answer as for the check.
       def connectivity_check
-        return self.class.mint_access_token(api_key).present? unless @chat_guard
+        return self.class.mint_access_token(api_key).present? unless @chat_guard || @embedding_guard
 
         Timeout.timeout(MINT_TIMEOUT_SECONDS) { fresh_access_token.present? }
       rescue Faraday::Error, Timeout::Error, SocketError, SystemCallError => e
@@ -314,10 +315,10 @@ module Lalabase
         creds = credentials
         return creds.access_token if creds.access_token.present? && !creds.expires_within?(TOKEN_EXPIRY_BUFFER)
 
-        if @chat_guard
+        if @chat_guard || @embedding_guard
           # googleauth's bang method retries transport errors internally.
-          # Make exactly one authorized exchange on an organisation chat.
-          verify_chat_access!
+          # Make one authorised exchange per organisation request.
+          @embedding_guard ? verify_embedding_access! : verify_chat_access!
           creds.update_token!(creds.fetch_access_token)
         else
           creds.fetch_access_token!
@@ -392,7 +393,7 @@ module Lalabase
         req.headers['Authorization'] = "Bearer #{fresh_access_token}"
         req.headers['Content-Type'] = 'application/json'
         # Access may have changed during the token exchange.
-        verify_chat_access!
+        @embedding_guard ? verify_embedding_access! : verify_chat_access!
       end
 
       # HTTP status → canonical provider error, by the one table of the providers

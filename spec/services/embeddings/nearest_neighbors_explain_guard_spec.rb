@@ -35,7 +35,9 @@ require 'rails_helper'
 # its own proof that the derivation still meets its index. A hardcoded 1536 anywhere
 # in the seam would pass the 1536 examples and fail the other two.
 RSpec.describe 'Embeddings::NearestNeighbors — generated SQL keeps the ANN indexes usable' do
-  let(:organisation) { create(:organisation) }
+  let(:organisation) do
+    create(:organisation, embedding_provider: 'openai', embedding_access_token: 'sk-test-embedding-access')
+  end
   let(:project) { create(:project, organisation: organisation) }
   let(:dims) { 1536 }
   let(:fragment_index) { "idx_ce_fragment_#{dims}_l2" }
@@ -45,7 +47,7 @@ RSpec.describe 'Embeddings::NearestNeighbors — generated SQL keeps the ANN ind
 
   before do
     ActsAsTenant.current_tenant = organisation
-    stub_embedding_space(dims: dims)
+    select_embedding_dimension(organisation, dims: dims)
   end
 
   after { ActsAsTenant.current_tenant = nil }

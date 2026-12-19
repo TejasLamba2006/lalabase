@@ -62,6 +62,14 @@ module Lalabase
         addresses
       end
 
+      # Validate a literal without doing DNS during a settings preview.
+      # Hostnames are resolved and checked at connect time by the adapter.
+      def public_literal?(hostname)
+        public_ip?(IPAddr.new(hostname).to_s)
+      rescue IPAddr::InvalidAddressError
+        hostname.downcase.delete_suffix('.') != 'localhost'
+      end
+
       def public?(hostname, timeout: nil)
         resolve!(hostname, timeout: timeout)
         true

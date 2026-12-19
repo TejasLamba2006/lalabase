@@ -12,22 +12,26 @@ module Lalabase
     # pathologically long queries.
     MAX_QUERY_LENGTH = 8000
 
+    # Carry the origin only for the life of this query. The same number of
+    # dimensions does not imply the same deployment, even within one tenant.
+    class Vector < Array
+      attr_reader :source_key
+
+      def initialize(values, source_key)
+        super(values)
+        @source_key = source_key
+      end
+    end
+
     module_function
 
     # @param provider [#embed_with_usage, nil] inject for tests / reuse; defaults
-    #   to the org's configured embedding provider.
+    #   to the org's authorised search provider.
     # @return [Array<Float>] the query embedding (metering is a side effect).
     def embed(query, organisation, provider: nil)
-      # An INJECTED provider owns its own model choice — the caller picked it
-      # deliberately — so no space is resolved for it (and no credential read happens).
-      # Everything else resolves the ACTIVE space, never the configured one.
-      model = provider ? nil : active_model(organisation)
-      # The ACTIVE space (embedding v2 PR 6a, review blocker B1): between the moment an
-      # admin sets a target configuration and the flip, the rows being searched still
-      # belong to the OLD space. Embedding the query with the new model would compare
-      # vectors across incompatible spaces — retrieval broken for the whole build
-      # window, silently.
       provider ||= Lalabase::Llm::Factory.for_feature(:semantic_search, organisation, space: :active)
+      source_key = provider.verify_search_access!(organisation)
+      model = active_model(provider.organisation)
       result = provider.embed_with_usage(text: query.to_s[0, MAX_QUERY_LENGTH], model: model)
       # ONE metering row per search query (decision 1A, test 12). Best-effort —
       # record_embedding never raises, so a metering hiccup can't break search.
@@ -36,7 +40,14 @@ module Lalabase
         total_tokens: result[:total_tokens], action: Lalabase::Llm::ActionRegistry::SEMANTIC_SEARCH,
         call_type: 'semantic_search'
       )
-      result[:embedding]
+      # A billed response can have the right length but contain nulls.
+      # Reject it here so callers can skip similarity without losing the
+      # full-text results or the suggestions they already generated.
+      vector = result[:embedding]
+      valid = vector.is_a?(Array) && vector.all? { |value| value.is_a?(Numeric) && value.finite? }
+      raise Lalabase::Llm::Provider::Error, 'Invalid query embedding values' unless valid
+
+      Vector.new(vector, source_key)
     end
 
     # The model of the org's ACTIVE space, passed explicitly to the embed call.

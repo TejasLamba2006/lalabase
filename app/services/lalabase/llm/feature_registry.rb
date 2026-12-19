@@ -26,10 +26,9 @@ module Lalabase
     # provider is resolved, it changes the innards of the resolution, and not one
     # line here.
     #
-    # NOT a feature, deliberately: Factory.embedding_space_for. It resolves the
-    # vector-space triple for a LOCAL DB read (no egress, no spend) and is therefore
-    # gate-free on purpose (plan §7.5, Factory#embedding_space_for). UNGATED_RESOLUTIONS
-    # below is what stops the completeness guard (R5) from "tidying it up".
+    # Factory.embedding_space_for exposes local index metadata for maintenance.
+    # Actual vector searches must use Factory.search_space_for, which checks
+    # current opt-in and the serving access even with a precomputed vector.
     module FeatureRegistry
       class InvalidFeatureError < StandardError; end
 
@@ -49,6 +48,7 @@ module Lalabase
       # Quota has a separate, dynamic gate. The UI can keep the button visible
       # and explain the current budget in its quota banner.
       REASONS = %i[ai_disabled no_chat_access no_credential provider_incapable unsupported_provider
+                   not_configured conflict invalid_embedding_access missing_embedding_model
                    missing_model missing_tier missing_utility_tier missing_provider unsuitable_access own_vertex access_changed
                    speech_not_set_up own_key_without_speech speech_outside_package speech_outside_choice].freeze
 
@@ -235,9 +235,8 @@ module Lalabase
       # cannot "tidy them up" into features.
       UNGATED_RESOLUTIONS = {
         'Lalabase::Llm::Factory.embedding_space_for' =>
-          'resolves the vector-space triple for a LOCAL DB read (Embeddings::NearestNeighbors) — ' \
-          'no egress, no spend, deliberately free of the ai_enabled and quota gates (pinned in ' \
-          'factory_spec): an exhausted quota must not switch off search'
+          'resolves local index metadata for maintenance even when AI is off. ' \
+          'It grants no access to vector search and never sends data or consumes quota.'
       }.freeze
 
       # @raise [KeyError] for an unknown key — loudly on purpose: a typo in a gate
@@ -320,7 +319,7 @@ module Lalabase
       #   the lane is usable.
       def lane_failure(lane, feature, organisation)
         case lane
-        when :embedding then embedding_failure(organisation)
+        when :embedding then embedding_failure(organisation, feature.key == :semantic_search ? :active : :configured)
         when :speech then speech_failure(organisation)
         else chat_failure(feature, organisation)
         end
@@ -345,19 +344,9 @@ module Lalabase
         embedding_failure(organisation).nil?
       end
 
-      def embedding_failure(organisation)
-        provider = Factory.embedding_provider_name(organisation)
-        return [:unsupported_provider, provider] unless AiCredential.implemented_providers.include?(provider)
-
-        # Capability, asked WITHOUT building a provider and without touching a
-        # credential: embedding_capable_providers derives from the provider classes'
-        # own supports_embeddings? declarations (AnthropicProvider inherits false), so
-        # there is no second list to drift — and this module never names
-        # PROVIDER_CLASSES itself, which is a guarded door (provider_pin_guard_spec).
-        return [:provider_incapable, provider] unless AiCredential.embedding_capable_providers.include?(provider)
-        return [:no_credential, provider] unless organisation.has_valid_embedding_configuration?(provider)
-
-        nil
+      def embedding_failure(organisation, space = :configured)
+        reason = Factory.embedding_failure(organisation, space: space)
+        [reason, Factory.embedding_provider_name(organisation)] if reason
       end
       private_class_method :embedding_failure
 

@@ -66,12 +66,17 @@ RSpec.describe EmbeddingSpace do
       expect(described_class.find(space.id).access_token).to eq('sk-plain-secret')
     end
 
-    # NULL credentials are a MEANING, not an absence: "resolve the system credential".
-    # Copying the system token in would freeze a rotating secret into every space.
-    it 'keeps a system-path space with all credential columns nil' do
-      space = create(:embedding_space, organisation: organisation)
+    it 'keeps a historical space with all credential columns nil' do
+      space = create(:embedding_space, organisation:)
+      expect([space.access_token, space.api_base, space.organization_id, space.ai_credential_id]).to all(be_nil)
+    end
+
+    it 'stores only the reference for a system space, never a copy of the rotating credential' do
+      credential = create(:ai_credential, :embedding_only)
+      space = create(:embedding_space, organisation:, ai_credential_id: credential.id)
 
       expect([space.access_token, space.api_base, space.organization_id]).to all(be_nil)
+      expect(space.ai_credential_id).to eq(credential.id)
     end
   end
 

@@ -220,11 +220,10 @@ RSpec.describe Lalabase::Llm::FeatureRegistry, :ci_guard do
 
     # Door 2 of provider_pin_guard_spec: a module naming PROVIDER_CLASSES would need
     # an allowlist entry there. The capability question goes through
-    # AiCredential.embedding_capable_providers, which derives from the very same
-    # registry — one list, no drift, no new guard exception.
+    # the Factory so the registry and execution cannot drift.
     it 'asks about embedding capability without touching the provider registry' do
       expect(module_code).not_to match(/\bPROVIDER_CLASSES\b/)
-      expect(module_code).to include('AiCredential.embedding_capable_providers')
+      expect(module_code).to include('Factory.embedding_failure')
     end
   end
 

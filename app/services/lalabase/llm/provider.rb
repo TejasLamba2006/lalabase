@@ -116,6 +116,11 @@ module Lalabase
       #   supplied by its package tier. Without it only a model list may be requested.
       # @param chat_guard [Proc, nil] Factory check for an organisation's chat access.
       #   Called before each send, including retries, tools, streams and token exchange.
+      # @param embedding_guard [Proc, nil] Recheck the selected destination, opt-in and quota
+      #   before embedding requests, including any token exchange.
+      # @param embedding_space [Symbol, nil] Identifies a configured writer, active reader or rollback.
+      # @param search_key [String, nil] Identifies the active reader and its organisation
+      #   so a query vector cannot be reused after a change of destination.
       # @param provider_name [String, nil] Effective/display provider name for
       #   ATTRIBUTION + provenance (#effective_provider_name), e.g. "Mistral EU".
       #   Distinct from the routing key #provider_name.
@@ -141,8 +146,12 @@ module Lalabase
       #   forgets to say is guarded rather than trusted.
       def initialize(api_key:, organisation_id_param: nil, organisation: nil, uri_base: nil,
                      embedding_model: nil, chat_model: nil, provider_name: nil, additional_config: nil,
-                     embedding_dims: nil, billing_credential: nil, operator_endpoint: false, chat_guard: nil)
+                     embedding_dims: nil, billing_credential: nil, operator_endpoint: false, chat_guard: nil,
+                     embedding_guard: nil, embedding_space: nil, search_key: nil)
         @chat_guard = chat_guard
+        @embedding_guard = embedding_guard
+        @embedding_space = embedding_space
+        @search_key = search_key
         @api_key = api_key
         @organisation_id_param = organisation_id_param
         @organisation = organisation
@@ -345,7 +354,29 @@ module Lalabase
         configured_chat_model.presence || raise(Error, I18n.t('shared.ai.unavailable.missing_model'))
       end
 
+      # Passing an adapter to a search must not bypass selection, switch
+      # direction or tenant isolation. Freshness is checked at transmission.
+      def verify_search_access!(owner)
+        return @search_key if @embedding_guard && @search_key && organisation.id == owner.id
+
+        raise Factory::MissingCredentialError.new(reason: :access_changed)
+      end
+
+      def verify_indexing_access!(owner)
+        raise Factory::MissingCredentialError.new(reason: :access_changed) unless @embedding_guard && @embedding_space == :configured && organisation.id == owner.id
+
+        verify_embedding_access!
+      end
+
+      def verify_embedding_access!
+        raise Factory::MissingCredentialError.new(reason: :invalid_embedding_access) if @chat_guard
+
+        @embedding_guard&.call
+      end
+
       def verify_chat_access!
+        raise Factory::MissingCredentialError.new(reason: :invalid_embedding_access) if @embedding_guard
+
         @chat_guard&.call
       end
 

@@ -9,9 +9,8 @@ require 'rails_helper'
 #
 #   * :configured / :active resolve DIFFERENT spaces during a staged switch,
 #   * `space:` is mandatory — the loud failure that replaces two silent ones,
-#   * review blocker B2: a BYOK org can serve AND roll back an old space from that
-#     space's own credential snapshot, after its single-valued embedding_* columns have
-#     long been overwritten,
+#   * a BYOK snapshot needs current consent to serve queries. An explicitly
+#     authorised rollback may use its own old credentials,
 #   * the pointer read does not depend on the ambient tenant (require_tenant = true
 #     would otherwise turn a foreign tenant into a silent fallback to the config).
 RSpec.describe Lalabase::Llm::Factory do
@@ -19,6 +18,19 @@ RSpec.describe Lalabase::Llm::Factory do
 
   before { ActsAsTenant.current_tenant = organisation }
   after  { ActsAsTenant.current_tenant = nil }
+
+  def package_for(credential, model: 'text-embedding-3-small', dims: 1536)
+    create(:ai_package, jurisdiction: 'self_hosted', embedding_credential: credential,
+                        embedding_model: model, embedding_dims: dims)
+  end
+
+  def stage(target)
+    parameters = described_class.embedding_transition_parameters(organisation, package: target)
+    organisation.update!(ai_package: target)
+    Activity.create!(organisation: organisation, trackable: organisation, actor: create(:user),
+                     action: AiProtocolActions::PACKAGE_SELECTED, skip_notifications: true,
+                     parameters: parameters.merge('embedding_lane_moved' => true, 'to_package_id' => target.id))
+  end
 
   describe 'space: is mandatory' do
     it 'raises without the kwarg rather than guessing a space' do
@@ -38,16 +50,17 @@ RSpec.describe Lalabase::Llm::Factory do
     end
     let!(:old_space) do
       create(:embedding_space, organisation: organisation, embedding_provider: 'openai',
-                               embedding_model: 'text-embedding-ada-002', embedding_dims: 1536)
+                               embedding_model: 'text-embedding-3-small', embedding_dims: 1536, ai_credential_id: credential.id)
     end
 
     before do
-      organisation.update!(active_embedding_space_id: old_space.id, embedding_dims: 1024)
+      organisation.update!(active_embedding_space_id: old_space.id, ai_package: package_for(credential))
+      stage(package_for(create(:ai_credential, :openai_compatible, :embedding_only), model: 'new-model', dims: 1024))
     end
 
     it 'serves the OLD space while the configuration already names the new one' do
       expect(described_class.embedding_space_for(organisation, space: :active))
-        .to eq(embedding_provider: 'openai', embedding_model: 'text-embedding-ada-002',
+        .to eq(embedding_provider: 'openai', embedding_model: 'text-embedding-3-small',
                embedding_dims: 1536)
       expect(described_class.embedding_space_for(organisation, space: :configured))
         .to include(embedding_dims: 1024)
@@ -81,7 +94,7 @@ RSpec.describe Lalabase::Llm::Factory do
         .and_raise(Lalabase::Llm::QuotaExceededError, 'exhausted')
 
       expect(described_class.embedding_space_for(organisation, space: :active))
-        .to include(embedding_model: 'text-embedding-ada-002')
+        .to include(embedding_model: 'text-embedding-3-small')
     end
 
     it 'still resolves the active space for an org with AI switched off' do
@@ -111,9 +124,10 @@ RSpec.describe Lalabase::Llm::Factory do
                            embedding_access_token: 'sk-NEW-endpoint')
     end
 
-    it 'serves the old space with the OLD credentials, not the overwritten columns' do
-      provider = described_class.for_embeddings(organisation, space: :active)
-
+    it 'refuses a superseded snapshot for search, while an explicit rollback uses the old access' do
+      expect { described_class.for_embeddings(organisation, space: :active) }
+        .to raise_error(described_class::MissingCredentialError) { |error| expect(error.reason).to eq(:conflict) }
+      provider = described_class.for_embedding_space(old_space, organisation, rollback: true)
       expect(provider.api_key).to eq('sk-OLD-endpoint')
       expect(provider.api_base).to eq('https://old.example.test/v1')
     end
@@ -142,12 +156,14 @@ RSpec.describe Lalabase::Llm::Factory do
         .to raise_error(Lalabase::Llm::Provider::Error, /does not belong to organisation/)
     end
 
-    it 'builds a provider for any held space from that space own snapshot' do
+    it 'requires an explicit rollback to use another held snapshot' do
       other = create(:embedding_space, :byok, organisation: organisation, embedding_model: 'third',
                                               api_base: 'https://third.example.test/v1',
                                               access_token: 'sk-THIRD')
 
-      provider = described_class.for_embedding_space(other, organisation)
+      expect { described_class.for_embedding_space(other, organisation) }
+        .to raise_error(described_class::MissingCredentialError)
+      provider = described_class.for_embedding_space(other, organisation, rollback: true)
 
       expect(provider.api_key).to eq('sk-THIRD')
       expect(provider.api_base).to eq('https://third.example.test/v1')
@@ -155,38 +171,33 @@ RSpec.describe Lalabase::Llm::Factory do
 
     # NULL credentials mean "resolve the system credential", NOT "no credentials" —
     # copying the system token into the row would freeze a rotating secret.
-    it 'resolves the system credential for a space with a nil snapshot' do
+    it 'refuses an unbound snapshot even for rollback with a system default present' do
       create(:ai_credential, :active, :embedding_only, provider: 'openai', access_token: 'sk-system')
-      system_space = create(:embedding_space, organisation: organisation, embedding_provider: 'openai',
-                                              embedding_model: 'text-embedding-3-small')
-
-      provider = described_class.for_embedding_space(system_space, organisation)
-
-      expect(provider.api_key).to eq('sk-system')
+      system_space = create(:embedding_space, organisation: organisation)
+      expect { described_class.for_embedding_space(system_space, organisation, rollback: true) }
+        .to raise_error(described_class::MissingCredentialError) { |error| expect(error.reason).to eq(:conflict) }
+      expect(system_space.reload.ai_credential_id).to be_nil
     end
 
-    it 'carries the snapshot-resolved system credential on the provider (P0 attribution)' do
+    it 'only attributes a system snapshot with its exact credential (P0 attribution)' do
       credential = create(:ai_credential, :active, :embedding_only, provider: 'openai', access_token: 'sk-system')
-      system_space = create(:embedding_space, organisation: organisation, embedding_provider: 'openai',
-                                              embedding_model: 'text-embedding-3-small')
-
-      provider = described_class.for_embedding_space(system_space, organisation)
-
+      system_space = create(:embedding_space, organisation: organisation)
+      expect { described_class.for_embedding_space(system_space, organisation, rollback: true) }
+        .to raise_error(described_class::MissingCredentialError)
+      system_space.update!(ai_credential_id: credential.id)
+      provider = described_class.for_embedding_space(system_space, organisation, rollback: true)
       expect(provider.billing_credential).to eq(credential)
     end
 
-    # P0: the quota gate judges the credential of the space that SERVES the call,
-    # not a fresh lookup off the org's CURRENT columns. During a staged switch the
-    # two differ: the served space here is BYOK (costs us nothing, must pass), while
-    # the configured target bills an exhausted quota credential (must be blocked).
-    # Before P0 the gate judged BOTH calls off the current columns.
     it 'gates by the served space credential, not the configured columns' do
       exhausted_org = organisation
       exhausted_org.update!(ai_quota_credits_override: 10, ai_quota_buffer_override: 5,
-                            embedding_access_token: nil, embedding_api_base: nil)
+                            embedding_access_token: old_space.access_token, embedding_api_base: old_space.api_base,
+                            embedding_model: old_space.embedding_model)
       system_credential = create(:ai_credential, :active, provider: 'openai_compatible',
                                                           api_base: 'https://new.example.test/v1',
                                                           default_model: 'new-model', included_in_quota: true)
+      stage(package_for(system_credential, model: 'new-model'))
       AiUsage.create!(organisation: exhausted_org, provider: 'openai_compatible',
                       ai_credential: system_credential, credits_used: 50, used_at: Time.current)
 
@@ -227,6 +238,10 @@ RSpec.describe Lalabase::Llm::Factory do
                                ai_credential_id: pinned_credential.id)
     end
 
+    before do
+      organisation.update!(active_embedding_space: space, ai_package: package_for(pinned_credential, model: 'bge-1536'))
+    end
+
     it 'serves the PINNED credential, not the provider default' do
       provider = described_class.for_embedding_space(space, organisation)
 
@@ -245,59 +260,48 @@ RSpec.describe Lalabase::Llm::Factory do
     # the swap this column exists to prevent, only now against an operator's explicit
     # assignment.
     it 'raises rather than falling back when the pinned credential is disabled' do
-      pinned_credential.update!(enabled: false)
-
+      pinned_credential.update_column(:enabled, false) # simulate withdrawal below the package guard
       expect { described_class.for_embedding_space(space, organisation) }
-        .to raise_error(Lalabase::Llm::Factory::MissingCredentialError, /refusing to fall back/)
+        .to raise_error(described_class::MissingCredentialError) { |error| expect(error.reason).to eq(:no_credential) }
     end
 
-    # The FK rules out a permanently dangling pin, but not a STALE one: a long-running
-    # rollback holds the row object while an admin deletes the credential. The DB column
-    # is NULL by then, the in-memory id is not — and resolving it against the provider
-    # default would be the swap again, in the one situation nobody is watching.
-    it 'raises for a stale row whose credential was deleted underneath it' do
+    def delete_pin
+      # Keep a valid, independent writer. The pin must be the only broken link.
+      organisation.update!(ai_package: package_for(provider_default, model: 'other'))
+      AiPackage.find_by!(embedding_credential: pinned_credential).destroy!
       pinned_credential.destroy!
-
-      expect { described_class.for_embedding_space(space, organisation) }
-        .to raise_error(Lalabase::Llm::Factory::MissingCredentialError, /missing, disabled or not a/)
     end
 
-    # A pin naming ANOTHER provider is the same swap from the other side: the row's
-    # endpoint stays, the secret comes from a provider that never issued it. Unreachable
-    # while EnsureSpace is the only writer, but P1 puts this column in an admin form —
-    # and the symptom there would be an opaque 401 from a third party, not a fault this
-    # app can name.
+    it 'raises for a stale row whose credential was deleted underneath it' do
+      delete_pin
+      expect(space.ai_credential_id).to eq(pinned_credential.id)
+      expect { described_class.for_embedding_space(space, organisation) }
+        .to raise_error(described_class::MissingCredentialError) { |error| expect(error.reason).to eq(:conflict) }
+    end
+
     it 'raises when the pin names a credential of a different provider' do
       foreign = create(:ai_credential, :embedding_only, provider: 'openai', name: 'Foreign (OpenAI)',
                                                         access_token: 'sk-FOREIGN')
       space.update_column(:ai_credential_id, foreign.id)
-
       expect { described_class.for_embedding_space(space, organisation) }
-        .to raise_error(Lalabase::Llm::Factory::MissingCredentialError, /not a "openai_compatible" credential/)
+        .to raise_error(described_class::MissingCredentialError) { |error| expect(error.reason).to eq(:invalid_embedding_access) }
     end
 
-    # Deleting the credential is the ONE documented way back to name resolution: the FK
-    # nullifies the pin, so the row degrades to "the provider's default" instead of
-    # becoming permanently unservable. (An inactive credential is deletable —
-    # AiCredentialDestroyProtection#ensure_not_last_active only protects the last
-    # ACTIVE one.)
-    it 'degrades to the provider default when the pinned credential is deleted' do
-      pinned_credential.destroy!
-
+    it 'never substitutes the provider default after ON DELETE SET NULL' do
+      delete_pin
       expect(space.reload.ai_credential_id).to be_nil
-      expect(described_class.for_embedding_space(space, organisation).api_key).to eq('sk-DEFAULT')
+      expect { described_class.for_embedding_space(space, organisation) }
+        .to raise_error(described_class::MissingCredentialError) { |error| expect(error.reason).to eq(:conflict) }
+      expect(space.reload.ai_credential_id).to be_nil
     end
 
-    # Legacy rows (written before the column existed) carry NULL and must keep working
-    # exactly as before — the column is deliberately not backfilled.
-    it 'resolves an unpinned row by provider name' do
+    it 'refuses a historically unpinned row even with a matching package' do
       space.update_column(:ai_credential_id, nil)
-
-      expect(described_class.for_embedding_space(space, organisation).api_key).to eq('sk-DEFAULT')
+      expect { described_class.for_embedding_space(space, organisation) }
+        .to raise_error(described_class::MissingCredentialError) { |error| expect(error.reason).to eq(:conflict) }
+      expect(space.reload.ai_credential_id).to be_nil
     end
 
-    # The pin travels through the ACTIVE-space path too, not just the roll-back entry:
-    # that is the path every query embedding takes.
     it 'follows the pin when the space is the org active one' do
       organisation.update!(active_embedding_space_id: space.id)
 
@@ -305,34 +309,21 @@ RSpec.describe Lalabase::Llm::Factory do
     end
 
     describe '.embedding_credentials_for (what EnsureSpace snapshots)' do
-      before do
-        organisation.update!(embedding_provider: 'openai_compatible', embedding_model: 'bge-1536')
-      end
-
       it 'pins the resolved system credential without copying its secret' do
         credentials = described_class.embedding_credentials_for(organisation)
-
         expect(credentials).to eq(api_base: nil, access_token: nil, organization_id: nil,
-                                  ai_credential_id: provider_default.id)
+                                  ai_credential_id: pinned_credential.id)
       end
 
-      # Defensive, and unreachable through EnsureSpace (resolving the triple raises on a
-      # dead credential before the snapshot is taken): a pin to a credential already
-      # known to be unusable would turn today's clear "no credential" failure into the
-      # far more confusing "pinned credential missing".
-      it 'leaves the pin NULL when no enabled credential resolves' do
-        provider_default.update!(enabled: false)
-
-        expect(described_class.embedding_credentials_for(organisation))
-          .to include(ai_credential_id: nil)
+      it 'refuses to create an unbound snapshot when the selected credential is disabled' do
+        pinned_credential.update_column(:enabled, false) # simulate withdrawal below the package guard
+        expect { described_class.embedding_credentials_for(organisation.reload) }
+          .to raise_error(described_class::MissingCredentialError) { |error| expect(error.reason).to eq(:no_credential) }
+        expect(space.reload.ai_credential_id).to eq(pinned_credential.id)
       end
     end
   end
 
-  # require_tenant = true: resolving the pointer through the acts_as_tenant-scoped
-  # association would answer nil under a foreign tenant and silently fall back to the
-  # configuration — B1 broken again, by another route. The explicit organisation_id
-  # predicate is what prevents that.
   describe 'pointer resolution is independent of the ambient tenant' do
     let!(:old_space) do
       create(:embedding_space, organisation: organisation, embedding_model: 'ada', embedding_dims: 1536)
@@ -341,7 +332,8 @@ RSpec.describe Lalabase::Llm::Factory do
 
     before do
       create(:ai_credential, :active, :embedding_only, provider: 'openai', access_token: 'sk-system')
-      organisation.update!(active_embedding_space_id: old_space.id, embedding_dims: 1024)
+      organisation.update!(active_embedding_space_id: old_space.id, embedding_dims: 1024,
+                           embedding_provider: 'openai', embedding_access_token: 'sk-embedding-1234567890')
     end
 
     it 'resolves the active space under a FOREIGN ambient tenant' do
@@ -363,12 +355,12 @@ RSpec.describe Lalabase::Llm::Factory do
     # Cross-org safety of the explicit read: a pointer that names another org's row
     # must not resolve (UUID collision is impossible in practice, but the predicate is
     # what makes that a guarantee rather than an accident).
-    it 'ignores a pointer naming another organisation space' do
+    it 'refuses a pointer naming another organisation space despite a usable writer' do
       foreign = ActsAsTenant.with_tenant(other_org) { create(:embedding_space, organisation: other_org) }
       organisation.update_column(:active_embedding_space_id, foreign.id)
-
-      expect(described_class.embedding_space_for(organisation, space: :active))
-        .to eq(described_class.embedding_space_for(organisation, space: :configured))
+      expect(described_class.embedding_space_for(organisation, space: :configured)).to include(embedding_dims: 1024)
+      expect { described_class.embedding_space_for(organisation, space: :active) }
+        .to raise_error(described_class::MissingCredentialError) { |error| expect(error.reason).to eq(:conflict) }
     end
   end
 end

@@ -17,12 +17,14 @@ require 'rails_helper'
 # from a CONSTANT — it is the path where forgetting the explicit `model:` actually
 # breaks, and therefore the only path where the test has teeth.
 RSpec.describe Lalabase::QueryEmbedding do
-  let(:organisation) { create(:organisation) }
-  let(:vec)          { Array.new(1536, 0.1) }
+  let(:organisation) do
+    create(:organisation, embedding_provider: 'openai', embedding_access_token: 'sk-test-embedding-access')
+  end
+  let(:vec) { Array.new(1536, 0.1) }
   # S3: the metering path resolves provider_name and reads total_tokens off the
   # usage-aware embed method, so the double stubs both.
   let(:provider) do
-    instance_double(Lalabase::Llm::OpenAiProvider, billing_credential: nil, provider_name: 'openai',
+    instance_double(Lalabase::Llm::OpenAiProvider, billing_credential: nil, organisation: organisation, verify_search_access!: nil, provider_name: 'openai',
                                                    embed_with_usage: { embedding: vec, total_tokens: 5 })
   end
 
@@ -32,22 +34,21 @@ RSpec.describe Lalabase::QueryEmbedding do
   describe '.embed' do
     it 'embeds the query via the injected provider' do
       expect(described_class.embed('hello', organisation, provider: provider)).to eq(vec)
-      # model: nil — an injected provider owns its own model choice, and resolving a
-      # space for it would mean a credential read the caller did not ask for.
-      expect(provider).to have_received(:embed_with_usage).with(text: 'hello', model: nil)
+      expect(provider).to have_received(:verify_search_access!).with(organisation)
+      expect(provider).to have_received(:embed_with_usage).with(text: 'hello', model: 'text-embedding-3-small')
     end
 
     it 'truncates a query longer than the cap before embedding (n+1 boundary)' do
       long = 'q' * (described_class::MAX_QUERY_LENGTH + 500)
       described_class.embed(long, organisation, provider: provider)
       expect(provider).to have_received(:embed_with_usage)
-        .with(text: 'q' * described_class::MAX_QUERY_LENGTH, model: nil)
+        .with(text: 'q' * described_class::MAX_QUERY_LENGTH, model: 'text-embedding-3-small')
     end
 
     it 'passes a query exactly at the cap through unchanged (n boundary)' do
       exact = 'r' * described_class::MAX_QUERY_LENGTH
       described_class.embed(exact, organisation, provider: provider)
-      expect(provider).to have_received(:embed_with_usage).with(text: exact, model: nil)
+      expect(provider).to have_received(:embed_with_usage).with(text: exact, model: 'text-embedding-3-small')
     end
 
     it 'resolves the org embedding provider via Factory when none is injected' do
@@ -79,11 +80,11 @@ RSpec.describe Lalabase::QueryEmbedding do
     let!(:active_space) do
       ActsAsTenant.with_tenant(organisation) do
         EmbeddingSpace.create!(organisation: organisation, embedding_provider: 'openai',
-                               embedding_model: 'text-embedding-ada-002', embedding_dims: 1536)
+                               embedding_model: 'text-embedding-ada-002', embedding_dims: 1536, ai_credential_id: credential.id)
       end
     end
     let(:spy_provider) do
-      instance_double(Lalabase::Llm::OpenAiProvider, billing_credential: nil, provider_name: 'openai',
+      instance_double(Lalabase::Llm::OpenAiProvider, billing_credential: nil, organisation: organisation, verify_search_access!: nil, provider_name: 'openai',
                                                      embed_with_usage: { embedding: vec, total_tokens: 5 })
     end
 

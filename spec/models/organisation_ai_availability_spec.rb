@@ -9,45 +9,28 @@ RSpec.describe 'Organisation AI feature availability', :ci_guard do
   # neighbouring example would answer for this one.
   before { Rails.cache.clear }
 
-  # No credential anywhere — the honest default for a state that is defined by NOT
-  # having one, and it keeps the examples independent of what the test DB happens to
-  # contain.
-  def stub_no_system_credentials
-    allow(AiCredential).to receive(:active_for_provider).and_return(nil)
-  end
-
-  def stub_system_credential(provider, **attrs)
-    credential = build_stubbed(:ai_credential, provider: provider, active: true, enabled: true, **attrs)
-    allow(AiCredential).to receive(:active_for_provider).and_return(nil)
-    allow(AiCredential).to receive(:active_for_provider).with(provider).and_return(credential)
-    credential
-  end
-
   # ── the five org states of the DoD matrix ────────────────────────────────────
   # Each builder returns a FRESH org: availability memoises per instance, so a state
   # must never be a mutated twin of another.
 
   def state_without_opt_in
-    stub_no_system_credentials
     create(:organisation, :ai_disabled, preferred_chat_model: 'gpt-test', ai_access_token: 'sk-org-own-1234567890abcdef')
   end
 
   def state_opted_in_without_credential
-    stub_no_system_credentials
     create(:organisation, ai_enabled: true, ai_provider: 'openai')
   end
 
   # BOTH lanes BYOK — the org that needs nothing from us. The two token columns are
   # independent, which is exactly why the state has to set both to be "configured".
   def state_byok
-    stub_no_system_credentials
     create(:organisation, ai_enabled: true, ai_provider: 'openai',
                           preferred_chat_model: 'gpt-test', ai_access_token: 'sk-org-own-1234567890abcdef',
-                          embedding_access_token: 'sk-org-own-embed-1234567890')
+                          embedding_provider: 'openai', embedding_access_token: 'sk-org-own-embed-1234567890')
   end
 
-  def state_system_credential
-    stub_system_credential('openai')
+  def state_unassigned_credential
+    create(:ai_credential, :active)
     create(:organisation, ai_enabled: true, ai_provider: 'openai')
   end
 
@@ -56,7 +39,6 @@ RSpec.describe 'Organisation AI feature availability', :ci_guard do
   # is the point: this state exists only as legacy data, and the gate still has to
   # answer for it instead of offering a button that raises at the seam.
   def state_legacy_provider
-    stub_no_system_credentials
     org = create(:organisation, ai_enabled: true, ai_provider: 'openai')
     org.update_columns(ai_provider: 'cohere', embedding_provider: 'cohere')
     org.reload
@@ -79,9 +61,7 @@ RSpec.describe 'Organisation AI feature availability', :ci_guard do
        glossary_extraction draft_translation]
   end
 
-  def embedding_features
-    %i[content_indexing semantic_search]
-  end
+  embedding_features = %i[content_indexing semantic_search]
 
   # Check the reason independently of the yes/no answer for each organisation.
   [
@@ -89,13 +69,13 @@ RSpec.describe 'Organisation AI feature availability', :ci_guard do
       embedding: { available: false, reason: :ai_disabled, lane: nil },
       description: { available: false, reason: :ai_disabled } },
     { label: 'Opt-in ohne Credential', builder: :state_opted_in_without_credential,
-      embedding: { available: false, reason: :no_credential, lane: :embedding },
+      embedding: { available: false, reason: :not_configured, lane: :embedding },
       description: { available: false, reason: :no_chat_access } },
     { label: 'BYOK (beide Lanes)', builder: :state_byok,
       embedding: { available: true, reason: nil, lane: nil },
       description: { available: true, reason: nil } },
-    { label: 'System-Credential', builder: :state_system_credential,
-      embedding: { available: true, reason: nil, lane: nil },
+    { label: 'Nicht gewählter Systemzugang', builder: :state_unassigned_credential,
+      embedding: { available: false, reason: :not_configured, lane: :embedding },
       description: { available: false, reason: :no_chat_access } },
     { label: 'Legacy-Provider (cohere)', builder: :state_legacy_provider,
       embedding: { available: false, reason: :unsupported_provider, lane: :embedding },
@@ -121,8 +101,8 @@ RSpec.describe 'Organisation AI feature availability', :ci_guard do
         expect(availability.provider_name).to eq(org.ai_available_for?(:chat).provider_name)
       end
 
-      it 'answers the embedding features by the lane\'s own semantics' do
-        embedding_features.each do |key|
+      embedding_features.each do |key|
+        it "checks #{key} on the embedding lane" do
           availability = org.ai_available_for?(key)
 
           expect(availability.available?).to be(state[:embedding][:available]), "#{key} diverged"
@@ -156,7 +136,6 @@ RSpec.describe 'Organisation AI feature availability', :ci_guard do
   # specs stayed green — 1008 examples, 0 failures.
 
   it 'allows customer descriptions with an Anthropic key and no system credential' do
-    stub_no_system_credentials
     org = create(:organisation, ai_enabled: true, ai_provider: 'anthropic',
                                 ai_access_token: "sk-ant-#{'a' * 95}", preferred_chat_model: 'claude-org')
 
@@ -168,13 +147,13 @@ RSpec.describe 'Organisation AI feature availability', :ci_guard do
   end
 
   it 'refuses the embedding lane on a chat-only system credential' do
-    stub_system_credential('openai', purpose: 'chat', embedding_cost_per_1m_cents: nil)
+    create(:ai_credential, :active, :chat_only)
     org = create(:organisation, ai_enabled: true, ai_provider: 'openai')
     org.update!(ai_access_token: 'sk-test-0000000000000000', preferred_chat_model: 'gpt-test')
 
     expect(org.ai_available_for?(:chat)).to be_available
     expect(org.ai_available_for?(:semantic_search)).not_to be_available
-    expect(org.ai_available_for?(:semantic_search).reason).to eq(:no_credential)
+    expect(org.ai_available_for?(:semantic_search).reason).to eq(:not_configured)
   end
 
   describe 'the reasons carry what a surface needs to explain them' do
@@ -205,21 +184,19 @@ RSpec.describe 'Organisation AI feature availability', :ci_guard do
   # meetings/_search_status.html.erb does today) or vice versa.
   describe 'lane separation' do
     it 'offers chat but not search when only the chat lane is configured' do
-      stub_no_system_credentials
       org = create(:organisation, ai_enabled: true, ai_provider: 'openai',
                                   preferred_chat_model: 'gpt-test', ai_access_token: 'sk-org-own-1234567890abcdef')
 
       expect(org.ai_available_for?(:chat)).to be_available
       search = org.ai_available_for?(:semantic_search)
       expect(search).not_to be_available
-      expect(search.reason).to eq(:no_credential)
+      expect(search.reason).to eq(:not_configured)
       expect(search.lane).to eq(:embedding)
     end
 
     it 'offers search but not chat when only the embedding lane is configured' do
-      stub_no_system_credentials
       org = create(:organisation, ai_enabled: true, ai_provider: 'openai',
-                                  embedding_access_token: 'sk-org-own-embed-1234567890')
+                                  embedding_provider: 'openai', embedding_access_token: 'sk-org-own-embed-1234567890')
 
       expect(org.ai_available_for?(:semantic_search)).to be_available
       chat = org.ai_available_for?(:chat)
@@ -229,14 +206,13 @@ RSpec.describe 'Organisation AI feature availability', :ci_guard do
     end
 
     it 'fails a two-lane feature on the lane that is actually missing' do
-      stub_no_system_credentials
       org = create(:organisation, ai_enabled: true, ai_provider: 'openai',
                                   preferred_chat_model: 'gpt-test', ai_access_token: 'sk-org-own-1234567890abcdef')
 
       availability = org.ai_available_for?(:repository_indexing)
 
       expect(availability).not_to be_available
-      expect(availability.reason).to eq(:no_credential)
+      expect(availability.reason).to eq(:not_configured)
       expect(availability.lane).to eq(:embedding)
     end
   end
@@ -245,38 +221,31 @@ RSpec.describe 'Organisation AI feature availability', :ci_guard do
   # Each example here is a branch of the new embedding predicate that no other
   # example in this file executes.
   describe 'states the five-state matrix does not reach' do
-    # "Deactivated" is not "absent": active_for_provider still FINDS the row, and
-    # only the enabled? check keeps the gate shut. The matrix stubs the lookup to
-    # nil, so it never reaches that check on either lane.
     it 'treats a deactivated system credential as no configuration, on both lanes' do
-      stub_system_credential('openai', enabled: false)
+      create(:ai_credential, :active_disabled)
       org = create(:organisation, ai_enabled: true, ai_provider: 'openai')
 
       expect(org.ai_available_for?(:chat)).not_to be_available
       expect(org.ai_available_for?(:chat).reason).to eq(:no_chat_access)
       expect(org.ai_available_for?(:semantic_search)).not_to be_available
-      expect(org.ai_available_for?(:semantic_search).reason).to eq(:no_credential)
+      expect(org.ai_available_for?(:semantic_search).reason).to eq(:not_configured)
     end
 
-    # The #391 gate case, mirrored onto the embedding lane.
-    # Factory#resolve_embedding_credentials takes the endpoint from
-    # additional_config['uri_base'] and the model from default_model — BOTH, and
-    # neither has a constant fallback, so a credential missing either one is a
-    # button that dies at the first embed. Each half is asserted separately
-    # because an && that lost one half would still pass a single combined case.
-    it 'refuses an openai_compatible system credential missing its endpoint or its model' do
-      org = create(:organisation, ai_enabled: true, embedding_provider: 'openai_compatible')
+    # A curated package owns the embedding model. Test each half with
+    # the other present, including a historical endpoint in uri_base.
+    it 'refuses a chosen system credential missing its endpoint or a package missing its model' do
+      access = create(:ai_credential, :openai_compatible, :eu_company, :embedding_only)
+      package = create(:ai_package, embedding_credential: access, embedding_model: 'bge-m3')
+      org = create(:organisation, ai_enabled: true, ai_package: package)
+      package.update_columns(embedding_model: nil)
+      expect(org.reload.has_valid_embedding_configuration?('openai_compatible')).to be(false)
 
-      stub_system_credential('openai_compatible', additional_config: { 'uri_base' => 'https://eu.example/v1' },
-                                                  default_model: nil)
-      expect(org.has_valid_embedding_configuration?('openai_compatible')).to be(false)
+      package.update!(embedding_model: 'bge-m3')
+      access.update_columns(api_base: nil, additional_config: {})
+      expect(org.reload.has_valid_embedding_configuration?('openai_compatible')).to be(false)
 
-      stub_system_credential('openai_compatible', additional_config: {}, default_model: 'bge-m3')
-      expect(org.has_valid_embedding_configuration?('openai_compatible')).to be(false)
-
-      stub_system_credential('openai_compatible', additional_config: { 'uri_base' => 'https://eu.example/v1' },
-                                                  default_model: 'bge-m3')
-      expect(org.has_valid_embedding_configuration?('openai_compatible')).to be(true)
+      access.update_columns(additional_config: { 'uri_base' => 'https://eu.example/v1' })
+      expect(org.reload.has_valid_embedding_configuration?('openai_compatible')).to be(true)
     end
 
     # The BYOK twin of the same question, and the reason the branch is written at
@@ -284,7 +253,6 @@ RSpec.describe 'Organisation AI feature availability', :ci_guard do
     # embedding_api_base/embedding_model, so this can only ever fire for rows
     # written before it — which is precisely why nothing else executes it.
     it 'refuses a legacy openai_compatible BYOK row whose base URL or model went missing' do
-      stub_no_system_credentials
       org = create(:organisation, ai_enabled: true, embedding_provider: 'openai_compatible',
                                   embedding_access_token: 'sk-own-compatible-1234567890',
                                   embedding_api_base: 'https://eu.example/v1', embedding_model: 'bge-m3')
@@ -301,10 +269,9 @@ RSpec.describe 'Organisation AI feature availability', :ci_guard do
     # "unsupported" has to stay on the lane that carries it: an org that can still
     # chat must not lose its chat because its embedding column went stale.
     it 'keeps an unsupported provider on the lane that actually carries it' do
-      stub_no_system_credentials
       org = create(:organisation, ai_enabled: true, ai_provider: 'openai',
                                   preferred_chat_model: 'gpt-test', ai_access_token: 'sk-org-own-1234567890abcdef',
-                                  embedding_access_token: 'sk-org-own-embed-1234567890')
+                                  embedding_provider: 'openai', embedding_access_token: 'sk-org-own-embed-1234567890')
       org.update_columns(embedding_provider: 'cohere')
 
       expect(org.ai_available_for?(:chat)).to be_available
@@ -314,16 +281,17 @@ RSpec.describe 'Organisation AI feature availability', :ci_guard do
       expect(search.provider_name).to eq('cohere')
     end
 
-    # The mixed tier the matrix collapses: BYOK on chat, system credential on
-    # embeddings. Each lane must resolve on its OWN tier — a shared has_own_*
-    # check would make the chat token terminal for the embedding lane too and
-    # answer "no configuration" for an org that is perfectly well configured.
-    it 'resolves each lane on its own credential tier' do
-      stub_system_credential('openai')
+    it 'keeps own chat independent of the operator default until a search is chosen' do
+      create(:ai_credential, :active)
       org = create(:organisation, ai_enabled: true, ai_provider: 'openai',
                                   preferred_chat_model: 'gpt-test', ai_access_token: 'sk-org-own-1234567890abcdef')
 
       expect(org.ai_available_for?(:chat)).to be_available
+      expect(org.ai_available_for?(:semantic_search)).not_to be_available
+      expect(org.ai_available_for?(:repository_indexing)).not_to be_available
+
+      org.update!(embedding_provider: 'openai', embedding_access_token: 'sk-org-own-embed-1234567890')
+      expect(org.reload.ai_available_for?(:chat)).to be_available
       expect(org.ai_available_for?(:semantic_search)).to be_available
       expect(org.ai_available_for?(:repository_indexing)).to be_available
     end
@@ -333,7 +301,6 @@ RSpec.describe 'Organisation AI feature availability', :ci_guard do
   # supports_embeddings? = false and does not override it.
   describe 'the Anthropic case' do
     let(:org) do
-      stub_no_system_credentials
       create(:organisation, ai_enabled: true, ai_provider: 'anthropic',
                             preferred_chat_model: 'claude-test', ai_access_token: "sk-ant-#{'a' * 95}")
     end
@@ -380,7 +347,6 @@ RSpec.describe 'Organisation AI feature availability', :ci_guard do
     end
 
     it 'routes a chat feature to the org\'s own provider' do
-      stub_no_system_credentials
       org = create(:organisation, ai_enabled: true, ai_provider: 'anthropic',
                                   preferred_chat_model: 'claude-test', ai_access_token: "sk-ant-#{'a' * 95}")
 
@@ -389,10 +355,9 @@ RSpec.describe 'Organisation AI feature availability', :ci_guard do
     end
 
     it 'routes an embedding feature through the embedding lane' do
-      stub_no_system_credentials
       org = create(:organisation, ai_enabled: true, ai_provider: 'anthropic',
                                   preferred_chat_model: 'claude-test', ai_access_token: "sk-ant-#{'a' * 95}",
-                                  embedding_access_token: 'sk-org-own-embed-1234567890')
+                                  embedding_provider: 'openai', embedding_access_token: 'sk-org-own-embed-1234567890')
 
       expect(Lalabase::Llm::Factory.for_feature(:semantic_search, org, space: :active))
         .to be_a(Lalabase::Llm::OpenAiProvider)
@@ -403,10 +368,9 @@ RSpec.describe 'Organisation AI feature availability', :ci_guard do
     # different providers out of the same registry row. Without it, effective_lane
     # could ignore its argument entirely and only the raises would notice.
     it 'routes each lane of the two-lane feature to that lane\'s own provider' do
-      stub_no_system_credentials
       org = create(:organisation, ai_enabled: true, ai_provider: 'anthropic',
                                   preferred_chat_model: 'claude-test', ai_access_token: "sk-ant-#{'a' * 95}",
-                                  embedding_access_token: 'sk-org-own-embed-1234567890')
+                                  embedding_provider: 'openai', embedding_access_token: 'sk-org-own-embed-1234567890')
 
       expect(Lalabase::Llm::Factory.for_feature(:repository_indexing, org, lane: :chat))
         .to be_a(Lalabase::Llm::AnthropicProvider)
@@ -466,7 +430,7 @@ RSpec.describe 'Organisation AI feature availability', :ci_guard do
 
     it 'refuses the EMBEDDING route when the opt-in is missing' do
       org = create(:organisation, ai_enabled: false,
-                                  embedding_access_token: 'sk-org-own-embed-1234567890')
+                                  embedding_provider: 'openai', embedding_access_token: 'sk-org-own-embed-1234567890')
 
       expect { Lalabase::Llm::Factory.for_feature(:semantic_search, org, space: :active) }
         .to raise_error(Lalabase::Llm::AiDisabledError)
@@ -491,8 +455,8 @@ RSpec.describe 'Organisation AI feature availability', :ci_guard do
   end
 
   # Plan §7.6 / the #368 lesson: a gate this convenient ends up in row partials, and
-  # each resolution can hit AiCredential.active_for_provider (a cache read, in
-  # production a Solid-Cache SELECT). What is cached is the ANSWER, not the resolver —
+  # each resolution can read the credentials and any held space. What is
+  # cached is the ANSWER, not the resolver —
   # Pundit memoised the policy INSTANCE and the N+1 survived a green guard spec.
   describe 'memoisation' do
     it 'resolves a feature once per instance' do
@@ -530,7 +494,6 @@ RSpec.describe 'Organisation AI feature availability', :ci_guard do
     let(:org) { create(:organisation, ai_enabled: true) }
 
     it 'reads the embedding columns, not the chat ones' do
-      stub_no_system_credentials
       org.update!(preferred_chat_model: 'gpt-test', ai_access_token: 'sk-org-own-1234567890abcdef')
 
       expect(org.has_valid_ai_configuration?('openai')).to be(true)
@@ -538,46 +501,47 @@ RSpec.describe 'Organisation AI feature availability', :ci_guard do
     end
 
     it 'treats BYOK as terminal — no silent fallback to a system credential' do
-      stub_system_credential('openai')
-      org.update!(embedding_access_token: 'broken-token')
+      create(:ai_credential, :active)
+      org.update!(embedding_provider: 'openai', embedding_access_token: 'broken-token')
 
       expect(org.has_valid_embedding_configuration?('openai')).to be(false)
     end
 
-    it 'requires an embedding purpose on the system credential' do
-      stub_system_credential('openai', purpose: 'chat', embedding_cost_per_1m_cents: nil)
-      expect(org.has_valid_embedding_configuration?('openai')).to be(false)
+    it 'requires an embedding purpose on the chosen credential' do
+      access = create(:ai_credential, :embedding_only, region: 'eu')
+      org.update!(ai_package: create(:ai_package, embedding_credential: access))
+      access.update_columns(purpose: 'chat')
+      expect(org.reload.has_valid_embedding_configuration?('openai')).to be(false)
 
-      stub_system_credential('openai', purpose: 'embedding')
-      expect(org.has_valid_embedding_configuration?('openai')).to be(true)
+      access.update_columns(purpose: 'embedding')
+      expect(org.reload.has_valid_embedding_configuration?('openai')).to be(true)
     end
 
     it 'rejects a provider that cannot do embeddings at all' do
-      stub_system_credential('anthropic')
+      create(:ai_credential, :active, :anthropic)
+      org.update_columns(embedding_provider: 'anthropic')
       expect(org.has_valid_embedding_configuration?('anthropic')).to be(false)
     end
 
-    it 'rejects a plain API key for google — a Vertex embedding needs the service account too' do
+    it 'rejects own Vertex keys without the required project and location' do
       org.update_columns(embedding_provider: 'google', embedding_access_token: 'AIzaSyDummyKeyLongEnough12345')
       expect(org.has_valid_embedding_configuration?('google')).to be(false)
 
-      # INHERITED GAP, pinned deliberately (adversarial review B1): the JSON
-      # passes this gate, yet the factory cannot BUILD a BYOK google provider —
-      # org columns carry no additional_config (project_id/location), so the call
-      # dies at the provider guard. The chat-lane twin has the identical gap at
-      # HEAD; R1 mirrors behaviour, it does not decide it. The honest fix
-      # (reject google BYOK in BOTH lane predicates until org columns can carry
-      # the config) is a behaviour change and tracked as a follow-up — it must
-      # not ride in on a neutrality-guaranteed slice.
+      # The organisation has no separate project and location settings.
+      # A service account on its own cannot identify the destination.
       org.update!(embedding_access_token: { type: 'service_account', project_id: 'lala-eu',
                                             private_key: 'x', client_email: 'v@lala.iam' }.to_json)
-      expect(org.has_valid_embedding_configuration?('google')).to be(true)
+      expect(org.has_valid_embedding_configuration?('google')).to be(false)
+      expect { Lalabase::Llm::Factory.for_embeddings(org, space: :configured) }
+        .to raise_error(Lalabase::Llm::Factory::MissingCredentialError)
     end
 
-    it 'never raises when the credential lookup itself fails — a view gate must not 500' do
+    it 'answers without looking up an operator default, even when its cache is unavailable' do
       allow(AiCredential).to receive(:active_for_provider).and_raise(StandardError, 'cache down')
+      org.update!(embedding_provider: 'openai')
 
       expect(org.has_valid_embedding_configuration?('openai')).to be(false)
+      expect(AiCredential).not_to have_received(:active_for_provider)
     end
   end
 end

@@ -37,9 +37,18 @@ module Lalabase
       # @param kind [Symbol] :chat or :embedding
       # @return [AiCredential, nil]
       def billing_credential(organisation, provider_name, kind: :chat)
+        if kind == :embedding
+          credential = Factory.embedding_billing_credential(organisation)
+          return credential if credential&.provider == provider_name
+
+          return nil
+        end
+
         return nil if byok?(organisation, provider_name, kind)
 
         ::AiCredential.active_for_provider(provider_name)
+      rescue Factory::MissingCredentialError
+        nil
       end
 
       # @param credential [AiCredential, nil] resolved via .billing_credential (nil = don't bill)
