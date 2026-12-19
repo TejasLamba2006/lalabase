@@ -17,6 +17,7 @@ RSpec.describe Lalabase::Indexer::SymbolPersistence do
   let(:vec) { Array.new(1536, 0.1) }
   let(:embed_provider) do
     instance_double(Lalabase::Llm::OpenAiProvider, provider_name: 'openai',
+                                                   verify_indexing_access!: nil,
                                                    default_embedding_model: 'text-embedding-3-small',
                                                    expected_embedding_dims: 1536)
   end
@@ -158,6 +159,7 @@ RSpec.describe Lalabase::Indexer::SymbolPersistence do
     let(:vec1024) { Array.new(1024, 0.3) }
     let(:embed_provider1024) do
       instance_double(Lalabase::Llm::OpenAiProvider, provider_name: 'openai_compatible',
+                                                     verify_indexing_access!: nil,
                                                      default_embedding_model: 'mistral-embed',
                                                      expected_embedding_dims: 1024)
     end

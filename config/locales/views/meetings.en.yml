@@ -286,6 +286,9 @@ en:
           empty: No suggestions yet. Derive tasks through the assistant.
           description_toggle: Description
           similar_ticket: "Similar ticket:"
+          unchecked: Not checked for similar tickets.
+          no_match: No similar ticket found.
+          check_unknown: No record of a check for similar tickets.
           accept: Create ticket
           dismiss: Dismiss
       meetings_overview:

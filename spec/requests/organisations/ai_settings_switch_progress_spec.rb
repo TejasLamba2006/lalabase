@@ -61,13 +61,21 @@ RSpec.describe 'Organisations::AiSettings switch progress and own-package card (
     I18n.t("views.organisations.ai_settings.packages.outside_grid.#{key}")
   end
 
-  # A pointer at a triple OTHER than the configured one — a staged switch underway.
+  # A staged switch underway: the org stands on a package searching through the
+  # system credential, its pointer on another triple, and the package choice names
+  # that source and this destination (a pointer alone is no switch).
   def point_at_other_space
-    space = ActsAsTenant.with_tenant(organisation) do
-      create(:embedding_space, organisation: organisation,
-                               embedding_model: 'text-embedding-3-large', embedding_dims: 3072)
+    package = create(:ai_package, jurisdiction: 'self_hosted', embedding_credential: system_credential,
+                                  embedding_model: 'text-embedding-3-small', embedding_dims: 1536)
+    ActsAsTenant.with_tenant(organisation) do
+      space = create(:embedding_space, organisation: organisation, ai_credential_id: system_credential.id,
+                                       embedding_model: 'text-embedding-3-large', embedding_dims: 3072)
+      organisation.update!(ai_package: package, active_embedding_space: space)
+      parameters = Lalabase::Llm::Factory.embedding_transition_parameters(organisation, package: package)
+      create(:activity, trackable: organisation, organisation: organisation,
+                        action: AiProtocolActions::PACKAGE_SELECTED,
+                        parameters: parameters.merge(embedding_lane_moved: true, to_package_id: package.id))
     end
-    organisation.update_column(:active_embedding_space_id, space.id)
   end
 
   def corpus

@@ -88,22 +88,24 @@ RSpec.describe Lalabase::Llm::Factory, :ci_guard do
     end
   end
 
+  def select_embedding(credential, model: 'text-embedding-3-small', dims: 1536, org: organisation)
+    package = create(:ai_package, jurisdiction: 'self_hosted', embedding_credential: credential,
+                                  embedding_model: model, embedding_dims: dims)
+    org.update!(ai_package: package)
+  end
+
   describe '.for_embeddings' do
-    it 'defaults to OpenAiProvider when org has no embedding config' do
+    it 'refuses a default when the org has no embedding choice' do
       organisation.update!(ai_provider: 'anthropic', ai_access_token: 'sk-ant-' + 'a' * 95)
-      allow(AiCredential).to receive(:active_for_provider)
-        .with('openai').and_return(build_stubbed(:ai_credential, provider: 'openai', enabled: true, access_token: 'sk-system'))
-      provider = described_class.for_embeddings(organisation, space: :configured)
-      expect(provider).to be_a(Lalabase::Llm::OpenAiProvider)
+      create(:ai_credential, :active, provider: 'openai')
+      expect(AiCredential).not_to receive(:active_for_provider)
+      expect { described_class.for_embeddings(organisation, space: :configured) }
+        .to raise_error(described_class::MissingCredentialError) { |error| expect(error.reason).to eq(:not_configured) }
     end
 
-    it 'routes embeddings INDEPENDENTLY of chat — never hands the chat token to the embedder' do
-      # Critical: an org configured for Anthropic chat must NOT have its anthropic
-      # api_key handed to an OpenAI client for embeddings — that would 401 and
-      # silently corrupt the index. Embeddings read embedding_* columns, not ai_*.
+    it 'routes embeddings independently of chat and never hands the chat token to the embedder' do
       organisation.update!(ai_provider: 'anthropic', ai_access_token: 'sk-ant-byok')
-      allow(AiCredential).to receive(:active_for_provider)
-        .with('openai').and_return(build_stubbed(:ai_credential, provider: 'openai', enabled: true, access_token: 'sk-system-openai'))
+      select_embedding(create(:ai_credential, access_token: 'sk-system-openai'))
       provider = described_class.for_embeddings(organisation, space: :configured)
       expect(provider.api_key).to eq('sk-system-openai')
       expect(provider.api_key).not_to eq('sk-ant-byok')
@@ -111,10 +113,10 @@ RSpec.describe Lalabase::Llm::Factory, :ci_guard do
 
     it "uses the org's own embedding BYOK token, not its chat ai_access_token" do
       organisation.update!(ai_provider: 'openai', ai_access_token: 'sk-chat',
-                           embedding_provider: 'openai', embedding_access_token: 'sk-embed')
+                           embedding_provider: 'openai', embedding_access_token: 'sk-embed-123456789012345')
       provider = described_class.for_embeddings(organisation, space: :configured)
       expect(provider).to be_a(Lalabase::Llm::OpenAiProvider)
-      expect(provider.api_key).to eq('sk-embed')
+      expect(provider.api_key).to eq('sk-embed-123456789012345')
     end
 
     it 'returns an OpenAiCompatibleProvider with the org endpoint, model and token' do
@@ -129,12 +131,12 @@ RSpec.describe Lalabase::Llm::Factory, :ci_guard do
       expect(provider.default_embedding_model).to eq('bge-1536')
     end
 
-    it 'falls back to the system openai_compatible credential (uri_base + default_model)' do
+    it 'uses the explicitly selected compatible access and package model' do
       organisation.update!(embedding_provider: 'openai_compatible')
-      cred = build_stubbed(:ai_credential, provider: 'openai_compatible', enabled: true,
-                                           access_token: 'sk-sys-local', default_model: 'sys-embed-1536',
-                                           additional_config: { 'uri_base' => 'https://sys.internal/v1' })
-      allow(AiCredential).to receive(:active_for_provider).with('openai_compatible').and_return(cred)
+      cred = create(:ai_credential, provider: 'openai_compatible', enabled: true,
+                                    access_token: 'sk-sys-local', default_model: 'sys-embed-1536',
+                                    additional_config: { 'uri_base' => 'https://sys.internal/v1' })
+      select_embedding(cred, model: 'sys-embed-1536')
       provider = described_class.for_embeddings(organisation, space: :configured)
       expect(provider).to be_a(Lalabase::Llm::OpenAiCompatibleProvider)
       expect(provider.api_base).to eq('https://sys.internal/v1')
@@ -148,10 +150,10 @@ RSpec.describe Lalabase::Llm::Factory, :ci_guard do
     # switch guard, whose whole job is telling two deployments apart.
     it 'reads the system endpoint from the api_base COLUMN, not only from legacy uri_base' do
       organisation.update!(embedding_provider: 'openai_compatible')
-      cred = build_stubbed(:ai_credential, provider: 'openai_compatible', enabled: true,
-                                           access_token: 'sk-sys-column', default_model: 'sys-embed-1536',
-                                           api_base: 'https://column.internal/v1', additional_config: nil)
-      allow(AiCredential).to receive(:active_for_provider).with('openai_compatible').and_return(cred)
+      cred = create(:ai_credential, provider: 'openai_compatible', enabled: true,
+                                    access_token: 'sk-sys-column', default_model: 'sys-embed-1536',
+                                    api_base: 'https://column.internal/v1', additional_config: nil)
+      select_embedding(cred, model: 'sys-embed-1536')
 
       expect(described_class.for_embeddings(organisation, space: :configured).api_base)
         .to eq('https://column.internal/v1')
@@ -159,11 +161,11 @@ RSpec.describe Lalabase::Llm::Factory, :ci_guard do
 
     it 'still lets the legacy uri_base serve a credential with no column value' do
       organisation.update!(embedding_provider: 'openai_compatible')
-      cred = build_stubbed(:ai_credential, provider: 'openai_compatible', enabled: true,
-                                           access_token: 'sk-sys-legacy', default_model: 'sys-embed-1536',
-                                           api_base: nil,
-                                           additional_config: { 'uri_base' => 'https://legacy.internal/v1' })
-      allow(AiCredential).to receive(:active_for_provider).with('openai_compatible').and_return(cred)
+      cred = create(:ai_credential, provider: 'openai_compatible', enabled: true,
+                                    access_token: 'sk-sys-legacy', default_model: 'sys-embed-1536',
+                                    api_base: nil,
+                                    additional_config: { 'uri_base' => 'https://legacy.internal/v1' })
+      select_embedding(cred, model: 'sys-embed-1536')
 
       expect(described_class.for_embeddings(organisation, space: :configured).api_base)
         .to eq('https://legacy.internal/v1')
@@ -177,83 +179,51 @@ RSpec.describe Lalabase::Llm::Factory, :ci_guard do
     end
   end
 
-  # Embedding dimension precedence (v2 §3.2): org.embedding_dims >
-  # credential additional_config['embedding_dims'] > default (nil = unset, the
-  # provider then falls back to DEFAULT_EMBEDDING_DIMS in its guard).
+  # A package supplies its own dimension. An own access with no explicit
+  # dimension keeps the adapter's default. No provider lookup fills the gap.
   describe '.for_embeddings — embedding dimension resolution (v2 §3.2)' do
-    def stub_system_credential(additional_config:)
-      cred = build_stubbed(:ai_credential, provider: 'openai', enabled: true,
-                                           access_token: 'sk-sys', additional_config: additional_config)
-      allow(AiCredential).to receive(:active_for_provider).with('openai').and_return(cred)
+    def select_dimension(dims, legacy:)
+      credential = create(:ai_credential, :embedding_only, additional_config: { 'embedding_dims' => legacy })
+      select_embedding(credential, dims:)
     end
 
-    it 'passes nil when neither org nor credential configures a dim (byte-identical to pre-v2)' do
-      organisation.update!(embedding_provider: 'openai')
-      stub_system_credential(additional_config: nil)
+    it 'keeps the native default when an explicit own key configures no dimension' do
+      organisation.update!(embedding_provider: 'openai', embedding_access_token: 'sk-embedding-1234567890')
       expect(described_class.for_embeddings(organisation, space: :configured).configured_embedding_dims).to be_nil
     end
 
-    it 'reads the dim from the system credential additional_config when the org has none' do
-      organisation.update!(embedding_provider: 'openai')
-      stub_system_credential(additional_config: { 'embedding_dims' => 1536 })
+    it 'honours an explicitly selected system dimension' do
+      select_dimension(1536, legacy: 1536)
       expect(described_class.for_embeddings(organisation, space: :configured).configured_embedding_dims).to eq(1536)
     end
 
-    # Both values are on the allowlist since PR 5, so the loser really loses on
-    # PRECEDENCE here — it is not silently dropped by the clamp.
-    it 'lets org.embedding_dims win over the credential additional_config' do
-      organisation.update!(embedding_provider: 'openai', embedding_dims: 1536)
-      stub_system_credential(additional_config: { 'embedding_dims' => 768 })
+    it 'uses the org dimension on its own access even when a system default differs' do
+      create(:ai_credential, :active, additional_config: { 'embedding_dims' => 768 })
+      organisation.update!(embedding_provider: 'openai', embedding_access_token: 'sk-embedding-1234567890', embedding_dims: 1536)
       expect(described_class.for_embeddings(organisation, space: :configured).configured_embedding_dims).to eq(1536)
     end
 
-    it 'coerces a string additional_config value to an integer' do
-      organisation.update!(embedding_provider: 'openai')
-      stub_system_credential(additional_config: { 'embedding_dims' => '1536' })
+    it 'returns an integer for a string dimension and never inherits the credential dimension' do
+      select_dimension('1536', legacy: '1024')
       expect(described_class.for_embeddings(organisation, space: :configured).configured_embedding_dims).to eq(1536)
     end
 
-    # The credential additional_config is admin-entered, UNVALIDATED JSON (the
-    # admin controller permits `additional_config: {}` wildcard) — the resolver
-    # must gate it exactly like the validated org column, or one credential typo
-    # re-aims guard_dimensions at a dim no storage lane accepts and breaks
-    # embeddings for every org on that credential (review PR #350).
-    # 3072 used to be the example here ("no lane until PR 5b"). PR 5b shipped the halfvec
-    # lane, so it is on the allowlist now and had to move to the pass-through cases below;
-    # 999 keeps the gate under test with a value that is genuinely off-list.
-    it 'ignores a credential dim outside SUPPORTED_DIMS' do
-      organisation.update!(embedding_provider: 'openai')
-      stub_system_credential(additional_config: { 'embedding_dims' => 999 })
-      expect(described_class.for_embeddings(organisation, space: :configured).configured_embedding_dims).to be_nil
+    it 'ignores a credential dimension outside SUPPORTED_DIMS' do
+      select_dimension(1536, legacy: 999)
+      expect(described_class.for_embeddings(organisation, space: :configured).configured_embedding_dims).to eq(1536)
     end
 
-    # Counterpart since PR 5: a dim that IS on the allowlist must pass the clamp —
-    # otherwise the gate above could degenerate into "always nil" unnoticed.
-    it 'passes a credential dim ON the allowlist through (1024 since PR 5)' do
-      organisation.update!(embedding_provider: 'openai')
-      stub_system_credential(additional_config: { 'embedding_dims' => 1024 })
-      expect(described_class.for_embeddings(organisation, space: :configured).configured_embedding_dims).to eq(1024)
+    [1024, 3072].each do |dims|
+      it "passes the selected #{dims} dimension through" do
+        select_dimension(dims, legacy: 1536)
+        expect(described_class.for_embeddings(organisation, space: :configured).configured_embedding_dims).to eq(dims)
+      end
     end
 
-    # 3072 gets its own pass-through case rather than riding along with 1024: it is the
-    # newest and structurally different lane (halfvec instead of vector, added in PR 5b),
-    # so it is the one most likely to be allowlisted in the model but never wired through
-    # the resolver — which would look like "3072 is configurable" while every embedding
-    # silently fell back to the default.
-    it 'passes 3072 through since PR 5b (halfvec lane)' do
-      organisation.update!(embedding_provider: 'openai')
-      stub_system_credential(additional_config: { 'embedding_dims' => 3072 })
-      expect(described_class.for_embeddings(organisation, space: :configured).configured_embedding_dims).to eq(3072)
-    end
-
-    # Garbage must resolve to unset (→ default), NEVER to 0 (`''.to_i` == 0
-    # would send `dimensions: 0` and re-aim the guard at 0) and NEVER raise
-    # (false/[]/{} have no #to_i — a plain &.to_i would NoMethodError here).
     ['', '  ', 'abc', '1536x', 0, -1, false, [], {}].each do |garbage|
-      it "treats a garbage credential value #{garbage.inspect} as unset (never 0, no raise)" do
-        organisation.update!(embedding_provider: 'openai')
-        stub_system_credential(additional_config: { 'embedding_dims' => garbage })
-        expect(described_class.for_embeddings(organisation, space: :configured).configured_embedding_dims).to be_nil
+      it "ignores a garbage credential value #{garbage.inspect} (never 0, no raise)" do
+        select_dimension(1024, legacy: garbage)
+        expect(described_class.for_embeddings(organisation, space: :configured).configured_embedding_dims).to eq(1024)
       end
     end
 
@@ -279,15 +249,9 @@ RSpec.describe Lalabase::Llm::Factory, :ci_guard do
       { embedding_provider: 'openai', embedding_model: 'text-embedding-3-small', embedding_dims: 1536 }
     end
 
-    def stub_system_openai
-      allow(AiCredential).to receive(:active_for_provider)
-        .with('openai').and_return(build_stubbed(:ai_credential, provider: 'openai', enabled: true,
-                                                                 access_token: 'sk-system'))
-    end
-
     it 'returns exactly EmbeddingColumns.from(for_embeddings(org)) on the SYSTEM path' do
       organisation.update!(embedding_provider: 'openai')
-      stub_system_openai
+      select_embedding(create(:ai_credential))
       expected = Lalabase::Indexer::EmbeddingColumns.from(described_class.for_embeddings(organisation, space: :configured))
       expect(described_class.embedding_space_for(organisation, space: :active)).to eq(expected)
       expect(described_class.embedding_space_for(organisation, space: :active)).to eq(default_triple)
@@ -306,13 +270,13 @@ RSpec.describe Lalabase::Llm::Factory, :ci_guard do
 
     it 'does NOT raise for an org with ai_enabled: false (gate-free by design)' do
       disabled_org = create(:organisation, :ai_disabled, embedding_provider: 'openai')
-      stub_system_openai
+      select_embedding(create(:ai_credential), org: disabled_org)
       expect(described_class.embedding_space_for(disabled_org, space: :active)).to eq(default_triple)
     end
 
     it 'does NOT consult the quota gate' do
       organisation.update!(embedding_provider: 'openai')
-      stub_system_openai
+      select_embedding(create(:ai_credential))
       allow(Lalabase::Llm::Gate).to receive(:ensure_within_quota!)
       described_class.embedding_space_for(organisation, space: :active)
       expect(Lalabase::Llm::Gate).not_to have_received(:ensure_within_quota!)
@@ -320,14 +284,14 @@ RSpec.describe Lalabase::Llm::Factory, :ci_guard do
 
     it 'still serves the triple when the quota gate WOULD raise' do
       organisation.update!(embedding_provider: 'openai')
-      stub_system_openai
+      select_embedding(create(:ai_credential))
       allow(Lalabase::Llm::Gate).to receive(:ensure_within_quota!).and_raise(Lalabase::Llm::QuotaExceededError)
       expect(described_class.embedding_space_for(organisation, space: :active)).to eq(default_triple)
       # ... while the gated write-side entry point keeps failing loudly.
       expect { described_class.for_embeddings(organisation, space: :configured) }.to raise_error(Lalabase::Llm::QuotaExceededError)
     end
 
-    it 'raises MissingCredentialError when nothing resolves (documented, unreachable in real flows)' do
+    it 'raises MissingCredentialError when nothing resolves' do
       organisation.update!(embedding_provider: 'openai_compatible')
       allow(AiCredential).to receive(:active_for_provider).with('openai_compatible').and_return(nil)
       expect { described_class.embedding_space_for(organisation, space: :active) }
@@ -352,6 +316,7 @@ RSpec.describe Lalabase::Llm::Factory, :ci_guard do
     end
 
     def hold_space!(credential)
+      select_embedding(credential, model: 'mistral-embed', dims: 1024)
       space = create(:embedding_space, organisation: organisation, embedding_provider: 'openai_compatible',
                                        embedding_model: 'mistral-embed', embedding_dims: 1024,
                                        ai_credential_id: credential.id)
@@ -372,31 +337,24 @@ RSpec.describe Lalabase::Llm::Factory, :ci_guard do
         .to eq('https://api.mistral.ai/v1')
     end
 
-    it "still lets the row's own snapshotted endpoint win" do
+    it 'refuses to send the system key to a different snapshotted endpoint' do
       hold_space!(held_credential).update!(api_base: 'https://frozen.example/v1')
-
-      expect(described_class.for_embeddings(organisation, space: :active).api_base)
-        .to eq('https://frozen.example/v1')
+      expect { described_class.for_embeddings(organisation, space: :active) }
+        .to raise_error(described_class::MissingCredentialError) { |error| expect(error.reason).to eq(:conflict) }
     end
 
-    # One question, one answer: the gate has refused a chat-only credential on this
-    # lane since R1 and the :configured leg refuses it since P2 — while this leg
-    # kept happily embedding search terms on the very same row.
     it 'refuses a chat-only credential here too, exactly as the configured leg does' do
-      held_credential.update!(purpose: 'chat')
       hold_space!(held_credential)
-
+      held_credential.update!(purpose: 'chat')
       expect { described_class.for_embeddings(organisation, space: :active) }
-        .to raise_error(described_class::MissingCredentialError, /purpose/)
+        .to raise_error(described_class::MissingCredentialError) { |error| expect(error.reason).to eq(:no_credential) }
     end
 
     it 'refuses it on the unpinned active path as well' do
       hold_space!(held_credential).update!(ai_credential_id: nil)
       held_credential.update!(purpose: 'chat')
-      Rails.cache.clear
-
       expect { described_class.for_embeddings(organisation, space: :active) }
-        .to raise_error(described_class::MissingCredentialError, /purpose/)
+        .to raise_error(described_class::MissingCredentialError) { |error| expect(error.reason).to eq(:no_credential) }
     end
   end
 
@@ -615,7 +573,7 @@ RSpec.describe Lalabase::Llm::Factory, :ci_guard do
 
     it "treats the system credential's embedding endpoint as the operator's" do
       organisation.update!(embedding_provider: 'openai_compatible')
-      allow(AiCredential).to receive(:active_for_provider).with('openai_compatible').and_return(system_credential)
+      select_embedding(system_credential, model: 'm')
 
       expect(described_class.for_embeddings(organisation, space: :configured).operator_endpoint?).to be(true)
     end
@@ -728,9 +686,8 @@ RSpec.describe Lalabase::Llm::Factory, :ci_guard do
   describe '.for_embeddings — google routing (Slice 3)' do
     it 'builds a GoogleVertexProvider with additional_config from the system credential' do
       organisation.update!(embedding_provider: 'google')
-      cred = build_stubbed(:ai_credential, :google, enabled: true)
-      allow(AiCredential).to receive(:active_for_provider).with('google').and_return(cred)
-
+      cred = create(:ai_credential, :google, enabled: true)
+      select_embedding(cred, model: 'gemini-embedding-001')
       provider = described_class.for_embeddings(organisation, space: :configured)
       expect(provider).to be_a(Lalabase::Llm::GoogleVertexProvider)
       expect(provider.additional_config).to eq('project_id' => 'lala-eu', 'location' => 'europe-west3')
@@ -861,6 +818,7 @@ RSpec.describe Lalabase::Llm::Factory, :ci_guard do
 
     it '.for_embeddings carries the resolved system credential' do
       credential = create(:ai_credential, :active, provider: 'openai')
+      select_embedding(credential)
       provider = described_class.for_embeddings(organisation, space: :configured)
       expect(provider.billing_credential).to eq(credential)
     end
@@ -1121,6 +1079,7 @@ RSpec.describe Lalabase::Llm::Factory, :ci_guard do
       # nil reproduces the custom reading, which is what a deselection resolves to.
       it 'reproduces the configured space of the org it is asked about' do
         create(:ai_credential, :active, provider: 'openai')
+        organisation.update!(embedding_access_token: 'sk-own-embed-1234567890')
         put_on_package
 
         expect(described_class.embedding_triple_for(organisation, package: package))
@@ -1147,16 +1106,14 @@ RSpec.describe Lalabase::Llm::Factory, :ci_guard do
       end
 
       it 'answers with the org own lane when `package: nil` is passed explicitly' do
-        system_openai = create(:ai_credential, :active, provider: 'openai')
+        create(:ai_credential, :active, provider: 'openai')
         put_on_package
-
-        expect(described_class.embedding_billing_credential(organisation, package: nil))
-          .to eq(system_openai)
+        expect { described_class.embedding_billing_credential(organisation, package: nil) }
+          .to raise_error(described_class::MissingCredentialError) { |error| expect(error.reason).to eq(:not_configured) }
+        organisation.update!(embedding_access_token: 'sk-own-embed-1234567890')
+        expect(described_class.embedding_billing_credential(organisation, package: nil)).to be_nil
       end
 
-      # nil is the "not metered" answer the quota checks hang on: with the org's own
-      # key nothing bills our system credential, so no gate stops the run and no page
-      # may claim it is paused.
       it 'answers nil for a BYOK embedding lane' do
         create(:ai_credential, :active, provider: 'openai')
         organisation.update!(embedding_provider: 'openai',
@@ -1246,7 +1203,8 @@ RSpec.describe Lalabase::Llm::Factory, :ci_guard do
         fresh = AiPackage.find(package.id)
 
         expect(described_class.embedding_switch?(nil, package: fresh)).to be(false)
-        expect(described_class.embedding_switch?(organisation.reload, package: fresh)).to be(true)
+        expect(described_class.embedding_switch?(organisation.reload, package: fresh)).to be(false)
+        expect(described_class.embedding_failure(organisation, package: fresh)).to eq(:no_credential)
       end
     end
 
@@ -1263,7 +1221,7 @@ RSpec.describe Lalabase::Llm::Factory, :ci_guard do
         mistral_embed.update_columns(purpose: 'chat', embedding_cost_per_1m_cents: nil)
 
         expect { described_class.for_embeddings(organisation, space: :configured) }
-          .to raise_error(described_class::MissingCredentialError, /purpose/)
+          .to raise_error(described_class::MissingCredentialError) { |error| expect(error.reason).to eq(:no_credential) }
       end
 
       # Behaviour change on the CUSTOM path, deliberately: a chat-only system
@@ -1272,7 +1230,7 @@ RSpec.describe Lalabase::Llm::Factory, :ci_guard do
         create(:ai_credential, :active, :chat_only, provider: 'openai')
 
         expect { described_class.for_embeddings(organisation, space: :configured) }
-          .to raise_error(described_class::MissingCredentialError, /purpose/)
+          .to raise_error(described_class::MissingCredentialError) { |error| expect(error.reason).to eq(:not_configured) }
       end
 
       it 'and the gate says the same thing about that org' do
@@ -1291,7 +1249,7 @@ RSpec.describe Lalabase::Llm::Factory, :ci_guard do
       organisation.update!(ai_package: custom, ai_provider: 'anthropic', ai_access_token: 'own-anthropic', preferred_chat_model: 'claude-test')
 
       expect(described_class.chat_provider_name(organisation)).to eq('anthropic')
-      expect(described_class.embedding_provider_name(organisation)).to eq('openai')
+      expect(described_class.embedding_provider_name(organisation)).to be_nil
     end
 
     # What the Art. 13 notice reads (P5): one resolution, one answer object.
@@ -1352,11 +1310,11 @@ RSpec.describe Lalabase::Llm::Factory, :ci_guard do
 
         expect(disclosure.package).to be_nil
         expect(disclosure.chat_provider_name).to eq('anthropic')
-        expect(disclosure.embedding_provider_name).to eq('openai')
+        expect(disclosure.embedding_provider_name).to be_nil
         # No credential resolution off a package — the labels are the generic
         # provider display names, i.e. the notice's prior behaviour.
         expect(disclosure.chat_provider_label).to eq('Anthropic (Claude)')
-        expect(disclosure.embedding_provider_label).to eq('OpenAI (GPT)')
+        expect(disclosure.embedding_provider_label).to be_nil
         # Not applicable without a package — nil, not false.
         expect(disclosure.search_on_package_lane).to be_nil
       end
@@ -1377,7 +1335,13 @@ RSpec.describe Lalabase::Llm::Factory, :ci_guard do
       it 'names the ACTIVE space recipient during a staged switch, not the configured lane' do
         old_system = create(:ai_credential, :active, provider: 'openai', display_name: 'OpenAI (System)')
         space = create(:embedding_space, organisation: organisation, ai_credential_id: old_system.id)
-        put_on_package.update!(active_embedding_space_id: space.id)
+        select_embedding(old_system)
+        organisation.update!(active_embedding_space: space)
+        parameters = described_class.embedding_transition_parameters(organisation, package: package)
+        put_on_package
+        Activity.create!(organisation: organisation, trackable: organisation, actor: create(:user),
+                         action: AiProtocolActions::PACKAGE_SELECTED, skip_notifications: true,
+                         parameters: parameters.merge('embedding_lane_moved' => true, 'to_package_id' => package.id))
 
         disclosure = described_class.routing_disclosure(organisation.reload)
 
@@ -1399,7 +1363,7 @@ RSpec.describe Lalabase::Llm::Factory, :ci_guard do
       # own embedding credential (which is what ensure_space/flip stamp), the
       # search runs in the package's legal space again. Pin identity, not the
       # triple — two EU presets can produce an identical triple on different
-      # endpoints (embedding_identity_of), the pin is the endpoint-and-company
+      # endpoints (embedding_identity_for), the pin is the endpoint-and-company
       # fact the jurisdiction claim rests on.
       it 'reports the package lane as serving again after the flip' do
         put_on_package
@@ -1424,7 +1388,8 @@ RSpec.describe Lalabase::Llm::Factory, :ci_guard do
         put_on_package.update!(active_embedding_space_id: space.id)
         organisation.reload
 
-        expect(EmbeddingSpace).to receive(:find_by).once.and_call_original
+        allow(EmbeddingSpace).to receive(:find_by).and_call_original
+        expect(EmbeddingSpace).to receive(:find_by).with(id: space.id, organisation_id: organisation.id).once.and_call_original
 
         described_class.routing_disclosure(organisation)
       end
@@ -1433,14 +1398,14 @@ RSpec.describe Lalabase::Llm::Factory, :ci_guard do
       # resolved must not raise out of the notice — chat still works when
       # search does not. The provider is still named, the label falls back,
       # and an unproven lane identity fails closed on the jurisdiction line.
-      it 'degrades to the space provider name when the space credential cannot resolve' do
+      it 'names no search recipient when the space credential cannot resolve' do
         space = create(:embedding_space, organisation: organisation, embedding_provider: 'anthropic')
         put_on_package.update!(active_embedding_space_id: space.id)
 
         disclosure = described_class.routing_disclosure(organisation.reload)
 
-        expect(disclosure.embedding_provider_name).to eq('anthropic')
-        expect(disclosure.embedding_provider_label).to eq('Anthropic (Claude)')
+        expect(disclosure.embedding_provider_name).to be_nil
+        expect(disclosure.embedding_provider_label).to be_nil
         expect(disclosure.search_on_package_lane).to be(false)
       end
     end

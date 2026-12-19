@@ -16,12 +16,8 @@ module Lalabase
     # Chat requires the selected tier or a complete own access. System
     # credentials serve chat only through a tier that references them.
     #
-    # Embeddings (#for_embeddings) route INDEPENDENTLY of chat, off the org's
-    # `embedding_provider` BYOK columns (default → system OpenAI). This lets an org
-    # send embeddings to its own sovereign, OpenAI-compatible endpoint while chat
-    # stays elsewhere. The embedding dimension is a configurable part of the
-    # vector-space triple (doc/embedding_v2_multidim_plan.md §3.2); 1536 is only
-    # the default — see resolve_embedding_dims.
+    # Embeddings require their own explicit selection, either a curated
+    # package or a usable own access. A space only identifies existing data.
     module Factory
       class MissingCredentialError < Provider::Error
         attr_reader :reason, :provider_name
@@ -106,12 +102,6 @@ module Lalabase
         package.tier_for(key) if ::AiPackageTier::KEYS.include?(key)
       end
 
-      # The embedding twin. Same reason for being public.
-      # @return [AiCredential, nil]
-      def curated_embedding_credential(organisation)
-        curated_package(organisation)&.embedding_credential
-      end
-
       def chat_provider_name(organisation, utility: false)
         resolve_chat(organisation, utility: utility)[:provider]
       rescue MissingCredentialError
@@ -163,23 +153,12 @@ module Lalabase
       def routing_disclosure(organisation)
         package = curated_package(organisation)
         chat_name = chat_provider_name(organisation)
-        provider_name, label_credential, row = search_disclosure_source(organisation, package)
-        endpoint = row&.api_base.presence || label_credential&.effective_api_base
-        if !row && !package && provider_name == AiCredential::PROVIDER_OPENAI_COMPATIBLE
-          endpoint = if organisation.read_attribute_before_type_cast(:embedding_access_token).present?
-                       organisation.embedding_api_base
-                     else
-                       AiCredential.active_for_provider(provider_name)&.effective_api_base
-                     end
-        end
-
+        reader = search_access(organisation)
+        label = chat_recipient(reader.provider_name, reader.credential, reader.api_base).label if reader
         Disclosure.new(
-          chat_provider_name: chat_name,
-          embedding_provider_name: provider_name,
-          chat_provider_label: chat_recipient_label(organisation),
-          embedding_provider_label: chat_recipient(provider_name, label_credential, endpoint).label,
-          package: package,
-          search_on_package_lane: package && search_on_package_lane?(row, package)
+          chat_provider_name: chat_name, embedding_provider_name: reader&.provider_name,
+          chat_provider_label: chat_recipient_label(organisation), embedding_provider_label: label,
+          package: package, search_on_package_lane: package && reader.present? && reader.credential&.id == package.embedding_credential_id
         )
       end
 
@@ -396,14 +375,40 @@ module Lalabase
       def activation_ready?(organisation)
         return true if chat_provider_name(organisation) || chat_provider_name(organisation, utility: true)
         return true if activation_speech_label(organisation)
-        return true if organisation.active_embedding_space_id && activation_embedding_label(organisation, :active)
 
-        selected = curated_package(organisation) || organisation.embedding_provider.present? ||
-                   organisation.embedding_access_token.present?
-        !!(selected && FeatureRegistry.embedding_ready?(organisation))
-      rescue MissingCredentialError, ActiveRecord::Encryption::Errors::Decryption
-        false
+        activation_embedding_label(organisation, :configured).present?
       end
+
+      # Return only locations known for the actual recipients. Do not infer
+      # a region from a provider name or a historical room.
+      def activation_regions(organisation)
+        keys = { chat: false, utility: true }.transform_values do |utility|
+          resolve_chat(organisation, utility: utility)[:credential]
+        rescue MissingCredentialError
+          nil
+        end
+        keys[:dictation] = speech_access(organisation).credential
+        keys[:search] = search_access(organisation)&.credential
+        regions = keys.transform_values { |credential| processing_region(credential) }
+        regions.merge(indexing: embedding_region(organisation, package: :current)).compact
+      end
+
+      def embedding_region(organisation, package:)
+        processing_region(configured_descriptor(organisation, package).credential)
+      rescue MissingCredentialError
+        nil
+      end
+
+      def processing_region(credential)
+        return unless credential
+
+        if credential.provider == AiCredential::PROVIDER_GOOGLE
+          credential.additional_config&.dig('location').presence
+        else
+          credential.region.presence
+        end
+      end
+      private_class_method :processing_region
 
       def activation_chat_label(organisation, utility:)
         access = resolve_chat(organisation, utility: utility)
@@ -445,48 +450,6 @@ module Lalabase
       end
       private_class_method :activation_label
 
-      # The search recipient for the disclosure: the held active row when one
-      # exists (same space choice as the :active read path), else the
-      # configured lane. Returns [provider_name, label_credential, row].
-      #
-      # Deliberately NOT embedding_descriptor: the notice needs a NAME, not a
-      # buildable provider — going through the descriptor would resolve the
-      # row a second time and decrypt an API key on every chat page render
-      # just to reach a display label (pre-landing review, points 2 + 4). The
-      # BYOK check therefore reads the CIPHERTEXT's presence, not the token.
-      #
-      # Degrades instead of raising: the notice sits on the chat page, and a
-      # broken space pin must not take the chat down with the search — name
-      # the row's provider, drop the label source. Same breadth as
-      # active_space_credential_error, which exists for this fault.
-      def search_disclosure_source(organisation, package)
-        row = active_space_row(organisation)
-        if row
-          byok = row.read_attribute_before_type_cast(:access_token).present?
-          [row.embedding_provider, byok ? nil : space_credential(row), row]
-        else
-          [embedding_provider_name(organisation), package&.embedding_credential, nil]
-        end
-      rescue StandardError
-        [row&.embedding_provider || embedding_provider_name(organisation), nil, row]
-      end
-      private_class_method :search_disclosure_source
-
-      # Is the SERVING space the package's own lane? Compared via the row's
-      # credential pin, not the triple: two EU presets can produce an
-      # identical triple on different endpoints (see embedding_identity_of),
-      # while the pin IS the endpoint-and-company identity the jurisdiction
-      # claim rests on — a same-company row with a different model still
-      # processes in the same legal space. No row means the configured lane
-      # serves, which for a package org is the package lane by definition.
-      # A row without a pin fails closed: an unproven identity claims nothing.
-      def search_on_package_lane?(row, package)
-        return true if row.nil?
-
-        row.ai_credential_id.present? && row.ai_credential_id == package.embedding_credential_id
-      end
-      private_class_method :search_on_package_lane?
-
       def disclosure_label(provider_name)
         ::AiCredential.provider_display_names[provider_name]
       end
@@ -494,8 +457,7 @@ module Lalabase
 
       # The two vector spaces an org has (embedding v2 PR 6a, series plan §5.3):
       #
-      #   :configured — where NEW embeddings go (the org's embedding_* columns, else
-      #                 the system credential). Every write/build path.
+      #   :configured — the explicit package or own access for new writes.
       #   :active     — which space SERVES queries (organisations.active_embedding_space_id
       #                 → embedding_spaces snapshot). Every read path.
       #
@@ -512,18 +474,7 @@ module Lalabase
       # are silent by nature, so the one loud option wins: a caller that does not say
       # gets an ArgumentError instead of a plausible-looking wrong answer.
       def for_embeddings(organisation, space:)
-        ensure_ai_enabled!(organisation)
-        descriptor = embedding_descriptor(organisation, space)
-        # Quota gate (S3): AFTER the opt-in gate (fail-closed order). Inert unless
-        # the resolved embedding credential is included_in_quota; raises
-        # QuotaExceededError when the monthly budget + grace buffer are exhausted.
-        # Judged on the descriptor's OWN credential (P0): for :active that is the
-        # credential of the SERVED space — the one actually about to be billed.
-        # A BYOK descriptor carries no credential, so the gate is inert even when
-        # the org's CURRENT columns would resolve to a quota credential; gate and
-        # routing must judge the same call the same way.
-        Gate.ensure_within_quota!(organisation, credential: descriptor.credential)
-        build_provider(descriptor, organisation)
+        provider_for_space(organisation, space)
       end
 
       # Feature-keyed routing (doc/ai_feature_registry_plan.md R1): reads the SAME
@@ -566,438 +517,424 @@ module Lalabase
       end
       private_class_method :effective_lane
 
-      # The org's embedding vector space as the provenance triple
-      # {embedding_provider:, embedding_model:, embedding_dims:} — WITHOUT the
-      # ai_enabled/quota gates: this feeds a local sidecar READ
-      # (Embeddings::NearestNeighbors, embedding v2 PR 4b) — no data egress, no API
-      # spend — and that read must keep serving while a quota is exhausted. Both
-      # properties are pinned in factory_spec.
-      #
-      # The two spaces answer from DIFFERENT authorities, and that asymmetry is
-      # load-bearing (sheet §0.1):
-      #
-      #   :configured — the triple is only known AFTER the provider is built, because
-      #                 the provider class decides the effective model.
-      #   :active     — the SNAPSHOT ROW is the truth. It must not be re-derived through
-      #                 the provider: OpenAiProvider and GoogleVertexProvider answer
-      #                 #default_embedding_model from a CONSTANT and ignore the
-      #                 configured model, so a round-trip through them would silently
-      #                 relabel an old space as the current one.
+      # This metadata is also used to inspect an index while AI is off. Knowing
+      # a triple alone never grants access to an adapter or a vector search.
       def embedding_space_for(organisation, space:)
         validate_space!(space)
-        row = space == :active ? active_space_row(organisation) : nil
-        return row.triple if row
-
-        # No pointer yet (fresh org before its first embed, series plan §5.3) → the
-        # effective config IS the active space.
-        #
-        # A pointer that is SET but does not resolve lands here too — deliberately, since
-        # raising on every query would be worse — but it is a DATA FAULT and gets a
-        # warn log from #active_space_row so it cannot hide in the legitimate case
-        # (review finding R3). A pointer that DOES resolve is always used; nothing here
-        # second-guesses it.
-        ::Lalabase::Indexer::EmbeddingColumns.from(
-          build_provider(configured_descriptor(organisation), organisation)
-        )
+        row = active_space_row(organisation) if space == :active
+        row&.triple || configured_descriptor(organisation).triple
       end
 
-      # The vector-space triple this org WOULD write into with `package` selected
-      # — the question P2's switch guard (Actors::SelectAiPackage) and the
-      # customer catalogue (AiPackage#embedding_switch_for?) both hang on.
-      #
-      # It exists instead of reading the package's three columns directly because
-      # both sides of that comparison must come from the SAME derivation:
-      # OpenAiProvider and GoogleVertexProvider answer #default_embedding_model
-      # from a CONSTANT (see #embedding_space_for), so the triple a package
-      # PRODUCES is not always the triple it DECLARES. Comparing a declared
-      # triple against a derived one would report a switch where there is none —
-      # and this guard's whole job is telling those two apart.
-      #
-      # Gate-free like #embedding_space_for, and for the same reason: it answers
-      # a question ABOUT routing without performing any (no egress, no spend).
-      # @param package [AiPackage, nil] nil = the custom reading (E1-C)
-      # NOTE: the switch guard no longer reads this — it needs the lane's IDENTITY,
-      # not just its triple (#embedding_identity_for). Kept as the standalone
-      # provenance question and expressed AS a projection of that identity, so the
-      # triple has exactly one derivation rather than a second one drifting beside
-      # it. Currently spec-only; P4's guided migration is its intended caller.
+      # A caller can supply a precomputed vector. Gate the actual read too,
+      # without charging quota twice for a query that just spent its last credit.
+      def search_space_for(organisation, vector:)
+        ::Organisation.uncached do
+          org = current_embedding_organisation(organisation)
+          access = embedding_descriptor(org, :active)
+          raise MissingCredentialError.new(reason: :access_changed) if vector.is_a?(::Lalabase::QueryEmbedding::Vector) && vector.source_key != embedding_source_key(org, access)
+
+          access.triple
+        end
+      end
+
       def embedding_triple_for(organisation, package:)
-        embedding_identity_for(organisation, package: package)[:triple]
+        configured_descriptor(organisation, package).triple
       end
 
-      # The system credential an EMBEDDING run of this org would BILL — nil on BYOK
-      # and therefore "not metered".
-      #
-      # Resolved through #configured_descriptor, i.e. the SAME code the run itself
-      # travels, rather than re-deriving the package/BYOK/system branch. That is the
-      # whole point of the seam: #437's first quota fix asked
-      # Gate.quota_relevant?(org, provider_name), which routes through
-      # AiCredential.active_for_provider — the single `active: true` row per provider
-      # name. A curated package references an ENABLED row instead
-      # (#resolve_embedding_credentials:936-937 takes package.embedding_credential
-      # without ever consulting active_for_provider). With two openai_compatible rows
-      # side by side — the normal case for the EU packages, §4.1 — those are DIFFERENT
-      # rows, so the pre-check judged one credential's included_in_quota flag while the
-      # run booked another's, and the silent direction is the expensive one: no
-      # warning, the run starts, the month's budget goes.
-      #
-      # Three callers ask this same question about the same run — the P4b dialog
-      # before it starts, Embeddings::SwitchProgress while it runs, and the gate at
-      # the provider build that actually stops it. A hand-written copy per caller is
-      # how the dialog comes to say "covered" about a run the page reports as paused.
-      #
-      # Raises like every other configured-lane resolution (MissingCredentialError <
-      # Provider::Error) — an unresolvable lane is not a quota statement, and callers
-      # rescue it as such rather than reading a nil as "free".
-      # ⚠️ OMITTING `package:` and passing `package: nil` are DIFFERENT questions, the
-      # same asymmetry #configured_descriptor and #resolve_embedding_credentials
-      # already carry: omitted means "the lane this org is on now" (its curated
-      # package, if any), while an explicit nil is the CUSTOM reading of E1-C — the
-      # lane it would be on with no package at all. The P4b dialog needs the second
-      # for the way back; Embeddings::SwitchProgress needs the first.
-      # @param package [AiPackage, nil] the lane to judge; see the warning above
-      # @return [AiCredential, nil] nil on BYOK
-      def embedding_billing_credential(organisation, package: curated_package(organisation))
+      def embedding_billing_credential(organisation, package: :current)
         configured_descriptor(organisation, package).credential
       end
 
-      # Would routing this org through `package` MOVE its embedding lane? The ONE
-      # answer both doors ask — the card grid (via AiPackage#embedding_switch_for?)
-      # and Actors::SelectAiPackage — so the greyed-out card and the direct POST can
-      # never disagree about what is on offer.
-      #
-      # `package: nil` is the DESELECTION question, and it is a real question: the
-      # way back to "Eigene Konfiguration" can move the lane just as much as the way
-      # in. The custom card asks it for exactly that reason.
-      #
-      # FAIL CLOSED on an unresolvable side: "cannot prove this is a no-op" and "is a
-      # switch" need the same answer at the one guard standing between a customer and
-      # a silently empty search.
-      # @param package [AiPackage, nil] nil = the custom reading (E1-C)
+      # A missing destination has no migration cost. On first setup there is
+      # no previous target to compare against, but a real destination to fill.
       def embedding_switch?(organisation, package:)
-        return false if organisation.nil?
+        return false unless organisation
 
-        embedding_identity_for(organisation, package: package) != current_embedding_identity(organisation)
-      rescue Provider::Error
-        true
+        destination = embedding_identity_for(organisation, package: package)
+        previous = begin
+          current_embedding_identity(organisation)
+        rescue MissingCredentialError
+          nil
+        end
+        destination != previous
+      rescue MissingCredentialError
+        false
       end
 
-      # The vector space an org writes into, as the pair that actually IDENTIFIES it:
-      # the provenance triple AND the ENDPOINT the vectors come from.
-      #
-      # The triple alone does not identify the deployment, and P2 is what makes that
-      # reachable for customers. Two openai_compatible credentials side by side
-      # (Mistral FR next to IONOS DE — the normal case for the EU packages, §4.1)
-      # serving the same model name at the same dimension produce an IDENTICAL triple.
-      # A triple-only guard waves that move through as a no-op: every following vector
-      # then comes from a different deployment, mixed into the same space, while the
-      # jurisdiction badge keeps naming the package the customer picked. That is not a
-      # performance detail — it is the Art. 13 statement the package is sold on.
-      #
-      # The ENDPOINT is the identity, deliberately NOT the credential id. A credential
-      # row is a billing/pin fact, not a vector-space property: a curated package
-      # almost always references its own row, so keying on the id would classify every
-      # first package selection as a switch and freeze P2 whole instead of guarding it.
-      # Two credentials pointing at the same api_base are the same deployment and their
-      # vectors stay comparable; two different api_bases are two different services no
-      # matter how alike the model names look. nil == nil covers the vendor-default
-      # case (plain openai on both sides), which is exactly the same-lane pick P2 means
-      # to allow.
-      # @param package [AiPackage, nil] nil = the custom reading (E1-C)
       def embedding_identity_for(organisation, package:)
-        embedding_identity_of(configured_descriptor(organisation, package), organisation)
+        descriptor = configured_descriptor(organisation, package)
+        identity = { triple: descriptor.triple, api_base: descriptor.api_base.presence }
+        identity[:vertex] = descriptor.additional_config.values_at('project_id', 'location') if descriptor.provider_name == AiCredential::PROVIDER_GOOGLE
+        identity
       end
 
-      # The identity of the space the org writes into TODAY — the "before" side.
-      # A separate entry point rather than a default argument, because `package: nil`
-      # already means "the custom reading" and must not collide with "whatever this
-      # org currently has" (same reason #embedding_space_for and #embedding_triple_for
-      # are two methods rather than one with a magic default).
       def current_embedding_identity(organisation)
-        embedding_identity_of(configured_descriptor(organisation), organisation)
+        embedding_identity_for(organisation, package: :current)
       end
 
-      def embedding_identity_of(descriptor, organisation)
-        { triple: ::Lalabase::Indexer::EmbeddingColumns.from(build_provider(descriptor, organisation)),
-          api_base: descriptor.api_base.presence }
-      end
-      private_class_method :embedding_identity_of
-
-      # Returns a provider for ONE specific HELD space, built from that space's own
-      # credential snapshot — the roll-back path (review blocker B2).
-      #
-      # Why this exists next to #for_embeddings: a roll-back delta-reindexes a space
-      # that is neither :active nor :configured (the pointer still names the new space,
-      # the columns already name the new endpoint). Without the snapshot a BYOK org
-      # would have to re-enter its old credentials mid-incident, which is precisely the
-      # scenario B2 rejected the single-value snapshot for.
-      def for_embedding_space(embedding_space, organisation)
-        ensure_ai_enabled!(organisation)
-        # Cross-tenant guard (review finding R4): a foreign space would contribute ITS
-        # BYOK credential snapshot and stamp ITS triple. Unreachable through today's
-        # only caller (the rollback task filters by organisation_id), but this method
-        # becomes reachable from the 6b admin UI, and a credential crossing a tenant
-        # boundary must fail loudly rather than depend on a caller's diligence.
-        unless embedding_space.organisation_id == organisation&.id
-          raise Provider::Error,
-                "Embedding space #{embedding_space.id} does not belong to organisation #{organisation&.id.inspect}"
-        end
-
-        descriptor = descriptor_from_space(embedding_space)
-        Gate.ensure_within_quota!(organisation, credential: descriptor.credential)
-        build_provider(descriptor, organisation)
-      end
-
-      # The effective embedding credentials of the CONFIGURED space, for snapshotting
-      # into an embedding_spaces row (Embeddings::EnsureSpace). Returns nil SECRETS on
-      # the system-credential path on purpose — the snapshot must record "resolve the
-      # system credential", not a copy of it, so a rotation keeps applying.
-      #
-      # ai_credential_id is the one system-path value that IS written, and it does not
-      # break that contract: it is no secret, and it freezes no rotation — the token is
-      # still resolved live off the credential record. What it freezes is the
-      # ASSIGNMENT space→credential, which is exactly its purpose (P0,
-      # doc/ki_pakete_plan.md §7b.2). See #space_credential for the failure it prevents.
-      # @return [Hash] :api_base, :access_token, :organization_id, :ai_credential_id
-      def embedding_credentials_for(organisation)
+      def embedding_provider_name(organisation)
         package = curated_package(organisation)
-        # A curated space is pinned to the PACKAGE's credential, never to the
-        # provider's standard one — that assignment is exactly what the pin
-        # freezes, and for the EU packages the two are routinely different rows
-        # under one provider name (§7b.2). BYOK columns do not apply here: the
-        # package governs this lane, so there is no own-secret case to snapshot.
-        if package
-          credential = package.embedding_credential
-          return { api_base: nil, access_token: nil, organization_id: nil,
-                   ai_credential_id: (credential.id if credential&.enabled?) }
-        end
-
-        provider_name = embedding_provider_name(organisation)
-        if organisation_has_own_embedding?(organisation, provider_name)
-          return { api_base: organisation.embedding_api_base,
-                   access_token: organisation.embedding_access_token,
-                   organization_id: organisation.embedding_organization_id,
-                   # BYOK rows carry their own secret — no system credential to pin.
-                   ai_credential_id: nil }
-        end
-
-        credential = AiCredential.active_for_provider(provider_name)
-        # A credential that is missing or disabled leaves the pin NULL: the row then
-        # keeps resolving by provider name and fails at build time exactly as it does
-        # today, rather than pinning an id already known not to work.
-        { api_base: nil, access_token: nil, organization_id: nil,
-          ai_credential_id: (credential.id if credential&.enabled?) }
+        package ? package.embedding_credential&.provider : AiCredential.normalize_provider(organisation&.embedding_provider)
       end
 
-      # Diagnostic seam for Embeddings::SpaceAlignment: does the ACTIVE space still
-      # resolve the credential its reads run on?
-      #
-      # The alignment gate compares TRIPLES, and #embedding_space_for(:active) answers
-      # from the snapshot row without ever touching a credential. So a space whose PIN
-      # names a deleted, disabled or foreign-provider credential passes that gate as
-      # "aligned" while every query embedding raises — the one failure mode the pin
-      # introduced (P0) and the only one no check could see.
-      #
-      # Deliberately narrow: gate-free like #embedding_space_for (a read-only diagnostic
-      # must not depend on ai_enabled or a quota), and nil for BYOK rows and orgs without
-      # a pointer, which resolve no system credential at all. Goes through
-      # #system_credentials rather than #space_credential so it exercises the SAME reads
-      # the serving path does, including the access_token decryption.
-      # @return [StandardError, nil] nil when the credential resolves or none is needed
+      # Configuration and preview run before opt-in. The actual calls below
+      # additionally require current opt-in and quota.
+      def embedding_failure(organisation, space: :configured, package: :current)
+        embedding_descriptor(organisation, space, package)
+        nil
+      rescue MissingCredentialError => e
+        e.reason || :no_credential
+      end
+
+      def embedding_recipient_label(organisation, package:)
+        target = configured_descriptor(organisation, package)
+        activation_label(target.provider_name, target.credential, target.api_base)
+      rescue MissingCredentialError
+        nil
+      end
+
+      def embedding_destination_key(organisation, package:)
+        configured_descriptor(organisation, package).key
+      rescue MissingCredentialError
+        nil
+      end
+
+      def embedding_source_key(organisation, access = search_access(organisation))
+        Digest::SHA256.hexdigest([organisation.id, organisation.active_embedding_space_id, access&.key].to_json)
+      end
+
+      # Record the previously authorised reader in the existing package
+      # selection audit. Never infer a switch just from two different triples.
+      def embedding_transition_parameters(organisation, package:)
+        { 'embedding_source_space_id' => organisation.active_embedding_space_id,
+          'embedding_source_key' => search_access(organisation)&.destination,
+          'embedding_target_key' => configured_descriptor(organisation, package).destination }
+      end
+
+      def embedding_switch_pending?(organisation)
+        return false unless organisation.active_embedding_space_id
+
+        row = active_space_row(organisation)
+        target = configured_descriptor(organisation)
+        return false if row.triple == target.triple
+
+        selection = switch_selection(organisation, row, target)
+        # A rollback retires the destination again. The old selection still
+        # identifies the authorised reader, but its build has already finished.
+        selection.present? && (target.retired_at.nil? || target.retired_at < selection.created_at)
+      rescue MissingCredentialError
+        false
+      end
+
+      def switch_selection(organisation, row, target)
+        selection = ActsAsTenant.with_tenant(organisation) do
+          Activity.where(organisation_id: organisation.id, trackable: organisation, action: AiProtocolActions::PACKAGE_SELECTED)
+                  .reorder(created_at: :desc, id: :desc).select(:parameters, :created_at).first
+        end
+        params = selection&.parameters
+        return unless params && params['to_package_id'] == organisation.ai_package_id
+        return unless params['embedding_lane_moved'] == true || params['embedding_switch_continued'] == true
+        return unless params['embedding_source_space_id'] == row.id && params['embedding_target_key'] == target.destination
+
+        selection
+      end
+      private_class_method :switch_selection
+
+      # Only the operator's explicit rollback may address a different held
+      # space. A normal direct call must name the actual authorised reader.
+      def for_embedding_space(embedding_space, organisation, rollback: false)
+        raise Provider::Error, "Embedding space #{embedding_space.id} does not belong to organisation #{organisation&.id.inspect}" unless embedding_space.persisted? && embedding_space.organisation_id == organisation&.id
+
+        provider_for_space(organisation, :active, row_id: embedding_space.id, rollback: rollback)
+      end
+
+      def embedding_credentials_for(organisation)
+        target = configured_descriptor(organisation)
+        if target.credential
+          { api_base: nil, access_token: nil, organization_id: nil, ai_credential_id: target.credential.id }
+        else
+          { api_base: target.api_base, access_token: target.api_key, organization_id: target.organization_id, ai_credential_id: nil }
+        end
+      end
+
       def active_space_credential_error(organisation)
         row = active_space_row(organisation)
-        return nil if row.nil? || row.access_token.present?
-
-        system_credentials(row)
+        descriptor_from_space(row) if row
         nil
-      rescue StandardError => e
-        e
+      rescue MissingCredentialError => e
+        MissingCredentialError.new("Embedding space #{organisation.active_embedding_space_id}: #{e.message}", reason: e.reason)
       end
 
-      # Everything needed to build a provider for ONE space: the routing key, the
-      # model/dims to use, and the credentials to use them with. `credential` is
-      # the resolved system AiCredential (nil on BYOK paths) — carried so the
-      # quota gate and the usage attribution judge the SAME credential the call
-      # runs on instead of re-resolving by provider name (P0).
+      # The existing descriptor carries the resolved access through quota,
+      # construction and billing. Never put secrets in a form or an activity.
       Descriptor = Struct.new(:provider_name, :model, :dims, :api_key, :organization_id,
-                              :api_base, :additional_config, :credential, keyword_init: true)
+                              :api_base, :additional_config, :credential, :triple, :retired_at, keyword_init: true) do
+        def destination
+          Digest::SHA256.hexdigest([triple, credential&.id, api_base.presence, organization_id.presence,
+                                    credential&.region, additional_config&.values_at('project_id', 'location')].to_json)
+        end
 
-      # @param space [Symbol] one of SPACES
-      def embedding_descriptor(organisation, space)
+        def key
+          Digest::SHA256.hexdigest([destination, api_key, credential&.included_in_quota?, additional_config].to_json)
+        end
+      end
+
+      def search_access(organisation)
+        embedding_descriptor(organisation, :active)
+      rescue MissingCredentialError
+        nil
+      end
+      private_class_method :search_access
+
+      def embedding_descriptor(organisation, space, package = :current)
         validate_space!(space)
-        return configured_descriptor(organisation) unless space == :active
+        target = configured_descriptor(organisation, package)
+        return target if space == :configured
 
-        active_descriptor(organisation) || configured_descriptor(organisation)
+        row = active_space_row(organisation)
+        return target unless row
+        raise MissingCredentialError.new(reason: :conflict) if row.retired_at
+
+        source = descriptor_from_space(row)
+        # Same destination, possibly a rotated own key: the same vectors with
+        # the current access. The snapshot takes a rotated key only when
+        # EnsureSpace runs next, so the reader must not wait for it.
+        return target if source.destination == target.destination
+
+        params = switch_selection(organisation, row, target)&.parameters
+        raise MissingCredentialError.new(reason: :conflict) unless params && params['embedding_source_key'] == source.destination && source.triple != target.triple
+
+        # A package can supersede an own access while the own settings are
+        # retained. Removing those credentials revokes the old reader too.
+        raise MissingCredentialError.new(reason: :access_changed) if source.credential.nil? && configured_descriptor(organisation, nil).key != source.key
+
+        source
+      rescue ActiveRecord::Encryption::Errors::Decryption
+        raise MissingCredentialError.new(reason: :no_credential)
       end
       private_class_method :embedding_descriptor
 
       def validate_space!(space)
         return if SPACES.include?(space)
 
-        raise ArgumentError, "Unknown embedding space #{space.inspect} (known: #{SPACES.join(', ')})"
+        raise ArgumentError, "Unknown embedding space #{space.inspect} (expected :active or :configured)"
       end
       private_class_method :validate_space!
 
-      # The curated package's embedding slot, else the org BYOK columns, else the
-      # system AiCredential. `package` is threaded rather than re-resolved so a
-      # HYPOTHETICAL package (#embedding_triple_for) travels the identical path
-      # as the org's real one — the comparison is only honest if both sides are
-      # built by the same code.
-      def configured_descriptor(organisation, package = curated_package(organisation))
-        provider_name = package ? package.embedding_credential&.provider : org_embedding_provider_name(organisation)
-        creds = resolve_embedding_credentials(provider_name, organisation, package)
-        Descriptor.new(provider_name: provider_name, model: creds[:model],
-                       dims: resolve_embedding_dims(organisation, creds[:additional_config], package),
-                       api_key: creds[:api_key], organization_id: creds[:organization_id],
-                       api_base: creds[:api_base], additional_config: creds[:additional_config],
-                       credential: creds[:credential])
+      def configured_descriptor(organisation, package = :current)
+        raise MissingCredentialError.new(reason: :not_configured) unless organisation
+
+        if package == :current
+          package = organisation.ai_package
+          raise MissingCredentialError.new(reason: :invalid_embedding_access) if organisation.ai_package_id && !package&.curated? && package&.kind != 'custom'
+
+          package = nil if package&.kind == 'custom'
+        end
+
+        descriptor = if package
+                       credential = package.embedding_credential
+                       system_descriptor(credential, package.embedding_model, package.embedding_dims)
+                     else
+                       own_embedding_access(organisation)
+                     end
+        validate_embedding!(descriptor)
+        # Preserve the adapter's effective stamp for new writes. A stored
+        # reader, in contrast, must keep its original model (see below).
+        descriptor.triple = ::Lalabase::Indexer::EmbeddingColumns.from(build_provider(descriptor, organisation, nil, :configured))
+        descriptor.retired_at = check_held_destination!(organisation, descriptor)&.retired_at
+        descriptor
+      rescue ActiveRecord::Encryption::Errors::Decryption
+        raise MissingCredentialError.new(reason: :no_credential)
       end
       private_class_method :configured_descriptor
 
-      # The SERVED space, rebuilt from its snapshot row. NULL credentials mean "resolve
-      # the system credential" (B2) — the row deliberately stores no copy of it.
-      # @return [Descriptor, nil] nil when the org has no pointer yet
-      def active_descriptor(organisation)
-        row = active_space_row(organisation)
-        row && descriptor_from_space(row)
-      end
-      private_class_method :active_descriptor
+      def own_embedding_access(organisation)
+        name = AiCredential.normalize_provider(organisation.embedding_provider)
+        raise MissingCredentialError.new(reason: :not_configured) unless name
 
-      # A descriptor for any held space row. Shared by the active-space resolution and
-      # the roll-back path, so both read a snapshot the same way.
+        ensure_embedding_provider!(name)
+        raise MissingCredentialError.new(reason: :not_configured) if organisation.embedding_access_token.blank?
+        raise MissingCredentialError.new(reason: :no_credential, provider_name: name) unless organisation.has_own_embedding_credentials?(name)
+
+        model = organisation.embedding_model
+        model ||= OpenAiProvider::DEFAULT_EMBEDDING_MODEL if name == AiCredential::PROVIDER_OPENAI
+        Descriptor.new(provider_name: name, model: model, dims: organisation.embedding_dims,
+                       api_key: organisation.embedding_access_token, organization_id: organisation.embedding_organization_id,
+                       api_base: organisation.embedding_api_base)
+      end
+      private_class_method :own_embedding_access
+
+      def system_descriptor(credential, model, dims)
+        raise MissingCredentialError.new(reason: :no_credential) unless credential&.usable_for?(:embedding)
+        raise MissingCredentialError.new(reason: :invalid_embedding_access) if dims.nil?
+
+        Descriptor.new(provider_name: credential.provider, model: model, dims: dims, credential: credential,
+                       api_key: credential.access_token, organization_id: credential.organization_id,
+                       api_base: credential.effective_api_base, additional_config: credential.additional_config)
+      end
+      private_class_method :system_descriptor
+
+      def ensure_embedding_provider!(name)
+        raise MissingCredentialError.new(reason: :unsupported_provider, provider_name: name) unless PROVIDER_CLASSES.key?(name)
+        return if PROVIDER_CLASSES.fetch(name).supports_embeddings?
+
+        raise MissingCredentialError.new(reason: :provider_incapable, provider_name: name)
+      end
+      private_class_method :ensure_embedding_provider!
+
+      def validate_embedding!(descriptor)
+        name = descriptor.provider_name
+        ensure_embedding_provider!(name)
+        raise MissingCredentialError.new(reason: :no_credential, provider_name: name) if descriptor.api_key.blank?
+        raise MissingCredentialError.new(reason: :missing_embedding_model) if descriptor.model.blank?
+
+        return if ::Organisation::SUPPORTED_DIMS.include?(descriptor.dims || Provider::DEFAULT_EMBEDDING_DIMS) && valid_embedding_endpoint?(descriptor)
+
+        raise MissingCredentialError.new(reason: :invalid_embedding_access)
+      end
+      private_class_method :validate_embedding!
+
+      def valid_embedding_endpoint?(descriptor)
+        case descriptor.provider_name
+        when AiCredential::PROVIDER_OPENAI_COMPATIBLE
+          uri = URI.parse(descriptor.api_base.to_s)
+          return false unless uri.is_a?(URI::HTTP) && uri.hostname.present? && !uri.userinfo && !uri.query && !uri.fragment
+          return true if descriptor.credential
+
+          uri.is_a?(URI::HTTPS) && Lalabase::PublicAddress.public_literal?(uri.hostname)
+        when AiCredential::PROVIDER_GOOGLE
+          config = descriptor.additional_config
+          account = JSON.parse(descriptor.api_key)
+          config.is_a?(Hash) && config['project_id'].present? && config['location'].to_s.match?(/\A[a-z]+-[a-z]+\d+\z/) &&
+            account.is_a?(Hash) && AiCredentialProviderRules::GOOGLE_SERVICE_ACCOUNT_KEYS.all? { |key| account[key].present? }
+        else
+          descriptor.api_base.blank? &&
+            (descriptor.credential.present? || (descriptor.api_key.size > 20 && descriptor.api_key.start_with?('sk-', 'org-')))
+        end
+      rescue URI::InvalidURIError, JSON::ParserError, TypeError
+        false
+      end
+      private_class_method :valid_embedding_endpoint?
+
+      # The unique index is per triple. It cannot safely hold vectors from
+      # two deployments under the same name, even for an explicit new choice.
+      def check_held_destination!(organisation, descriptor)
+        return unless organisation.persisted?
+
+        row = held_row(organisation, **descriptor.triple)
+        return unless row
+
+        stored = descriptor_from_space(row)
+        return row if stored.destination == descriptor.destination
+
+        raise MissingCredentialError.new(reason: :conflict)
+      end
+      private_class_method :check_held_destination!
+
       def descriptor_from_space(row)
-        credentials = row.access_token.present? ? byok_credentials(row) : system_credentials(row)
-        Descriptor.new(provider_name: row.embedding_provider, model: row.embedding_model,
-                       dims: row.embedding_dims, **credentials)
+        if row.access_token.present?
+          raise MissingCredentialError.new(reason: :conflict) if row.ai_credential_id
+
+          descriptor = Descriptor.new(provider_name: row.embedding_provider, model: row.embedding_model, dims: row.embedding_dims,
+                                      api_key: row.access_token, api_base: row.api_base, organization_id: row.organization_id)
+        else
+          credential = space_credential(row)
+          if (row.api_base.present? && row.api_base != credential.effective_api_base) ||
+             (row.organization_id.present? && row.organization_id != credential.organization_id)
+            raise MissingCredentialError.new(reason: :conflict)
+          end
+
+          descriptor = system_descriptor(credential, row.embedding_model, row.embedding_dims)
+        end
+        validate_embedding!(descriptor)
+        descriptor.triple = row.triple
+        descriptor
+      rescue ActiveRecord::Encryption::Errors::Decryption
+        raise MissingCredentialError.new(reason: :no_credential)
       end
       private_class_method :descriptor_from_space
 
-      def byok_credentials(row)
-        { api_key: row.access_token, organization_id: row.organization_id,
-          api_base: row.api_base, additional_config: nil, credential: nil }
-      end
-      private_class_method :byok_credentials
-
-      def system_credentials(row)
-        credential = space_credential(row)
-        { api_key: credential.access_token, organization_id: credential.organization_id,
-          # The row's own api_base wins: an operator may have snapshotted a specific
-          # endpoint for this space even while its secret comes from the system.
-          #
-          # Falls back through #effective_api_base, NOT through the legacy
-          # additional_config['uri_base'] alone: the curated snapshot deliberately
-          # records no endpoint (embedding_credentials_for pins the credential id and
-          # lets rotation keep applying), and the three EU presets fill the api_base
-          # COLUMN. Reading only the legacy JSON key therefore built an endpoint-less
-          # provider on the ACTIVE leg for exactly the packages P2 ships — configured
-          # writes worked, query embeddings did not.
-          api_base: row.api_base.presence || credential.effective_api_base,
-          additional_config: credential.additional_config,
-          # Whatever #space_credential resolved travels on, so the quota gate and the
-          # usage attribution (P0) judge the credential the call actually runs on —
-          # for a pinned row that is the PIN, not the provider's active slot.
-          credential: credential }
-      end
-      private_class_method :system_credentials
-
-      # Which system credential serves this space (P0, doc/ki_pakete_plan.md §7b.2).
-      #
-      # A PIN addresses exactly ONE credential and never degrades to the provider
-      # default. With two openai_compatible system credentials side by side (Mistral FR
-      # next to IONOS DE — the normal case for the EU packages), name resolution hands
-      # the space built for one of them the OTHER one's key: the right snapshot endpoint
-      # (row.api_base) with the wrong token, plus a mis-attributed metering record. That
-      # silent swap is the bug this column exists to prevent, so a pin that no longer
-      # resolves fails LOUDLY instead of being replaced.
-      #
-      # NULL is not a fault: rows written before the pin existed, and rows whose
-      # credential was deleted (FK on_delete: :nullify degrades them back), mean "the
-      # provider's default" and keep resolving by name. Deliberately not backfilled.
-      #
-      # The pin must also NAME THE SAME PROVIDER as the row. Unreachable while
-      # EnsureSpace is the only writer (it pins what active_for_provider returned for
-      # exactly this provider), but P1 hands the column to admin CRUD — and a google
-      # credential pinned to an openai_compatible space would send a Vertex
-      # service-account JSON as the bearer token to the row's endpoint. That fails as an
-      # opaque 401 from a third party; the same failure class this column prevents, only
-      # from the other side, so it is checked here rather than trusted to the caller.
-      #
-      # The PURPOSE is asked here too, not only on the :configured leg: one question
-      # must have one answer. Without it the gate said no, the configured (write) leg
-      # raised and the active (query) leg happily kept embedding search terms on the
-      # same chat-only credential — three answers about one credential.
       def space_credential(row)
-        if row.ai_credential_id.present?
-          pinned = AiCredential.find_by(id: row.ai_credential_id)
-          if pinned&.enabled? && pinned.provider == row.embedding_provider
-            ensure_embedding_purpose!(pinned)
-            return pinned
-          end
+        raise MissingCredentialError.new(reason: :conflict) if row.ai_credential_id.blank?
 
-          raise MissingCredentialError,
-                "Pinned credential #{row.ai_credential_id} for embedding space #{row.id} is missing, " \
-                "disabled or not a #{row.embedding_provider.inspect} credential " \
-                '— refusing to fall back to the provider default'
-        end
+        credential = AiCredential.find_by(id: row.ai_credential_id)
+        return credential if credential&.provider == row.embedding_provider && credential.usable_for?(:embedding)
 
-        credential = AiCredential.active_for_provider(row.embedding_provider)
-        if credential&.enabled?
-          ensure_embedding_purpose!(credential)
-          return credential
-        end
-
-        raise MissingCredentialError,
-              "No active credential configured for provider #{row.embedding_provider.inspect} " \
-              "(active embedding space #{row.id})"
+        raise MissingCredentialError.new(reason: :invalid_embedding_access)
       end
       private_class_method :space_credential
 
-      # Reads the pointer row WITHOUT going through organisation.active_embedding_space.
-      #
-      # That association carries acts_as_tenant's default scope, and this app runs
-      # require_tenant = true (config/initializers/acts_as_tenant.rb): under a FOREIGN
-      # ambient tenant the association would resolve to nil, and the caller would fall
-      # back to the configured space — B1 broken again, by a different route and just
-      # as silently. The explicit organisation_id predicate makes the read independent
-      # of ambient state while keeping the cross-org guarantee (house style of
-      # Embeddings::OrphanGc and Embeddings::SpaceAlignment).
       def active_space_row(organisation)
-        return nil if organisation.nil? || organisation.active_embedding_space_id.blank?
+        return if organisation&.active_embedding_space_id.blank?
 
-        row = ActsAsTenant.without_tenant do
-          ::EmbeddingSpace.find_by(id: organisation.active_embedding_space_id,
-                                   organisation_id: organisation.id)
-        end
-        warn_dangling_pointer(organisation) if row.nil?
-        row
+        held_space(organisation, organisation.active_embedding_space_id)
       end
       private_class_method :active_space_row
 
-      # A pointer that is SET but resolves to nothing is a data fault, not a fresh org:
-      # the row was deleted (the FK nullifies on delete, so this needs a lost UPDATE or a
-      # cross-org id) while the column still names it. The caller falls back to the
-      # configured space — better than raising on every query — but the fallback would
-      # otherwise be indistinguishable from the legitimate "no pointer yet" case, and the
-      # org would quietly serve from a space nobody chose (review finding R3).
-      def warn_dangling_pointer(organisation)
-        Rails.logger.warn(
-          "Lalabase::Llm::Factory: organisation #{organisation.id} points at embedding space " \
-          "#{organisation.active_embedding_space_id}, which does not resolve — falling back to the " \
-          'configured space. Check organisations.active_embedding_space_id.'
-        )
+      def held_space(organisation, id)
+        held_row(organisation, id:) || raise(MissingCredentialError.new(reason: :conflict))
       end
-      private_class_method :warn_dangling_pointer
+      private_class_method :held_space
 
-      # Provider construction from a descriptor. Pure ivar assignment — no API call,
-      # no validation.
-      def build_provider(descriptor, organisation)
-        klass = PROVIDER_CLASSES.fetch(descriptor.provider_name) do
-          raise Provider::Error, "Unknown LLM provider: #{descriptor.provider_name.inspect}"
+      # A page that preloaded the spaces reads them from memory.
+      def held_row(organisation, **attributes)
+        spaces = organisation.association(:embedding_spaces) if organisation.association_cached?(:embedding_spaces)
+        if spaces&.loaded?
+          spaces.target.detect { |space| space.organisation_id == organisation.id && attributes.all? { |key, value| space.public_send(key) == value } }
+        else
+          ActsAsTenant.without_tenant { ::EmbeddingSpace.find_by(organisation_id: organisation.id, **attributes) }
         end
+      end
+      private_class_method :held_row
+
+      # Read from storage on construction AND immediately before each
+      # transmission. A long-lived worker can span revocation or a switch.
+      def current_embedding_access(organisation, space, row_id:, rollback:)
+        ::Organisation.uncached do
+          org = current_embedding_organisation(organisation)
+          if rollback
+            configured_descriptor(org)
+            descriptor = descriptor_from_space(held_space(org, row_id))
+          else
+            raise MissingCredentialError.new(reason: :conflict) if row_id && row_id != org.active_embedding_space_id
+
+            descriptor = embedding_descriptor(org, space)
+          end
+          Gate.ensure_within_quota!(org, credential: descriptor.credential)
+          [org, descriptor]
+        end
+      end
+      private_class_method :current_embedding_access
+
+      # Call inside Organisation.uncached: the stored selection, not a cached one.
+      def current_embedding_organisation(organisation)
+        org = ::Organisation.eager_load(ai_package: :embedding_credential).find_by(id: organisation.id)
+        ensure_ai_enabled!(org)
+        org
+      end
+      private_class_method :current_embedding_organisation
+
+      def provider_for_space(organisation, space, row_id: nil, rollback: false)
+        ensure_ai_enabled!(organisation)
+        options = { row_id: row_id, rollback: rollback }
+        org, access = current_embedding_access(organisation, space, **options)
+        original = [org.ai_package_id, org.active_embedding_space_id, access.key]
+        guard = lambda do
+          current, latest = current_embedding_access(org, space, **options)
+          raise MissingCredentialError.new(reason: :access_changed) unless original == [current.ai_package_id, current.active_embedding_space_id, latest.key]
+        end
+        build_provider(access, org, guard, rollback ? :rollback : space)
+      end
+      private_class_method :provider_for_space
+
+      def build_provider(descriptor, organisation, guard, space)
+        klass = PROVIDER_CLASSES.fetch(descriptor.provider_name)
         klass.new(api_key: descriptor.api_key, organisation_id_param: descriptor.organization_id,
                   organisation: organisation, uri_base: descriptor.api_base,
                   embedding_model: descriptor.model, additional_config: descriptor.additional_config,
                   embedding_dims: descriptor.dims, billing_credential: descriptor.credential,
+                  embedding_guard: guard, embedding_space: space,
+                  search_key: (embedding_source_key(organisation, descriptor) if space == :active),
                   operator_endpoint: operator_endpoint?(descriptor.api_base, descriptor.credential))
       end
       private_class_method :build_provider
@@ -1137,170 +1074,6 @@ module Lalabase
         return if organisation&.ai_enabled?
 
         raise AiDisabledError, "AI features are not enabled for organisation #{organisation&.id || '(none)'}"
-      end
-
-      # The CONFIGURED embedding provider: the package's embedding credential
-      # when one governs, else the org's own choice — i.e. where new embeddings
-      # go, not necessarily where search reads (that is the :active space).
-      # Public for the same reason as #chat_provider_name — the feature
-      # registry reads it, and a second derivation is a second answer. The
-      # Art. 13 notice deliberately does NOT read it any more: it names the
-      # search's recipient via routing_disclosure (P5 review, MAJOR 1).
-      def embedding_provider_name(organisation)
-        package = curated_package(organisation)
-        return package.embedding_credential&.provider if package
-
-        org_embedding_provider_name(organisation)
-      end
-
-      # The custom leg alone (org column, defaulting to OpenAI = prior behaviour).
-      def org_embedding_provider_name(organisation)
-        (organisation&.embedding_provider.presence || ::AiCredential::PROVIDER_OPENAI).downcase
-      end
-      private_class_method :org_embedding_provider_name
-
-      # Embedding credentials live in their OWN org columns (embedding_*), separate
-      # from chat. Falls back to the system AiCredential for the provider.
-      # @return [Hash] :api_key, :organization_id, :api_base, :model,
-      #   :additional_config (nil on the BYOK path — org columns carry no such
-      #   config, so a google BYOK embedding setup fails fast in the provider),
-      #   :credential (resolved system AiCredential; nil on BYOK).
-      def resolve_embedding_credentials(provider_name, organisation, package = curated_package(organisation))
-        credential = package&.embedding_credential
-        return curated_embedding_resolution(package, credential) if credential&.provider == provider_name
-
-        if organisation_has_own_embedding?(organisation, provider_name)
-          { api_key: organisation.embedding_access_token,
-            organization_id: organisation.embedding_organization_id,
-            api_base: organisation.embedding_api_base,
-            model: organisation.embedding_model,
-            additional_config: nil, credential: nil }
-        else
-          credential = AiCredential.active_for_provider(provider_name)
-          unless credential&.enabled?
-            raise MissingCredentialError,
-                  "No active credential configured for provider #{provider_name.inspect}"
-          end
-          ensure_embedding_purpose!(credential)
-          { api_key: credential.access_token,
-            organization_id: credential.organization_id,
-            # Column first, legacy JSON second (#effective_api_base) — the same
-            # precedence the curated leg and #space_credential use. Reading only
-            # additional_config['uri_base'] here left a system openai_compatible
-            # credential that fills the api_base COLUMN (every row written since S2,
-            # and all three EU presets) with no endpoint at all, which the provider
-            # then raised on. It also made the endpoint invisible to the switch
-            # guard, whose whole job is telling two deployments apart.
-            api_base: credential.effective_api_base,
-            model: credential.default_model,
-            additional_config: credential.additional_config, credential: credential }
-        end
-      end
-
-      # The curated embedding leg. Two things are taken from the PACKAGE, not
-      # from the credential (E11): the model VERBATIM and the dimension — the
-      # package owns the whole vector-space triple, so a model change on a shared
-      # credential can no longer move the embedding lane (and with it the reindex
-      # obligation) of every package that references it.
-      #
-      # api_base reads the column first (#effective_api_base), unlike the system
-      # leg above, which only knows the legacy additional_config['uri_base']. The
-      # EU presets fill the COLUMN, so a curated Mistral package resolved the
-      # legacy way would build an endpoint-less provider.
-      #
-      # KNOWN LIMIT, not a bug of this branch: the model is verbatim in the CALL,
-      # but the provenance stamp derived from the built provider
-      # (Indexer::EmbeddingColumns → Provider#default_embedding_model) comes from
-      # a CONSTANT for openai and google. A curated package on those two providers
-      # therefore stamps its spaces with the constant, not with embedding_model.
-      # Pre-existing (the same is true of an org's own embedding_model column) and
-      # deliberately not repaired here: changing it would relabel every existing
-      # space, i.e. make every stamped row stale at once.
-      def curated_embedding_resolution(package, credential)
-        # nil-guard (adversarial review P2-B1): a custom-kind row carries no
-        # embedding credential, and `nil == nil` on the provider match would
-        # otherwise route it here and die on NoMethodError instead of the
-        # domain error every caller of this seam knows how to handle.
-        if credential.nil?
-          raise MissingCredentialError,
-                "Package #{package.name.inspect} references no embedding credential"
-        end
-        unless credential.enabled?
-          raise MissingCredentialError,
-                "Embedding credential #{credential.id} of package #{package.name.inspect} is disabled"
-        end
-        ensure_embedding_purpose!(credential)
-
-        { api_key: credential.access_token,
-          organization_id: credential.organization_id,
-          api_base: credential.effective_api_base,
-          model: package.embedding_model,
-          additional_config: credential.additional_config, credential: credential }
-      end
-      private_class_method :curated_embedding_resolution
-
-      # Gate and routing must judge the same call the same way. The gate
-      # (Organisation#has_valid_embedding_configuration?) has asked for an
-      # EMBEDDING purpose since R1, while this resolution asked only for
-      # `enabled` — so a chat-only credential made the gate say no while the
-      # factory happily built an embedder on it, and the mismatch surfaced as a
-      # provider-side error far from its cause.
-      #
-      # BEHAVIOUR CHANGE on the custom path, deliberately: a system credential
-      # with purpose 'chat' used to carry embeddings and now raises. It is the
-      # same refusal the gate already spoke, moved to where the call happens.
-      def ensure_embedding_purpose!(credential)
-        return if AiCredentialPricing::EMBEDDING_PURPOSES.include?(credential.purpose)
-
-        raise MissingCredentialError,
-              "Credential #{credential.id} (#{credential.provider}) has purpose " \
-              "#{credential.purpose.inspect} and cannot serve embeddings"
-      end
-      private_class_method :ensure_embedding_purpose!
-
-      def organisation_has_own_embedding?(organisation, provider_name)
-        organisation.respond_to?(:has_own_embedding_credentials?) &&
-          organisation.has_own_embedding_credentials?(provider_name)
-      end
-
-      # Embedding-dim precedence (doc/embedding_v2_multidim_plan.md §3.2):
-      # org.embedding_dims > credential additional_config['embedding_dims'] >
-      # provider default. Returns nil when NEITHER is set — the provider then
-      # falls back to DEFAULT_EMBEDDING_DIMS in its guard and sends no explicit
-      # dimension param, keeping the request byte-identical to pre-v2. The dim is
-      # part of the vector-space triple: a 1024-space must reject a 1536 vector.
-      #
-      # `credential_config` is the system credential's additional_config (nil on
-      # the org BYOK path) — admin-entered, UNVALIDATED JSON, so it passes the
-      # same gate as the validated org column: strict Integer parsing (garbage
-      # never becomes 0, non-numeric types never raise) + the SUPPORTED_DIMS
-      # allowlist. An out-of-range value (a dimension with no storage lane, or a
-      # plain typo) is IGNORED with a warn log instead of raising, so one credential typo
-      # cannot take down embeddings for every org on that credential — the effective
-      # dim then falls back to the default.
-      # `package` (E11): a curated package's dimension wins outright — it is the
-      # half of the triple that has to match its model, and the two are validated
-      # side by side on the package. The org column is not consulted as a
-      # fallback: a leftover 1536 there must not silently reshape a 1024 package.
-      def resolve_embedding_dims(organisation, credential_config, package = nil)
-        explicit = if package
-                     package.embedding_dims
-                   else
-                     organisation.try(:embedding_dims) || credential_config&.dig('embedding_dims')
-                   end
-        # Integer(exception: false) returns nil for garbage strings AND wrong
-        # types (false/Array/Hash raise TypeError → nil) — unlike .to_i, which
-        # turns 'abc' into 0 and raises NoMethodError on non-numerics.
-        dims = Integer(explicit, exception: false)
-        return dims if dims && ::Organisation::SUPPORTED_DIMS.include?(dims)
-
-        unless explicit.nil?
-          Rails.logger.warn(
-            "Lalabase::Llm::Factory: ignoring unsupported embedding_dims #{explicit.inspect} " \
-            "(allowed: #{::Organisation::SUPPORTED_DIMS.join(', ')})"
-          )
-        end
-        nil
       end
     end
   end

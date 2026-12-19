@@ -730,7 +730,8 @@ RSpec.describe DocumentationSyncJob, type: :job do
         expected_embedding_dims: 1536,
         default_embedding_model: 'text-embedding-3-small',
         provider_name: 'openai',
-        billing_credential: nil
+        billing_credential: nil,
+        verify_embedding_access!: nil
       )
       allow_any_instance_of(EmbeddingProcessingService).to receive(:embed_provider).and_return(provider)
     end

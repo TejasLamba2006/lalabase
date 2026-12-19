@@ -7,6 +7,13 @@ module Assistant
     def self.call(coverage:)
       return unless coverage.is_a?(Hash)
 
+      notice = scope_notice(coverage)
+      return notice unless coverage['semantic_degraded']
+
+      [I18n.t('views.organisations.chats.message.semantic_degraded'), notice].compact.join(' ')
+    end
+
+    def self.scope_notice(coverage)
       key = 'views.organisations.chats.message'
       # A narrowing the user CHOSE is named, not counted: 1 of 12 reads as a
       # defect when it simply reflects a scope chip that is no longer alongside
@@ -25,5 +32,6 @@ module Assistant
 
       "#{notice}. #{I18n.t("#{key}.coverage_notice_outside")}"
     end
+    private_class_method :scope_notice
   end
 end

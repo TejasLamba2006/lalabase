@@ -16,7 +16,9 @@ require 'rails_helper'
 # so every seeded fragment mirrors its vector there (mirror_embedding_to_sidecar) —
 # an inline-only seed would be invisible to retrieval.
 RSpec.describe Lalabase::ProjectRag::Retriever, 'project content (PE-2)' do
-  let(:organisation)  { create(:organisation) }
+  let(:organisation) do
+    create(:organisation, embedding_provider: 'openai', embedding_access_token: 'sk-test-embedding-access')
+  end
   let(:project)       { create(:project, organisation: organisation) }
   let(:other_project) { create(:project, organisation: organisation) }
 
@@ -34,7 +36,7 @@ RSpec.describe Lalabase::ProjectRag::Retriever, 'project content (PE-2)' do
   # Deterministic query embedding (no real API call).
   let(:query_embedding) { Array.new(1536, 0.1) }
   let(:embed_provider) do
-    instance_double(Lalabase::Llm::OpenAiProvider, billing_credential: nil,
+    instance_double(Lalabase::Llm::OpenAiProvider, billing_credential: nil, organisation: organisation, verify_search_access!: Lalabase::Llm::Factory.embedding_source_key(organisation),
                                                    embed_with_usage: { embedding: query_embedding, total_tokens: 5 },
                                                    provider_name: 'openai',
                                                    default_embedding_model: 'text-embedding-3-small')
@@ -152,7 +154,7 @@ RSpec.describe Lalabase::ProjectRag::Retriever, 'project content (PE-2)' do
   describe 'DocumentVersion content (fourth fragmentable type — full retriever path)' do
     def document_version_in(target_project)
       doc = create(:document, project: target_project, organisation: organisation)
-      create(:document_version, document: doc, organisation: organisation)
+      create(:document_version, document: doc, organisation: organisation).tap { |version| doc.update!(current_version: version) }
     end
 
     it 'includes a document version when the asker may read :documents, with a document citation' do

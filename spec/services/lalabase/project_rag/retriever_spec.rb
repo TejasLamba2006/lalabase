@@ -15,8 +15,10 @@ require 'rails_helper'
 # What belongs HERE is what is true of the retriever regardless of layer: the query
 # boundary, the provider seam, and the constants.
 RSpec.describe Lalabase::ProjectRag::Retriever do
-  let(:organisation) { create(:organisation) }
-  let(:project)      { create(:project, organisation: organisation) }
+  let(:organisation) do
+    create(:organisation, embedding_provider: 'openai', embedding_access_token: 'sk-test-embedding-access')
+  end
+  let(:project) { create(:project, organisation: organisation) }
   let(:standard_role) { create(:role, title: 'Standard User', organisation: organisation, is_default: true) }
 
   # ⚠️ An ASKER WITH REACH is required for the boundary examples below to reach the
@@ -35,7 +37,7 @@ RSpec.describe Lalabase::ProjectRag::Retriever do
 
   let(:query_embedding) { Array.new(1536, 0.1) }
   let(:embed_provider) do
-    instance_double(Lalabase::Llm::OpenAiProvider, billing_credential: nil,
+    instance_double(Lalabase::Llm::OpenAiProvider, billing_credential: nil, organisation: organisation, verify_search_access!: Lalabase::Llm::Factory.embedding_source_key(organisation),
                                                    embed_with_usage: { embedding: query_embedding, total_tokens: 5 },
                                                    provider_name: 'openai',
                                                    default_embedding_model: 'text-embedding-3-small')

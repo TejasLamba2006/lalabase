@@ -26,15 +26,23 @@ module Organisations
     before_action :authorize_ai_overview
 
     def show
+      # Availability and index health inspect the same held spaces. Load
+      # them once for this read-only page, even when the corpus is empty.
+      @organisation.embedding_spaces.load
       @package = current_package
       @package = nil unless @package&.curated?
       @tier = @package&.tier_for(@organisation.ai_package_tier_key)
+      # The registry's resolution walks Factory.curated_package, i.e. organisation.ai_package,
+      # and would load the package, its rungs and the rung's credential a second time
+      # (measured: three queries). Handing the row already loaded above to the
+      # association lets it judge the SAME object, rungs and credentials preloaded.
+      @organisation.association(:ai_package).target = @package if @package
       # Cheap by construction (see Embeddings::SwitchProgress) and the one state the hub
       # exists for: a staged switch runs for minutes to hours, the admin has nothing to
       # do about it, but wants to see it on the way in rather than hunt for it.
       @switch_progress = ::Embeddings::SwitchProgress.call(organisation: @organisation)
       @quota = @organisation.ai_quota_ledger
-      @index_health = ::Embeddings::IndexHealth.call(organisation: @organisation)
+      @index_health = ::Embeddings::IndexHealth.call(organisation: @organisation, quota: @quota)
       @persona_count = PromptPersona.where(organisation: @organisation).count
       # Two facts about the access, kept apart on purpose (plan D6). "Chosen" is the
       # setup question: has anybody decided who processes this organisation's content?
@@ -44,11 +52,6 @@ module Organisations
       # through Organisation's low-level predicates. Every registered feature, because the
       # sentence is about all features, including independent dictation and search. The
       # sentence at the top says "nothing works" only on the second, never on the first.
-      # The registry's resolution walks Factory.curated_package, i.e. organisation.ai_package,
-      # and would load the package, its rungs and the rung's credential a second time
-      # (measured: three queries). Handing the row already loaded above to the
-      # association lets it judge the SAME object, rungs and credentials preloaded.
-      @organisation.association(:ai_package).target = @package if @package
       @chat_problem = ::Lalabase::Llm::Factory.chat_failure(@organisation, utility: false)&.first
       @access_chosen = @chat_problem.nil?
       @activation_ready = !@organisation.ai_enabled? && ::Lalabase::Llm::Factory.activation_ready?(@organisation)
@@ -71,7 +74,7 @@ module Organisations
     def current_package
       return nil if @organisation.ai_package_id.blank?
 
-      AiPackage.with_customer_claims.find_by(id: @organisation.ai_package_id)
+      AiPackage.with_customer_claims.eager_load(:embedding_credential).find_by(id: @organisation.ai_package_id)
     end
 
     # Since when the protocol has entries: the oldest row of the trail the Protokoll

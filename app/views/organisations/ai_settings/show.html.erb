@@ -39,6 +39,10 @@
                       class: 'font-bold underline decoration-2 underline-offset-2')) %>
 </p>
 
+<div class="width-text">
+  <%= render 'organisations/shared/ai_recipients', organisation: @organisation %>
+</div>
+
 <%# Quota bar, evidence history and token statistics stood here until S6.
     They moved to "Verbrauch" (doc/ki_bereich_navigation_plan.md S6, L8); because
     of them the hub card "Verbrauch" pointed to the same page as "Zugang". %>

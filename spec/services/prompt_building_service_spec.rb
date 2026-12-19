@@ -15,7 +15,9 @@ require 'rails_helper'
 # this is the only call site with no project or asker gate, so the org filter is its
 # ONLY boundary.
 RSpec.describe PromptBuildingService do
-  let(:organisation) { create(:organisation) }
+  let(:organisation) do
+    create(:organisation, embedding_provider: 'openai', embedding_access_token: 'sk-test-embedding-access')
+  end
   let(:project) { create(:project, organisation: organisation) }
   let(:user) { create(:user) }
   let(:query_vector) { unit_vector(0) }
@@ -124,9 +126,9 @@ RSpec.describe PromptBuildingService do
     end
 
     it 'falls back when the vector-space resolution has no credential' do
-      # embedding_space_for resolves a credential and can raise — after the switch
+      # search_space_for resolves a credential and can raise — after the switch
       # the rescue has to cover the READ too, not only the embedding call.
-      allow(Lalabase::Llm::Factory).to receive(:embedding_space_for)
+      allow(Lalabase::Llm::Factory).to receive(:search_space_for)
         .and_raise(Lalabase::Llm::Factory::MissingCredentialError.new('no creds'))
 
       expect { prompt_for }.not_to raise_error

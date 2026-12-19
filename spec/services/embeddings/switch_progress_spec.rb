@@ -21,18 +21,25 @@ RSpec.describe Embeddings::SwitchProgress do
   # The org's configured lane: openai / text-embedding-3-small / 1536. Everything
   # below is expressed as agreement or disagreement with THIS triple.
   let!(:system_credential) do
-    create(:ai_credential, provider: 'openai', active: true, enabled: true)
+    create(:ai_credential, :eu_company, region: 'eu', provider: 'openai', active: true, enabled: true)
   end
 
-  # A pointer at a DIFFERENT triple — which is what a staged switch IS: the org
-  # serves from the old space while the configured one is being built.
+  # Keep the display examples independent of the package form. The
+  # confirmed selection is persisted exactly where the watcher reads it.
   def point_at(model: 'text-embedding-3-large', dims: 3072)
-    space = ActsAsTenant.with_tenant(organisation) do
-      create(:embedding_space, organisation: organisation,
-                               embedding_model: model, embedding_dims: dims)
+    package = organisation.ai_package || create(:ai_package, :with_tiers, active: true,
+                                                                          embedding_credential: system_credential,
+                                                                          embedding_model: 'text-embedding-3-small',
+                                                                          embedding_dims: 1536)
+    ActsAsTenant.with_tenant(organisation) do
+      space = create(:embedding_space, organisation:, ai_credential_id: system_credential.id,
+                                       embedding_model: model, embedding_dims: dims)
+      organisation.update!(ai_package: package, ai_package_tier_key: 'fast', active_embedding_space: space)
+      params = Lalabase::Llm::Factory.embedding_transition_parameters(organisation, package:)
+      create(:activity, trackable: organisation, organisation:, action: AiProtocolActions::PACKAGE_SELECTED,
+                        parameters: params.merge(embedding_lane_moved: true, to_package_id: package.id))
+      space
     end
-    organisation.update_column(:active_embedding_space_id, space.id)
-    space
   end
 
   # One source record in a table the reindexer walks.
@@ -292,7 +299,7 @@ RSpec.describe Embeddings::SwitchProgress do
     #
     # Two rows on purpose: AiCredential.active_for_provider returns the single
     # `active: true` row per provider name, while a curated package references an
-    # ENABLED row instead (Factory#resolve_embedding_credentials:936-937). With two
+    # ENABLED row instead (its own embedding_credential). With two
     # rows of the same provider side by side — the normal case for the EU packages,
     # §4.1 — those are simply different credentials, and the silent direction is the
     # expensive one: the run bills the metered row, the page reports no problem, and
@@ -319,7 +326,8 @@ RSpec.describe Embeddings::SwitchProgress do
   describe 'an unresolvable configured lane' do
     it 'reports :none and logs rather than raising' do
       point_at
-      system_credential.update!(enabled: false)
+      system_credential.update_column(:enabled, false)
+      organisation.reload
 
       expect(Rails.logger).to receive(:warn).with(/no progress statement/)
       expect(described_class.call(organisation: organisation).state).to eq(:none)

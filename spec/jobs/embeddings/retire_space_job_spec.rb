@@ -13,7 +13,7 @@ require 'rails_helper'
 # SERVING again. Retiring it then removes every row of the active space from the index
 # and search returns nothing, org-wide, without an error.
 RSpec.describe Embeddings::RetireSpaceJob do
-  let(:organisation) { create(:organisation) }
+  let(:organisation) { create(:organisation, embedding_provider: 'openai', embedding_access_token: 'sk-test-embedding-key-1234567') }
   let(:space)        { create(:embedding_space, organisation: organisation, embedding_model: 'old') }
 
   before { ActsAsTenant.current_tenant = organisation }

@@ -30,9 +30,7 @@ RSpec.describe 'Organisations::AiSettings package switch dialog (P4b)', type: :r
     end
   end
 
-  # Same reason as in ai_settings_package_selection_spec: without a resolvable
-  # own lane the switch guard has no "before" triple and fails closed on every
-  # pick, so a same-lane example would never be reachable.
+  # An operator default does not establish a current search destination.
   let!(:system_embedding_credential) do
     create(:ai_credential, provider: 'openai', active: true, region: 'eu', company_domicile: 'eu')
   end
@@ -82,15 +80,12 @@ RSpec.describe 'Organisations::AiSettings package switch dialog (P4b)', type: :r
     I18n.t("views.organisations.ai_settings.packages.switch.#{key}", **args)
   end
 
-  # The org's CURRENT vector space, and the pointer at it. Without one, reads fall
-  # back to the configured triple and a switch is HARD rather than staged — so this
-  # is what "the normal case" looks like, and an example that wants the reassuring
-  # search text has to build it. A plain create(:organisation) has no pointer, which
-  # is why every dialog example rendered the hard variant until #437's blocker 2.
+  # A pointer is only usable when backed by the selected access.
   def with_space_pointer
-    space = ActsAsTenant.with_tenant(organisation) { create(:embedding_space, organisation: organisation) }
-    organisation.update_column(:active_embedding_space_id, space.id)
-    space
+    organisation.update!(embedding_provider: 'openai', embedding_access_token: "sk-#{SecureRandom.hex}",
+                         embedding_model: 'text-embedding-3-small', embedding_dims: 1536)
+    space = Embeddings::EnsureSpace.call(organisation:)
+    organisation.update!(active_embedding_space_id: space.id)
   end
 
   before { sign_in admin }
@@ -214,9 +209,6 @@ RSpec.describe 'Organisations::AiSettings package switch dialog (P4b)', type: :r
     # assertion that disagree prove nothing, and this is the most-travelled path
     # (every way back to "Eigene Konfiguration" lands here).
     it 'reports a move to an unstated jurisdiction as neither better nor worse' do
-      # dims 3072 so that DROPPING this package really moves the lane back onto
-      # the org's own 1536 one — otherwise the way back is a same-lane pick and
-      # never reaches the dialog at all.
       current = publish_package(name: 'Europäisch', dims: 3072)
       organisation.update!(ai_package: current, ai_package_tier_key: 'fast')
 
@@ -225,9 +217,9 @@ RSpec.describe 'Organisations::AiSettings package switch dialog (P4b)', type: :r
       expect(response.body).to include(t('jurisdiction_change.unstated'))
       expect(response.body).not_to include(t('jurisdiction_change.from_eu_native'))
       expect(response.body).to include(t('jurisdiction_unstated'))
-      # The way back has no package credential to name, so the recipient line
-      # says what actually decides then: the org's own provider form.
-      expect(response.body).to include(ERB::Util.html_escape(t('recipient_custom')))
+      expect(response.body).to include(I18n.t('views.organisations.ai_settings.search.not_configured'))
+      expect(response.body).to include(I18n.t('views.organisations.ai_settings.search.full_text'))
+      expect(response.body).not_to include(t('cost_heading'))
     end
 
     # The THIRD axis (AiPackage:66-68), and the sharper half of the same defect: a
@@ -536,7 +528,7 @@ RSpec.describe 'Organisations::AiSettings package switch dialog (P4b)', type: :r
     #
     # Both rows exist here on purpose: AiCredential.active_for_provider returns the
     # single active: true row per provider name, and a curated package references an
-    # ENABLED row instead (Factory#resolve_embedding_credentials). With two
+    # ENABLED row instead (its own embedding_credential). With two
     # openai_compatible rows side by side — the normal case for the EU packages —
     # those are simply different credentials.
     it 'judges the PACKAGE credential, not the provider default' do
@@ -649,6 +641,9 @@ RSpec.describe 'Organisations::AiSettings package switch dialog (P4b)', type: :r
     # consequences that do not exist.
     it 'sends a same-lane pick straight back to the settings page' do
       same_lane = publish_package(name: 'Europäisch')
+      previous = publish_package(name: 'Bisheriges Paket')
+      previous.update!(embedding_credential: same_lane.embedding_credential)
+      organisation.update!(ai_package: previous, ai_package_tier_key: 'fast')
       expect(same_lane.embedding_switch_for?(organisation)).to be(false)
 
       get confirm_package_organisation_ai_settings_path(organisation, ai_package_id: same_lane.id)

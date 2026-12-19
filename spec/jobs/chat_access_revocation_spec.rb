@@ -137,7 +137,7 @@ RSpec.describe 'Chat access at execution time', :chat_wire, :ci_guard, type: :jo
       project = create(:project, organisation: organisation)
       create(:project_permission, user: user, project: project, tickets_access: 'read_only')
       space = create(:embedding_space, organisation: organisation, access_token: wire.key('search'))
-      organisation.update!(active_embedding_space: space)
+      organisation.update!(embedding_provider: 'openai', embedding_access_token: space.access_token, active_embedding_space: space)
       wire.on_request = lambda do |call|
         next unless call[2] == '/v1/embeddings'
 

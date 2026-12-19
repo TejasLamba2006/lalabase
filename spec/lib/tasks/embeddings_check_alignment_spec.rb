@@ -65,11 +65,13 @@ RSpec.describe 'embeddings:check_alignment (and the verdict renderer it shares w
     end
   end
 
-  context 'with a resolvable read space (active system credential)' do
-    before { create(:ai_credential, :active, provider: 'openai') }
+  def configured_organisation(*traits)
+    create(:organisation, *traits, embedding_provider: 'openai', embedding_access_token: 'sk-test-embedding-key-1234567')
+  end
 
+  context 'with an explicitly configured read space' do
     it 'exits ZERO when every record has a readable row' do
-      organisation = create(:organisation)
+      organisation = configured_organisation
       embedded_symbol(organisation, active_space)
 
       output, exit_error = run_task(organisation.id)
@@ -79,7 +81,7 @@ RSpec.describe 'embeddings:check_alignment (and the verdict renderer it shares w
     end
 
     it 'ABORTS with status 1 when a record is stranded and AI is enabled' do
-      organisation = create(:organisation)
+      organisation = configured_organisation
       embedded_symbol(organisation, legacy_space)
 
       output, exit_error = run_task(organisation.id)
@@ -94,7 +96,7 @@ RSpec.describe 'embeddings:check_alignment (and the verdict renderer it shares w
     # AiDisabledError while AI is off, so blocking here would leave the gate red on
     # something nobody can fix from this side.
     it 'exits ZERO on the SAME finding while AI is switched off, and says why' do
-      organisation = create(:organisation, :ai_disabled)
+      organisation = configured_organisation(:ai_disabled)
       embedded_symbol(organisation, legacy_space)
 
       output, exit_error = run_task(organisation.id)
@@ -108,7 +110,7 @@ RSpec.describe 'embeddings:check_alignment (and the verdict renderer it shares w
     # and unreachable for a reindex — blocking on it would make the gate permanently
     # red behind a fix that does nothing.
     it 'exits ZERO on an orphan row and points at the GC instead of a reindex' do
-      organisation = create(:organisation)
+      organisation = configured_organisation
       symbol = embedded_symbol(organisation, legacy_space)
       # Callback-free bulk delete — exactly what leaves the sidecar row behind.
       ActsAsTenant.with_tenant(organisation) { CodeSymbol.where(id: symbol.id).delete_all }
@@ -133,14 +135,12 @@ RSpec.describe 'embeddings:check_alignment (and the verdict renderer it shares w
   # the command that undoes the roll-back — exists only as task output. Every word of
   # it could revert without a red example until these.
   describe 'when configuration and serving name different spaces' do
-    before { create(:ai_credential, :active, provider: 'openai') }
-
     # What the org LOOKS like mid-switch and after a roll-back alike: the pointer serves
     # the default space while the org's own embedding_* columns name another one.
     def diverging_organisation(ai_enabled: true)
       organisation = create(:organisation, ai_enabled: ai_enabled)
       ActsAsTenant.with_tenant(organisation) do
-        serving = create(:embedding_space, organisation: organisation, **active_space)
+        serving = create(:embedding_space, organisation:, access_token: 'sk-test-embedding-key-1234567', **active_space)
         organisation.update_column(:active_embedding_space_id, serving.id)
       end
       organisation.update!(embedding_provider: 'openai_compatible', embedding_model: 'bge-1536',
@@ -207,7 +207,7 @@ RSpec.describe 'embeddings:check_alignment (and the verdict renderer it shares w
     # reindex)" — for a diverging org that is the wrong instruction entirely.
     it 'keeps the two kinds of non-blocking finding apart in the closing summary' do
       diverging_corpus(diverging_organisation)
-      embedded_symbol(create(:organisation, :ai_disabled), legacy_space)
+      embedded_symbol(configured_organisation(:ai_disabled), legacy_space)
 
       output, exit_error = run_task(nil)
 
@@ -222,10 +222,9 @@ RSpec.describe 'embeddings:check_alignment (and the verdict renderer it shares w
   # Factory.for_embeddings(space: :configured)) — so naming the reindex as the fix hands
   # the operator a command that crashes (review R-D, 2026-08-02).
   it 'points at the configuration, not at a reindex, when the CONFIGURED space fails to resolve' do
-    create(:ai_credential, :active, provider: 'openai')
     organisation = create(:organisation)
     ActsAsTenant.with_tenant(organisation) do
-      serving = create(:embedding_space, organisation: organisation, **active_space)
+      serving = create(:embedding_space, organisation:, access_token: 'sk-test-embedding-key-1234567', **active_space)
       organisation.update_column(:active_embedding_space_id, serving.id)
     end
     # No openai_compatible credential exists, so the CONFIGURED space raises while the
@@ -245,10 +244,8 @@ RSpec.describe 'embeddings:check_alignment (and the verdict renderer it shares w
   # runs the backfill probe and a dry-run GC around it — still renders the same
   # verdict and never aborts on it.
   describe 'the same renderer inside embeddings:status' do
-    before { create(:ai_credential, :active, provider: 'openai') }
-
     it 'prints the alignment verdict informationally, without an exit code' do
-      organisation = create(:organisation)
+      organisation = configured_organisation
       embedded_symbol(organisation, legacy_space)
 
       output, exit_error = run_task(organisation.id, name: 'embeddings:status')
@@ -262,6 +259,20 @@ RSpec.describe 'embeddings:check_alignment (and the verdict renderer it shares w
   # every query and PromptBuildingService answers context-free. Nothing is stranded
   # (there is no space to be stranded from), so a verdict built on stranded rows
   # alone would wave this through as green.
+  it 'reports full-text mode for working own chat without a search selection', :chat_wire do
+    organisation = create(:organisation, ai_provider: 'anthropic', ai_access_token: wire.key('chat'),
+                                         preferred_chat_model: 'claude-test')
+    embedded_symbol(organisation, legacy_space)
+
+    output, exit_error = run_task(organisation.id)
+
+    expect(exit_error).to be_nil
+    expect(output).to include('FULL-TEXT')
+    expect(output).not_to include('BROKEN', 'embeddings:reindex')
+    expect(wire.calls).to be_empty
+    expect(ActsAsTenant.with_tenant(organisation) { AiUsage.count }).to be_zero
+  end
+
   it 'ABORTS when AI is enabled but no embedding credential resolves' do
     organisation = create(:organisation)
     embedded_symbol(organisation, legacy_space)
@@ -282,10 +293,8 @@ RSpec.describe 'embeddings:check_alignment (and the verdict renderer it shares w
   # when no pointer resolves, so both sides of every comparison agreed and the verdict
   # came out ALIGNED. These examples pin the finding AND its non-blocking nature.
   context 'the vector-space pointer' do
-    before { create(:ai_credential, :active, provider: 'openai') }
-
     it 'WARNS about a pointerless organisation without failing the gate' do
-      organisation = create(:organisation)
+      organisation = configured_organisation
       embedded_symbol(organisation, active_space)
       organisation.update_column(:active_embedding_space_id, nil)
 
@@ -300,10 +309,10 @@ RSpec.describe 'embeddings:check_alignment (and the verdict renderer it shares w
     end
 
     it 'stays quiet once the organisation points at a real space' do
-      organisation = create(:organisation)
+      organisation = configured_organisation
       embedded_symbol(organisation, active_space)
       space = ActsAsTenant.with_tenant(organisation) do
-        create(:embedding_space, organisation: organisation, **active_space)
+        create(:embedding_space, organisation:, access_token: 'sk-test-embedding-key-1234567', **active_space)
       end
       organisation.update_column(:active_embedding_space_id, space.id)
 
@@ -324,7 +333,7 @@ RSpec.describe 'embeddings:check_alignment (and the verdict renderer it shares w
     # them would fire on the whole non-AI fleet at every deploy, which is the exact
     # failure mode this note's own "warn, do not block" argument is about.
     it 'says nothing about an organisation that never switched AI on' do
-      organisation = create(:organisation, :ai_disabled)
+      organisation = configured_organisation(:ai_disabled)
       embedded_symbol(organisation, active_space)
       organisation.update_column(:active_embedding_space_id, nil)
 
@@ -338,7 +347,7 @@ RSpec.describe 'embeddings:check_alignment (and the verdict renderer it shares w
     # sweep whose only finding is a missing pointer ends on "No blocking misalignment
     # detected" while the per-org WARNING has scrolled out of view.
     it 'names the affected organisations in the closing summary' do
-      organisation = create(:organisation)
+      organisation = configured_organisation
       embedded_symbol(organisation, active_space)
       organisation.update_column(:active_embedding_space_id, nil)
 
@@ -354,7 +363,6 @@ RSpec.describe 'embeddings:check_alignment (and the verdict renderer it shares w
     # embedding_credentials_for and dies on exactly the credential that caused the BROKEN
     # verdict. Same wall switch_repair_line refuses to send anyone into.
     it 'stays quiet when the space does not resolve at all (the repair would fail too)' do
-      AiCredential.delete_all
       organisation = create(:organisation)
       embedded_symbol(organisation, active_space)
       organisation.update_column(:active_embedding_space_id, nil)
@@ -367,7 +375,7 @@ RSpec.describe 'embeddings:check_alignment (and the verdict renderer it shares w
     end
 
     it 'tells a foreign-space pointer apart from a missing one' do
-      organisation = create(:organisation)
+      organisation = configured_organisation
       embedded_symbol(organisation, active_space)
       foreign = create(:organisation, name: 'Other', subdomain: 'other-ptr')
       foreign_space = ActsAsTenant.with_tenant(foreign) { create(:embedding_space, organisation: foreign) }
@@ -375,7 +383,7 @@ RSpec.describe 'embeddings:check_alignment (and the verdict renderer it shares w
 
       output, exit_error = run_task(organisation.id)
 
-      expect(exit_error).to be_nil
+      expect(exit_error).to be_a(SystemExit)
       expect(output).to include('DATA FAULT')
       expect(output).not_to include('embeddings:backfill_spaces')
     end

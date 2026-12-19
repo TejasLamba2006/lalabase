@@ -10,11 +10,7 @@ require 'rails_helper'
 # 2. Only a PUBLISHED, CURATED package can be chosen. `active` is the operator's
 #    shop-window switch; `custom` is the placeholder for having no package, and
 #    the way back to it is deselection, not selection.
-# 3. THE refusal of P2: a change that moves the org's effective embedding triple
-#    is blocked until P4's guided switch exists. Stated as a property of the
-#    TRIPLE, never of the package, so it covers selection, switching AND
-#    deselection with one rule — and so a package that happens to share the
-#    current triple stays freely selectable.
+# 3. Only a confirmed, usable search destination can start a rebuild.
 RSpec.describe Actors::SelectAiPackage do
   let(:organisation) { create(:organisation) }
   let(:user) { create(:user, organisation: organisation) }
@@ -22,8 +18,7 @@ RSpec.describe Actors::SelectAiPackage do
   before { ActsAsTenant.current_tenant = organisation }
   after  { ActsAsTenant.current_tenant = nil }
 
-  # The org's CURRENT lane: the system openai credential every org without its
-  # own configuration resolves to.
+  # Even an active system credential grants no implicit search access.
   let!(:openai_standard) { create(:ai_credential, :active, provider: 'openai', region: 'eu') }
 
   # ONE CREDENTIAL PER RUNG, and that is load-bearing, not tidiness. With both
@@ -51,9 +46,6 @@ RSpec.describe Actors::SelectAiPackage do
     key == AiPackageTier::DEFAULT_KEY ? eu_chat : eu_chat_thorough
   end
 
-  # An embedding credential that resolves to the SAME triple the org is on
-  # already (openai / text-embedding-3-small / 1536): the package whose search
-  # half changes nothing, i.e. the one P2 may hand to the customer.
   let!(:same_lane_embedding) do
     create(:ai_credential, :embedding_only, provider: 'openai', region: 'eu',
                                             name: 'OpenAI embeddings', access_token: 'sk-embed-token-1234567890')
@@ -72,7 +64,6 @@ RSpec.describe Actors::SelectAiPackage do
     package
   end
 
-  # Same vector-space triple as the org's current one — only the CHAT half moves.
   let(:same_lane_package) { build_package(embedding_credential: same_lane_embedding) }
 
   # A 1024-dim Mistral lane: the switch that needs a reindex.
@@ -84,8 +75,15 @@ RSpec.describe Actors::SelectAiPackage do
   end
 
   def select(package_id, tier_key = 'fast')
-    described_class.call(organisation: organisation, current_user: user,
-                         params: { ai_package_id: package_id, ai_package_tier_key: tier_key })
+    target = AiPackage.with_customer_claims.find_by(id: package_id) if package_id.present?
+    fields = described_class.selection_params(organisation.reload, package: target, tier_key: target && tier_key)
+    described_class.call(organisation:, current_user: user, params: fields.merge(ai_package_id: package_id))
+  end
+
+  def start_on_same_lane
+    organisation.update!(ai_package: build_package(embedding_credential: same_lane_embedding), ai_package_tier_key: 'fast')
+    space = Embeddings::EnsureSpace.call(organisation:)
+    organisation.update!(active_embedding_space_id: space.id)
   end
 
   describe 'the happy path' do
@@ -209,6 +207,7 @@ RSpec.describe Actors::SelectAiPackage do
     end
 
     it 'starts nothing when the package leaves the triple untouched' do
+      start_on_same_lane
       # What makes this a guard rather than a blanket reindex: a switch whose
       # search half does not move must not cost the customer anything.
       expect { expect(select(same_lane_package.id)).to be_success }
@@ -234,6 +233,7 @@ RSpec.describe Actors::SelectAiPackage do
     # flipped the pointer would hand the customer an empty index for the duration
     # of the rebuild.
     it 'does not flip the active space — search keeps reading the old one' do
+      start_on_same_lane
       expect { select(other_lane_package.id) }
         .not_to(change { organisation.reload.active_embedding_space_id })
     end
@@ -249,6 +249,7 @@ RSpec.describe Actors::SelectAiPackage do
     end
 
     it 'starts one for a switch BETWEEN two packages of different lanes' do
+      start_on_same_lane
       # The same-lane hop first, INSIDE the block on purpose: it must contribute
       # nothing, so `.once` also proves the guard did not wave both writes through.
       expect do
@@ -297,13 +298,7 @@ RSpec.describe Actors::SelectAiPackage do
   # governs what NEW customers are offered, never how an existing one routes
   # (pinned on the routing side in factory_spec).
   #
-  # Until P4a it did not give an org already on the package a way out either: the
-  # embedding block judged the TRIPLE, and a withdrawn package's triple differs
-  # from the org's own columns like any other, so the exit was refused. P4a is
-  # what opens it — deselecting now starts the migration back instead of being
-  # turned away. That is the "geführter Ausgang" of E5, and it is the half of the
-  # withdrawn-package repair that lives in the actor; the other half (making the
-  # card visible at all) is P4c.
+  # Leaving remains possible even without an independent search access.
   describe 'a package the operator has withdrawn from the catalogue' do
     around do |example|
       original = ActiveJob::Base.queue_adapter
@@ -317,12 +312,12 @@ RSpec.describe Actors::SelectAiPackage do
       other_lane_package.update_columns(active: false)
     end
 
-    it 'can now be left by deselecting, and the way back is migrated (P4a)' do
+    it 'can be left without a search target or a migration' do
       result = nil
       expect do
-        result = described_class.call(organisation: organisation, current_user: user,
-                                      params: { ai_package_id: '' })
-      end.to have_enqueued_job(Embeddings::ReindexOrganisationJob).once
+        result = select('')
+      end.not_to have_enqueued_job(Embeddings::ReindexOrganisationJob)
+      expect(EmbeddingSpace.where(organisation:)).to be_empty
 
       expect(result).to be_success
       expect(organisation.reload.ai_package_id).to be_nil
@@ -373,8 +368,7 @@ RSpec.describe Actors::SelectAiPackage do
     it 'clears package, rung and stamps the protocol' do
       select(same_lane_package.id, 'thorough')
 
-      result = described_class.call(organisation: organisation, current_user: user,
-                                    params: { ai_package_id: '' })
+      result = select('')
 
       expect(result).to be_success
       expect(organisation.reload).to have_attributes(ai_package_id: nil, ai_package_tier_key: nil,
@@ -389,10 +383,11 @@ RSpec.describe Actors::SelectAiPackage do
       ActiveJob::Base.queue_adapter = :test
       organisation.update!(ai_package: other_lane_package, ai_package_tier_key: 'fast')
 
+      organisation.update!(embedding_provider: 'openai', embedding_access_token: "sk-#{SecureRandom.hex}",
+                           embedding_model: 'text-embedding-3-small', embedding_dims: 1536)
       result = nil
       expect do
-        result = described_class.call(organisation: organisation, current_user: user,
-                                      params: { ai_package_id: nil })
+        result = select(nil)
       end.to have_enqueued_job(Embeddings::ReindexOrganisationJob).once
 
       expect(result).to be_success
@@ -402,12 +397,7 @@ RSpec.describe Actors::SelectAiPackage do
     end
   end
 
-  # Fail-closed, and P4a KEPT the property while inverting what it costs: "cannot
-  # prove this is a no-op" and "is a switch" still get the same answer, except the
-  # answer is now "rebuild the index" instead of "refuse". Both land on the safe
-  # side — the unsafe one is moving the lane without a rebuild — but the price
-  # moved from an annoyed customer to a spent quota, which is why the same-lane
-  # short-circuit above matters more than it used to.
+  # A first explicit selection can start search without a previous target.
   it 'starts the migration when the current triple cannot be resolved at all' do
     original = ActiveJob::Base.queue_adapter
     ActiveJob::Base.queue_adapter = :test
@@ -419,49 +409,32 @@ RSpec.describe Actors::SelectAiPackage do
     ActiveJob::Base.queue_adapter = original
   end
 
-  # The example above leaves ONE side unresolvable. This is the case where NEITHER
-  # does — and it is the one P4a changed most, because the write now lands where
-  # it used to be refused.
-  #
-  # What must NOT happen: the customer gets an error for a change that did take
-  # place. #start_migration runs after the commit, EnsureSpace cannot resolve a
-  # lane whose every credential is disabled, and an unrescued raise there would
-  # travel back through BaseActor's error mapping as a failure Result — reporting
-  # a rollback that never happened.
-  it 'keeps the write and only logs when the new lane cannot be resolved at all' do
+  it 'keeps the write without attempting or logging a migration to a missing target' do
     organisation.update!(ai_package: other_lane_package, ai_package_tier_key: 'fast')
     other_lane_package.embedding_credential.update_columns(enabled: false)
     openai_standard.update_columns(enabled: false)
     allow(Rails.logger).to receive(:error)
 
-    result = described_class.call(organisation: organisation, current_user: user,
-                                  params: { ai_package_id: '' })
+    result = select('')
 
     expect(result).to be_success
     expect(organisation.reload.ai_package_id).to be_nil
-    # Loudly, and naming the org: this org's search will not migrate until an
-    # operator repairs the credentials, and nothing else reports it.
-    expect(Rails.logger).to have_received(:error).with(/could not start the embedding migration/)
+    expect(Rails.logger).not_to have_received(:error).with(/could not start the embedding migration/)
+    expect(EmbeddingSpace.where(organisation:)).to be_empty
+    expect(Activity.last.parameters).to include('embedding_lane_moved' => false)
   end
 
   it 'accepts string-keyed params (controller flavour)' do
     result = described_class.call(organisation: organisation, current_user: user,
-                                  params: { 'ai_package_id' => same_lane_package.id,
-                                            'ai_package_tier_key' => 'thorough' })
+                                  params: described_class.selection_params(
+                                    organisation, package: same_lane_package, tier_key: 'thorough'
+                                  ).stringify_keys)
 
     expect(result).to be_success
     expect(organisation.reload.ai_package_tier_key).to eq('thorough')
   end
 
-  # KI-Pakete P3 — the Leistungsstufe as its OWN kind of write (§2, E4).
-  #
-  # The plan's central claim is that the two axes are independent: the
-  # jurisdiction decides the embedding lane, the rung decides nothing but cost.
-  # The guard below is where that claim either holds or quietly stops holding,
-  # because the embedding refusal is written as a property of the TRIPLE — and a
-  # triple that cannot be resolved refuses fail-closed. Applied to a rung change
-  # that would mean a customer's cost decision hangs on the health of the search
-  # half, which is exactly the coupling §2 forbids.
+  # A tier changes chat costs. Its availability is independent of search.
   describe 'a pure rung change (P3)' do
     # On the 1024-dim package: the org whose triple is FURTHEST from its own
     # columns, so anything triple-shaped in the way would show up here.
@@ -475,10 +448,7 @@ RSpec.describe Actors::SelectAiPackage do
                                                      ai_package_tier_key: 'thorough')
     end
 
-    # THE P3 pin. Both sides of the triple comparison are made unresolvable —
-    # the exact state that makes every OTHER write in this file refuse — and a
-    # rung change still goes through, because it cannot move a lane it has no
-    # say over.
+    # Neither a package embedding credential nor a system standard is usable.
     it 'is never blocked as embedding-effective, not even with no resolvable triple' do
       other_lane_package.embedding_credential.update_columns(enabled: false)
       openai_standard.update_columns(enabled: false)
@@ -509,8 +479,7 @@ RSpec.describe Actors::SelectAiPackage do
       other_user = create(:user, organisation: organisation)
 
       described_class.call(organisation: organisation, current_user: other_user,
-                           params: { ai_package_id: other_lane_package.id,
-                                     ai_package_tier_key: 'thorough' })
+                           params: described_class.selection_params(organisation, package: other_lane_package, tier_key: 'thorough'))
 
       expect(organisation.reload.ai_package_selected_by_id).to eq(other_user.id)
       expect(organisation.ai_package_selected_at).to be_within(5.seconds).of(Time.current)
@@ -535,34 +504,23 @@ RSpec.describe Actors::SelectAiPackage do
         .to eq(other_lane_package.tier_for('thorough').chat_credential)
     end
 
-    # THE lost-update guard (review of #410), and P4a made its failure mode worse
-    # rather than obsolete. Every judgement in #perform reads
-    # @organisation.ai_package_id, and the controller loaded that object before
-    # the actor ran — so without the row lock two admins racing produce a real
-    # revert: B moves the org to the same-lane package, A's stale object still
-    # says other-lane, #rung_change_only? answers true on A's request, and the
-    # lane question is SKIPPED. Under P2 that skipped a refusal; under P4a it
-    # skips the REINDEX, and the org ends up routing into a vector space nobody
-    # ever built — a silently empty search instead of a visible rejection.
-    #
-    # So the assertion is on the enqueue, not on the resulting column: the write
-    # lands either way, and only the missing reindex tells the two apart.
-    #
-    # Written against a genuinely stale AR object rather than by spying on
-    # #lock!, so it pins the OUTCOME: any future locking strategy that prevents
-    # the revert keeps this example green, and removing the lock turns it red.
-    it 'judges the row it is about to write, not the stale copy it was handed' do
+    # The stale request would have been only a tier change on the original
+    # package. Switching back now needs a fresh review of its search destination.
+    it 'rejects a stale tier form before a package change and accepts a fresh choice' do
       original = ActiveJob::Base.queue_adapter
       ActiveJob::Base.queue_adapter = :test
       stale = Organisation.find(organisation.id)
+      fields = described_class.selection_params(stale, package: other_lane_package, tier_key: 'thorough')
       Organisation.where(id: organisation.id).update_all(ai_package_id: same_lane_package.id,
                                                          ai_package_tier_key: 'fast')
 
       expect do
-        described_class.call(organisation: stale, current_user: user,
-                             params: { ai_package_id: other_lane_package.id,
-                                       ai_package_tier_key: 'thorough' })
-      end.to have_enqueued_job(Embeddings::ReindexOrganisationJob).once
+        result = described_class.call(organisation: stale, current_user: user, params: fields)
+        expect(result.code).to eq(:stale_selection)
+      end.not_to have_enqueued_job(Embeddings::ReindexOrganisationJob)
+      expect(organisation.reload.ai_package_id).to eq(same_lane_package.id)
+      expect { expect(select(other_lane_package.id, 'thorough')).to be_success }
+        .to have_enqueued_job(Embeddings::ReindexOrganisationJob).once
     ensure
       ActiveJob::Base.queue_adapter = original
     end
@@ -810,7 +768,7 @@ RSpec.describe Actors::SelectAiPackage do
     # mentioned, and because the write must not commit without its protocol entry.
     it 'refuses the whole write without an audit user' do
       result = described_class.call(organisation: organisation, current_user: nil,
-                                    params: { ai_package_id: same_lane_package.id, ai_package_tier_key: 'fast' })
+                                    params: described_class.selection_params(organisation, package: same_lane_package))
 
       expect(result).not_to be_success
       expect(organisation.reload.ai_package_id).to be_nil
@@ -842,6 +800,7 @@ RSpec.describe Actors::SelectAiPackage do
     # The operating half of the same decision, and the one field that cannot be
     # reconstructed from the two package rows afterwards.
     it 'records whether the choice also started a paid re-embedding' do
+      start_on_same_lane
       select(same_lane_package.id)
       expect(last_activity.parameters).to include('embedding_lane_moved' => false)
 

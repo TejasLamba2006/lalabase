@@ -792,6 +792,7 @@ en:
           regenerate: regenerate
           regenerating: regenerating…
           coverage_notice: 'Searched: %{searched} of %{total} projects'
+          semantic_degraded: Semantic search was unavailable. The assistant replied without that context.
           coverage_notice_chosen: 'Searched: %{project} only'
           # Third reason an answer is not simply "everything" (E3): the thread
           # points at an object outside what was searched, and since the reach fix

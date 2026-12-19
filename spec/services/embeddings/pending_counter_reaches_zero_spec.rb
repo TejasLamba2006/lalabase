@@ -83,7 +83,7 @@ RSpec.describe 'The pending counter can reach zero' do
       note = note_without_text
       EmbeddingProcessingService.new(note).process
       allow(Lalabase::Llm::Factory).to receive(:for_embeddings).and_return(
-        instance_double(Lalabase::Llm::OpenAiProvider, billing_credential: nil,
+        instance_double(Lalabase::Llm::OpenAiProvider, billing_credential: nil, verify_embedding_access!: nil,
                                                        embed_with_usage: { embedding: Array.new(1536) { 0.1 }, total_tokens: 5 },
                                                        provider_name: 'openai',
                                                        default_embedding_model: 'text-embedding-3-small',
@@ -123,6 +123,8 @@ RSpec.describe 'The pending counter can reach zero' do
     end
 
     it 'reports work in progress again once the switch is thrown' do
+      organisation.update!(embedding_provider: 'openai', embedding_access_token: 'sk-example-indexing-credential',
+                           embedding_model: 'text-embedding-3-small', embedding_dims: 1536)
       organisation.update!(ai_enabled: true)
 
       expect(Embeddings::IndexHealth.call(organisation: organisation).working?).to be(true)

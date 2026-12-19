@@ -56,7 +56,7 @@ de:
           tasks:
             chat: Chat und Analysen
             utility: Hilfsaufgaben
-            search: Suche
+            search: Semantische Suche
             indexing: Indexierung
             dictation: Diktat
           privacy_link: Details in der Datenschutzerklärung.
@@ -157,18 +157,19 @@ de:
           heading_pending: "Verarbeitung läuft"
           heading_failed: "Es sind Fehler aufgetreten"
           heading_stalled: "Es arbeitet gerade niemand daran"
+          heading_unavailable: "Semantische Indexierung pausiert"
+          body_unavailable: "Für die Indexierung fehlt ein nutzbarer Suchzugang. Die Volltextsuche bleibt verfügbar."
+          access_hint: "KI-Einstellungen öffnen"
           heading_paused: "Die KI ist ausgeschaltet"
-          body_clear: >-
-            Alle Inhalte, für die die KI-Aufbereitung vorgesehen ist, stehen im Index.
-            KI-Chat und semantische Suche finden sie.
+          quota_hint: Kontingent ansehen
+          body_clear: Alle für den Index vorgesehenen Inhalte sind verarbeitet.
           pending:
-            one: "%{count} Inhalt ist vorgemerkt und noch nicht verarbeitet. Bis dahin findet die KI ihn nicht."
-            other: "%{count} Inhalte sind vorgemerkt und noch nicht verarbeitet. Bis dahin findet die KI sie nicht."
+            one: "Für %{count} Inhalt steht die semantische Indexierung noch aus."
+            other: "Für %{count} Inhalte steht die semantische Indexierung noch aus."
           failed:
             one: "Bei %{count} Inhalt ist die Aufbereitung fehlgeschlagen."
             other: "Bei %{count} Inhalten ist die Aufbereitung fehlgeschlagen."
-          # Eine Zahl allein sagt nicht, ob jemand sie abarbeitet. Ohne diesen Satz liest
-          # sich „vorgemerkt“ wie „ist gleich fertig“, auch wenn seit Monaten nichts läuft.
+          # Eine Zahl allein sagt nicht, ob jemand sie abarbeitet.
           stalled: >-
             Die Hintergrundverarbeitung läuft gerade nicht. Die vorgemerkten Inhalte bleiben
             liegen, bis sie wieder läuft. Ein Nachhol-Lauf ändert daran nichts.
@@ -228,15 +229,15 @@ de:
         rows:
           access:
             title: "Zugang"
-            value_none: "nicht eingerichtet"
+            value_none: "Chat nicht eingerichtet"
             value_custom: "eigene Zugangsdaten"
-            description_none: "Systempaket wählen oder eigene Zugangsdaten hinterlegen"
+            description_none: "Für den Chat ein Systempaket wählen oder eigene Zugangsdaten hinterlegen"
             description_custom: "Eigene Zugangsdaten, kein Paket"
             description_package: "Verarbeitung: %{jurisdiction} · Stufe: %{tier}"
             no_tier: "Keine Stufe gewählt"
             description_switching: "Der Wechsel läuft. Die Suche baut sich im Hintergrund neu auf."
             description_check_failed: "Verbindungstest am %{date} fehlgeschlagen"
-            state_missing: "muss eingerichtet werden"
+            state_missing: "Chat-Zugang einrichten"
             state_failed: "Verbindung fehlgeschlagen"
           usage:
             title: "Verbrauch"
@@ -249,7 +250,7 @@ de:
             value_failed_html: "%{failed} Fehler"
             value_pending_html: "%{pending} ausstehend"
             value_clear: "nichts ausstehend"
-            description_clear: "Alle Inhalte sind durchsuchbar"
+            description_clear: "Alle vorgesehenen Inhalte sind verarbeitet"
             description_pending: "Verarbeitung läuft im Hintergrund weiter"
             description_failed: "Einzelne Inhalte konnten nicht verarbeitet werden"
             description_failed_pending: "%{pending} ausstehend · einzelne Inhalte konnten nicht verarbeitet werden"

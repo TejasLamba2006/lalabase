@@ -15,12 +15,13 @@ module Lalabase
       module_function
 
       # @param repo [ProjectRepository]
-      # @param embed_provider [#embed_batch, #provider_name, #default_embedding_model]
+      # @param embed_provider [Lalabase::Llm::Provider] the repository owner’s configured writer
       # @param symbols [Array<Hash>] extractor output (signature, qualified_name, …)
       # @return [Integer] number of rows inserted
       def persist(repo:, embed_provider:, symbols:)
         return 0 if symbols.empty?
 
+        embed_provider.verify_indexing_access!(repo.organisation)
         embeddings = embed_provider.embed_batch(texts: symbols.map { |s| s[:signature] })
         # One embedding per symbol is the contract. If the provider returns fewer
         # (partial response / bug), `zip` would pad rows with a nil embedding and
@@ -72,9 +73,13 @@ module Lalabase
         # CodeSymbol.transaction (ProjectIndexerJob / RepoReindexJob) when present, and
         # is self-sufficient for any future caller without one. Timestamps are filled by
         # insert_all automatically on both tables.
-        CodeSymbol.transaction do
-          CodeSymbol.insert_all(rows) if rows.any?
-          ContentEmbedding.insert_all(sidecar_rows) if sidecar_rows.any?
+        # insert_all applies the tenant scope over the supplied organisation_id.
+        # Both rows must stay with the owner even under a different ambient tenant.
+        ActsAsTenant.with_tenant(repo.organisation) do
+          CodeSymbol.transaction do
+            CodeSymbol.insert_all(rows)
+            ContentEmbedding.insert_all(sidecar_rows)
+          end
         end
         rows.size
       end

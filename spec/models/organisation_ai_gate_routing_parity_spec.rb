@@ -14,7 +14,7 @@ require 'rails_helper'
 #   site from re-deriving them.
 # Contract: gate and route agree — on the endpoint COLUMN, and on purpose+endpoint
 #   for the curated chat lane just as they always did for embeddings.
-RSpec.describe 'AI gates vs. the routing they predict', type: :model do
+RSpec.describe 'AI gates vs. the routing they predict', :ci_guard, type: :model do
   let(:organisation) { create(:organisation) }
 
   before { ActsAsTenant.current_tenant = organisation }
@@ -30,7 +30,20 @@ RSpec.describe 'AI gates vs. the routing they predict', type: :model do
              default_model: 'bge-1024', additional_config: {})
     end
 
-    before { organisation.update!(embedding_provider: 'openai_compatible') }
+    before do
+      column_only.update!(region: 'eu')
+      package = create(:ai_package, :with_tiers, embedding_credential: column_only,
+                                                 embedding_model: 'bge-1024', embedding_dims: 1024)
+      organisation.update!(ai_package: package, ai_package_tier_key: 'fast')
+    end
+
+    it 'refuses a provider name alone even with this exact active credential present' do
+      organisation.update!(ai_package: nil, ai_package_tier_key: nil, embedding_provider: 'openai_compatible')
+
+      expect(organisation.has_valid_embedding_configuration?('openai_compatible')).to be(false)
+      expect { Lalabase::Llm::Factory.for_embeddings(organisation, space: :configured) }
+        .to raise_error(Lalabase::Llm::Factory::MissingCredentialError)
+    end
 
     it 'says yes to a credential whose endpoint lives in the column' do
       expect(organisation.has_valid_embedding_configuration?('openai_compatible')).to be(true)
@@ -43,16 +56,18 @@ RSpec.describe 'AI gates vs. the routing they predict', type: :model do
 
     it 'still says no when neither column nor legacy key carries an endpoint' do
       column_only.update!(api_base: nil, additional_config: {})
-      Rails.cache.clear
+      organisation.reload
 
       expect(organisation.has_valid_embedding_configuration?('openai_compatible')).to be(false)
     end
 
     it 'still serves a legacy row that only has uri_base' do
       column_only.update!(api_base: nil, additional_config: { 'uri_base' => 'https://legacy.internal/v1' })
-      Rails.cache.clear
+      organisation.reload
 
       expect(organisation.has_valid_embedding_configuration?('openai_compatible')).to be(true)
+      expect(Lalabase::Llm::Factory.for_embeddings(organisation, space: :configured).api_base)
+        .to eq('https://legacy.internal/v1')
     end
   end
 

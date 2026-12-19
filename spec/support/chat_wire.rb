@@ -8,11 +8,13 @@ module ChatWire
   include LlmTransport
 
   class Recorder
-    attr_reader :calls
-    attr_accessor :empty_models, :reply, :on_request, :status
+    attr_reader :calls, :requested_dimensions
+    attr_accessor :dimensions, :empty_models, :reply, :on_request, :status
 
     def initialize
       @calls = []
+      @requested_dimensions = []
+      @dimensions = 1536
       @markers = {}
       @status = '200 OK'
     end
@@ -38,23 +40,33 @@ module ChatWire
       model ||= path[%r{/models/([^/:]+):}, 1]
       marker = oauth ? 'mint' : account(request)
       calls << [request.method, host, path, model, marker]
-      on_request&.call(calls.last) || response(host, path, model, stream: body&.dig('stream'))
+      requested_dimensions << (body&.dig('dimensions') || body&.dig('parameters', 'outputDimensionality')) if embedding_path?(path)
+      on_request&.call(calls.last) || response(host, path, model, body)
     end
 
     private
 
     def account(request)
-      token = request['x-api-key'] || request['authorization'].to_s.delete_prefix('Bearer ')
+      token = request['x-api-key'] || request['authorization'].to_s.delete_prefix('Bearer ').delete_prefix('token ')
       @markers.fetch(token, 'unknown')
     end
 
-    def response(host, path, model, stream:)
+    def embedding_path?(path)
+      path.end_with?('/embeddings', ':predict')
+    end
+
+    def response(host, path, model, body)
       output = reply || 'Test OK.'
       case path
       when %r{/token$}
         { access_token: key('vertex'), token_type: 'Bearer', expires_in: 3600 }
       when %r{/models$}
         listing(host)
+      when %r{/embeddings$}
+        { data: Array(body.fetch('input')).each_index.map { |i| { index: i, embedding: Array.new(dimensions, 0.1) } },
+          usage: { prompt_tokens: 3, total_tokens: 3 } }
+      when /:predict$/
+        { predictions: [{ embeddings: { values: Array.new(dimensions, 0.1), statistics: { token_count: 3 } } }] }
       when /:generateContent$/
         { candidates: [{ content: { parts: [{ text: output }] }, finishReason: 'STOP' }],
           usageMetadata: { promptTokenCount: 4, candidatesTokenCount: 2, totalTokenCount: 6 } }
@@ -62,7 +74,7 @@ module ChatWire
         { id: 'm', type: 'message', role: 'assistant', content: [{ type: 'text', text: output }],
           stop_reason: 'end_turn', model: model, usage: { input_tokens: 4, output_tokens: 2 } }
       when %r{/chat/completions$}
-        return chat_stream(output) if stream
+        return chat_stream(output) if body['stream']
 
         { choices: [{ message: { role: 'assistant', content: output }, finish_reason: 'stop' }],
           usage: { prompt_tokens: 4, completion_tokens: 2, total_tokens: 6 } }

@@ -35,13 +35,13 @@ RSpec.describe 'Full-text search survives an AI outage' do
   let(:user) do
     u = create(:user)
     create(:membership, user: u, organisation: organisation, role: standard_role, active: true)
-    create(:project_permission, user: u, project: project, tickets_access: 'read_only')
+    create(:project_permission, user: u, project: project, notes_access: 'read_only')
     u
   end
   let(:fake_embedding) { Array.new(1536) { rand(-1.0..1.0) } }
 
   let(:embed_provider) do
-    instance_double(Lalabase::Llm::OpenAiProvider, billing_credential: nil,
+    instance_double(Lalabase::Llm::OpenAiProvider, billing_credential: nil, verify_embedding_access!: nil,
                                                    embed_with_usage: { embedding: fake_embedding, total_tokens: 10 },
                                                    provider_name: 'openai',
                                                    default_embedding_model: 'text-embedding-3-small',

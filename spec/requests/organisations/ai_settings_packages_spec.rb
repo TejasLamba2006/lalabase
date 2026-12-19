@@ -31,11 +31,7 @@ RSpec.describe 'Organisations::AiSettings package catalogue (§7/§7.1)', type: 
     end
   end
 
-  # Without a resolvable system embedding credential the org has no current
-  # vector space, and embedding_switch_for? then fails CLOSED — every card would
-  # render blocked and these examples would silently stop testing the catalogue.
-  # 1536 is what this credential derives, so the packages below sit on the same
-  # lane and stay selectable.
+  # This operator default is never the organisation's implicit choice.
   let!(:system_embedding_credential) do
     create(:ai_credential, provider: 'openai', active: true, region: 'eu', company_domicile: 'eu')
   end
@@ -64,6 +60,13 @@ RSpec.describe 'Organisations::AiSettings package catalogue (§7/§7.1)', type: 
     end
     package.save!
     package
+  end
+
+  def choose_same_search_access(package)
+    previous = eu_native_package(name: 'Bisheriges Paket')
+    previous.update!(embedding_credential: package.embedding_credential, embedding_model: package.embedding_model,
+                     embedding_dims: package.embedding_dims)
+    organisation.update!(ai_package: previous, ai_package_tier_key: 'fast')
   end
 
   def eu_native_package(name: 'Europäisch', **attrs)
@@ -119,6 +122,7 @@ RSpec.describe 'Organisations::AiSettings package catalogue (§7/§7.1)', type: 
 
     it 'offers a select button that posts to the package seam' do
       package = eu_native_package
+      choose_same_search_access(package)
 
       get organisation_ai_settings_path(organisation)
 
@@ -827,6 +831,8 @@ RSpec.describe 'Organisations::AiSettings package catalogue (§7/§7.1)', type: 
   # :tier_credential_unusable — so offering the button would produce nothing but
   # an error message.
   describe 'a package whose default rung cannot be used (P3)' do
+    before { choose_same_search_access(package) }
+
     # Its OWN chat credential per rung, unlike publish_package above, which points
     # embedding slot and both rungs at ONE row. That shortcut is fine for the
     # jurisdiction examples but not here: disabling the shared row would take the
@@ -920,15 +926,8 @@ RSpec.describe 'Organisations::AiSettings package catalogue (§7/§7.1)', type: 
     end
   end
 
-  # The page-level half of the switch block. Every other example in this file
-  # depends on the org having a RESOLVABLE current vector space — the header
-  # comment on system_embedding_credential says so — which makes "what happens
-  # when it does not" the blind spot of the whole file rather than an edge case.
   describe 'when the organisation has no resolvable vector space at all' do
-    # Factory#embedding_switch? fails CLOSED — an unresolvable lane answers "yes,
-    # this moves" — so the card takes the guided route rather than the direct
-    # post. Since P4b that route is the consequence dialog, not a dead end: the
-    # direct button stays away, which is the part that matters here.
+    # A first explicit choice starts a rebuild and needs a review.
     it 'sends the card through the guided switch, never straight into the write' do
       eu_native_package(name: 'Europäisch')
       system_embedding_credential.update_columns(enabled: false)

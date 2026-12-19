@@ -31,6 +31,8 @@ RSpec.describe Embeddings::IndexHealth do
   end
 
   it 'counts content that has not been processed yet as outstanding' do
+    organisation.update!(embedding_provider: 'openai', embedding_access_token: 'sk-example-indexing-credential',
+                         embedding_model: 'text-embedding-3-small', embedding_dims: 1536)
     ActsAsTenant.with_tenant(organisation) do
       create(:note, project: project, organisation: organisation,
                     create_embeddings: true, embeddings_creation_flag: nil)

@@ -77,36 +77,18 @@ module EmbeddingSidecarHelpers
     end
   end
 
-  # Pins the org's CURRENT vector space to the default triple for EVERY org.
-  #
-  # Needed because Embeddings::NearestNeighbors resolves the triple through
-  # Lalabase::Llm::Factory.embedding_space_for, which resolves a credential and
-  # raises MissingCredentialError when neither BYOK nor a system AiCredential
-  # exists — the normal state in specs. The stubbed value is exactly what the real
-  # resolution returns for an unconfigured org, so this removes setup noise, not
-  # behaviour. Specs that want to prove the resolution ITSELF (factory_spec) must
-  # not use this.
+  # Stub only the vector stamp for numeric and SQL tests. A search still
+  # needs an explicit access in its organisation fixture.
   def stub_default_embedding_space
-    stub_embedding_space
+    allow(Lalabase::Llm::Factory).to receive(:embedding_space_for).and_return(DEFAULT_EMBEDDING_SPACE)
+    DEFAULT_EMBEDDING_SPACE
   end
 
-  # Same, for a chosen dimension (embedding v2 PR 5, sheet §7.2): the org's current
-  # space with `dims` as the third element of the triple. A non-default dim also gets
-  # a plausible provider/model, so the stub stays a triple a real resolution could
-  # produce (never "3-small at 768 dims").
-  #
-  # @param dims [Integer] one of Organisation::SUPPORTED_DIMS
-  # @return [Hash] the stubbed triple, so callers can seed matching sidecar rows
-  def stub_embedding_space(dims: DEFAULT_EMBEDDING_SPACE[:embedding_dims])
-    space =
-      if dims == DEFAULT_EMBEDDING_SPACE[:embedding_dims]
-        DEFAULT_EMBEDDING_SPACE
-      else
-        { embedding_provider: 'openai_compatible',
-          embedding_model: "test-embed-#{dims}",
-          embedding_dims: dims }
-      end
-    allow(Lalabase::Llm::Factory).to receive(:embedding_space_for).and_return(space)
+  # An explicit compatible endpoint for the non-native dimension examples.
+  def select_embedding_dimension(organisation, dims:)
+    space = { embedding_provider: 'openai_compatible', embedding_model: "test-embed-#{dims}", embedding_dims: dims }
+    organisation.update!(**space, embedding_api_base: 'https://vectors.example.com/v1',
+                                  embedding_access_token: 'sk-test-embedding-access')
     space
   end
 end

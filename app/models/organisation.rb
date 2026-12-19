@@ -263,10 +263,8 @@ class Organisation < ApplicationRecord
     in: ->(_org) { AiCredential.embedding_capable_providers },
     message: :supported_provider
   }, allow_blank: true
-  # Only a FULL org BYOK setup (own token) must also carry its own base URL +
-  # model — fail at config time, not at the first embed. An org that points at
-  # openai_compatible WITHOUT its own token relies on the system AiCredential,
-  # which supplies uri_base + default_model — so no org-level requirement there.
+  # A compatible own access needs both its endpoint and its model. Saving
+  # a provider without a key is permitted but does not enable search.
   validates :embedding_api_base, :embedding_model, presence: true,
                                                    if: lambda {
                                                      embedding_provider == AiCredential::PROVIDER_OPENAI_COMPATIBLE &&
@@ -366,9 +364,8 @@ class Organisation < ApplicationRecord
   #
   # @param provider [String] embedding provider to check (openai / openai_compatible)
   # @return [Boolean]
-  def has_own_embedding_credentials?(provider = AiCredential::PROVIDER_OPENAI)
-    embedding_access_token.present? &&
-      (embedding_provider.blank? || embedding_provider == provider)
+  def has_own_embedding_credentials?(provider = embedding_provider)
+    embedding_provider.present? && embedding_provider == provider && embedding_access_token.present?
   end
 
   # Configuration only. The feature gate also checks the opt-in.
@@ -377,41 +374,10 @@ class Organisation < ApplicationRecord
     name.present? && Lalabase::Llm::Factory.chat_provider_name(self, utility: utility) == name
   end
 
-  # The EMBEDDING twin of has_valid_ai_configuration? — the predicate without which
-  # no embedding feature is answerable (doc/ai_feature_registry_plan.md §2.3).
-  #
-  # Nothing in the chat predicate can answer for this lane: it reads ai_access_token /
-  # ai_api_base / preferred_chat_model and the CHAT system credential, while the
-  # embedding lane routes off independent columns (embedding_*) and needs a credential
-  # whose PURPOSE includes embeddings. Asking the chat question about an embedding
-  # surface is exactly the mispairing S1c removed, only mirrored — and
-  # meetings/_search_status.html.erb:15-23 says so about itself today.
-  #
-  # Same three properties as its chat twin, for the same reasons: no network call
-  # (a gate must not turn a page render into an API request), BYOK is TERMINAL
-  # (mirrors Factory#resolve_embedding_credentials, which never consults the system
-  # tier once the org brought its own token), and it never raises — a view gate that
-  # raises is worse than one that says no.
-  #
-  # @param provider [String] embedding provider to check
-  # @return [Boolean] true if a usable embedding configuration exists
-  def has_valid_embedding_configuration?(provider = AiCredential::PROVIDER_OPENAI)
-    provider = provider.to_s.presence || AiCredential::PROVIDER_OPENAI
-    # Honest facade, one notch stricter than the chat twin: this lane needs a provider
-    # the Factory can build AND that declares supports_embeddings? (AnthropicProvider
-    # does not). Derived from the provider classes, never a second hardcoded list.
-    return false unless AiCredential.embedding_capable_providers.include?(provider)
-
-    # The package branch, exactly as in the chat twin (§6.1) — and the PURPOSE
-    # question travels with it: Factory#resolve_embedding_credentials refuses a
-    # chat-only credential on this lane, so a gate that did not ask would offer
-    # a feature the seam declines.
-    curated = Lalabase::Llm::Factory.curated_embedding_credential(self)
-    return curated_embedding_credential_usable?(curated, provider) if curated
-
-    return own_embedding_token_usable?(provider) if has_own_embedding_credentials?(provider)
-
-    system_embedding_credential_usable?(provider)
+  # The configured write target is separate from the active search reader.
+  def has_valid_embedding_configuration?(provider = Lalabase::Llm::Factory.embedding_provider_name(self))
+    provider.present? && provider == Lalabase::Llm::Factory.embedding_provider_name(self) &&
+      Lalabase::Llm::Factory.embedding_failure(self).nil?
   end
 
   # UI gate for advertising AI features (buttons, checkboxes, CTAs): a surface
@@ -558,77 +524,5 @@ class Organisation < ApplicationRecord
 
     project = ActsAsTenant.with_tenant(self) { projects.find_by(id: meeting_inbox_project_id) }
     errors.add(:meeting_inbox_project_id, :not_usable) if project.nil? || project.archived?
-  end
-
-  # The embedding twin of own_ai_token_usable?, on the independent embedding_*
-  # columns. Same branches for the same reasons (the sk-/org- rule is the one key
-  # format we own the knowledge of; Vertex is service-account-only or EU residency is
-  # void; an openai_compatible endpoint without base URL or model is a hard runtime
-  # raise) — only the columns differ. Here the openai_compatible branch mirrors a
-  # validation that ALREADY exists (embedding_api_base + embedding_model are required
-  # once an own embedding token is present), so it can only ever fire for rows written
-  # before that validation.
-  def own_embedding_token_usable?(provider)
-    return false if embedding_access_token.blank?
-
-    case provider
-    when AiCredential::PROVIDER_OPENAI
-      embedding_access_token.length > 20 &&
-        (embedding_access_token.start_with?('sk-') || embedding_access_token.start_with?('org-'))
-    when AiCredential::PROVIDER_GOOGLE
-      google_service_account_token?(embedding_access_token)
-    when AiCredential::PROVIDER_OPENAI_COMPATIBLE
-      embedding_api_base.present? && embedding_model.present?
-    else
-      true
-    end
-  end
-
-  # Embedding access must have a purpose that includes embeddings.
-  def system_embedding_credential_usable?(provider)
-    credential = AiCredential.active_for_provider(provider)
-    return false unless credential&.usable_for?(:embedding)
-
-    # The MODEL half stays here, because it is the one condition #usable_for? cannot
-    # answer: on the SYSTEM path the Factory takes the model from the credential
-    # (default_model), while the org's own embedding_model only feeds the BYOK path —
-    # so this is an org-relative question, not a property of the record.
-    #
-    # The endpoint half moved INTO #usable_for?. It used to be spelled out here as
-    # additional_config['uri_base'] alone, which made this gate the one place still
-    # blind to the api_base COLUMN: the Factory routed a column-only credential
-    # happily while this predicate told the customer semantic search was unavailable.
-    return credential.default_model.present? if provider == AiCredential::PROVIDER_OPENAI_COMPATIBLE
-
-    true
-  rescue StandardError
-    # Credential lookup itself failed (cache/DB) — a view gate must not raise.
-    false
-  end
-
-  # The package rung of the embedding lane (KI-Pakete P2). Judges the credential
-  # the routing WILL use, so the three refusals below are exactly the three
-  # Factory#curated_embedding_resolution raises on:
-  # * a rung of another provider — the caller asked about a lane this org does
-  #   not route (a stale provider argument),
-  # * disabled, and
-  # * a purpose that excludes embeddings.
-  #
-  # No model half here, unlike the system twin: a curated package always carries its
-  # own embedding_model (E11, presence validated), so the three shared conditions are
-  # the whole answer — and they are the record's own (#usable_for?), not a copy.
-  def curated_embedding_credential_usable?(credential, provider)
-    credential.provider == provider && credential.usable_for?(:embedding)
-  end
-
-  # One definition of "service-account JSON": the credential-side validation. Takes
-  # the token so both lanes (chat BYOK and embedding BYOK) share the single rule
-  # instead of each carrying a copy.
-  def google_service_account_token?(token)
-    parsed = JSON.parse(token)
-    parsed.is_a?(Hash) &&
-      AiCredentialProviderRules::GOOGLE_SERVICE_ACCOUNT_KEYS.all? { |key| parsed[key].present? }
-  rescue JSON::ParserError
-    false
   end
 end

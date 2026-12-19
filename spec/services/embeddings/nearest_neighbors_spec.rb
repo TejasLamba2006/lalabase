@@ -14,10 +14,12 @@ require 'rails_helper'
 #   * vector-space isolation (the reindexer leaves OLD triple rows indexed: true
 #     until PR 6, so a weaker filter would return duplicates from two spaces),
 #   * tenant isolation, scope hardening and input hardening,
-#   * that the read is deliberately GATE-FREE (a local DB read is neither data
-#     egress nor spend, so ai_enabled/quota must not switch retrieval off).
+#   * that a local read requires current consent and a valid reader, while
+#     an exhausted quota alone cannot invalidate a paid query vector.
 RSpec.describe Embeddings::NearestNeighbors do
-  let(:organisation) { create(:organisation) }
+  let(:organisation) do
+    create(:organisation, embedding_provider: 'openai', embedding_access_token: 'sk-test-embedding-access')
+  end
   let(:project) { create(:project, organisation: organisation) }
   let(:user) { create(:user) }
   let(:repo) { create(:project_repository, project: project, organisation: organisation) }
@@ -252,7 +254,7 @@ RSpec.describe Embeddings::NearestNeighbors do
   describe 'non-1536 spaces (embedding v2 PR 5)' do
     [768, 1024].each do |dims|
       context "with the org's current space at #{dims} dims" do
-        let(:space) { stub_embedding_space(dims: dims) }
+        let(:space) { select_embedding_dimension(organisation, dims: dims) }
         let(:short_vector) { Array.new(dims, 0.0).tap { |v| v[0] = 1.0 } }
 
         def call_in_space(vector)
@@ -389,21 +391,10 @@ RSpec.describe Embeddings::NearestNeighbors do
     end
   end
 
-  # §3.4: the ai_enabled gate protects data EGRESS to a provider, the quota gate
-  # protects SPEND. A local sidecar read is neither, and retrieval must keep
-  # serving while a quota is exhausted — otherwise an exhausted budget silently
-  # degrades search to "no results" instead of "no new embeddings".
-  describe 'gate-free space resolution' do
-    let(:system_credential) do
-      build_stubbed(:ai_credential, provider: 'openai', enabled: true, access_token: 'sk-system')
-    end
-
-    before do
-      # Deliberately NOT stub_default_embedding_space: this example must exercise
-      # the REAL Lalabase::Llm::Factory.embedding_space_for resolution.
-      allow(Lalabase::Llm::Factory).to receive(:embedding_space_for).and_call_original
-      allow(AiCredential).to receive(:active_for_provider).with('openai').and_return(system_credential)
-    end
+  # A local read still requires consent. The embedding request may already
+  # have spent the last credit, so retrieval must not check quota again.
+  describe 'authorised local reads without a second quota charge' do
+    before { allow(Lalabase::Llm::Factory).to receive(:embedding_space_for).and_call_original }
 
     it 'still serves hits when the org quota is exhausted' do
       allow(Lalabase::Llm::Gate).to receive(:ensure_within_quota!)
@@ -412,10 +403,10 @@ RSpec.describe Embeddings::NearestNeighbors do
       expect(call_for_fragments.map { |hit| hit.record.id }).to eq([fragment.id])
     end
 
-    it 'still serves hits when the org has AI disabled' do
-      fragment = embedded_fragment(query_vector)
+    it 'refuses a vector search when the org has AI disabled' do
+      embedded_fragment(query_vector)
       organisation.update!(ai_enabled: false)
-      expect(call_for_fragments.map { |hit| hit.record.id }).to eq([fragment.id])
+      expect { call_for_fragments }.to raise_error(Lalabase::Llm::AiDisabledError)
     end
 
     it 'resolves the same triple the write paths stamp (no drift by construction)' do

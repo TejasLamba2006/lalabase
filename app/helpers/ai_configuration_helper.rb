@@ -2,11 +2,28 @@
 
 # Display of the organisation's AI settings.
 module AiConfigurationHelper
-  # One line per recipient, even when it handles several tasks.
-  def ai_activation_recipients(organisation)
-    Lalabase::Llm::Factory.activation_recipients(organisation).group_by(&:last).transform_values do |pairs|
+  # Distinct processing regions must stay visible even for the same recipient.
+  def ai_activation_recipients(organisation, recipients)
+    regions = Lalabase::Llm::Factory.activation_regions(organisation)
+    recipients.group_by { |task, label| [label, regions[task]] }.transform_values do |pairs|
       pairs.map { |task, _| t("views.organisations.ai_overview.activation.tasks.#{task}") }.join(', ')
     end
+  end
+
+  def ai_processing_location(region)
+    return t('views.organisations.ai_settings.search.location_unknown') if region.blank?
+
+    region = region.upcase if %w[eu us].include?(region)
+    t('views.organisations.ai_settings.search.location', region:)
+  end
+
+  # `space: :configured` with a `package:` judges the destination a selection would write to.
+  def ai_search_problem(organisation, space: :active, package: :current)
+    reason = Lalabase::Llm::Factory.embedding_failure(organisation, space:, package:)
+    return unless reason
+
+    state = reason == :not_configured ? :not_configured : :unavailable
+    t("views.organisations.ai_settings.search.#{state}")
   end
 
   # A prompt prevents the browser from submitting the first listed model

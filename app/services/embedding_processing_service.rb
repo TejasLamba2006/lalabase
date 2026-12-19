@@ -16,6 +16,10 @@ class EmbeddingProcessingService
   end
 
   def process
+    # A queued job may outlive the opt-in. Even settling an empty record
+    # would overwrite the cleared status left by the opt-out.
+    return if superseded_version? || opted_out?
+
     # ⚠️ This used to `return` and leave the record UNTOUCHED, which put it on the pending
     # list for the rest of its life: Embeddings::PendingEmbeddings selects on the flag,
     # the flag was never written, and every catch-up run picked the record up, did
@@ -32,18 +36,6 @@ class EmbeddingProcessingService
     # job, and this run's verdict is simply replaced.
     unless record.respond_to?(:plain_text_version) && record.plain_text_version.present?
       settle_as_nothing_to_index('no extractable text')
-      return
-    end
-
-    # Runtime opt-in re-check (review PR #247): the enqueue-time gate alone is not
-    # enough — a job enqueued while a record was opted IN may run only AFTER a later
-    # opt-OUT (queue latency, retries). Without this guard such a job would re-create
-    # fragments the opt-out just purged (PII resurrection for meetings). Skip without
-    # any writes; models without the opt-in column (Ticket & co.) are unaffected.
-    if record.respond_to?(:create_embeddings) && !record.create_embeddings
-      Rails.logger.debug do
-        "EmbeddingProcessingService: skipping #{record.class.name}##{record.id} — embeddings opt-in is off"
-      end
       return
     end
 
@@ -77,7 +69,9 @@ class EmbeddingProcessingService
       # (audit 2026-07-03 item 1.2) doing exactly its job: no tenant content reaches an
       # LLM provider without org-level activation. It no longer decides whether the
       # content is searchable at all.
-      embed_fragments(version_token) if record.organisation&.ai_enabled?
+      return pause_embeddings unless record.organisation&.ai_enabled?
+
+      embed_fragments(version_token)
 
       # Post-run opt-in re-check (review PR #247), now covering BOTH steps — see the
       # method for why, and why it is a method at all since the split.
@@ -87,7 +81,12 @@ class EmbeddingProcessingService
       # organisation extracts and stays pending, so the day it opts in, the catch-up
       # still finds every record — Embeddings::PendingEmbeddings selects on this flag.
       mark_embeddings_as_successful if fully_embedded?(version_token)
+    rescue Lalabase::Llm::Factory::MissingCredentialError, Lalabase::Llm::Provider::NotSupportedError, Lalabase::Llm::AiDisabledError
+      # Local extraction has succeeded. Keep the record eligible for a later
+      # catch-up without reporting a failed provider request that never ran.
+      pause_embeddings
     rescue Lalabase::Llm::QuotaExceededError
+      pause_embeddings
       # Quota paused (S3, test 29): skip quietly like the AI-off case above — a
       # paused quota is a PENDING state, not a defect, so it must NOT set
       # embedding_creation_error. The record stays un-embedded and is picked up by
@@ -129,14 +128,37 @@ class EmbeddingProcessingService
     Rails.logger.debug do
       "EmbeddingProcessingService: #{record.class.name}##{record.id} has #{reason} — settling as done."
     end
+    # Clearing a document also removes its old searchable text and vectors.
+    purge_fragments_with_sidecar if record.respond_to?(fragment_association) && record.public_send(fragment_association).exists?
     mark_embeddings_as_successful
   end
 
-  # The #247 post-run re-check, and since the split there are TWO callers: the normal
-  # path and the empty-extract path. One owner rather than two copies, because the two
-  # would be a rule enforced by hand in two places (CLAUDE.md), and this particular rule
-  # is a PII promise.
-  #
+  def pause_embeddings
+    return if purge_if_opted_out_or_gone?
+    return unless record.respond_to?(:embeddings_creation_flag)
+
+    attributes = { embeddings_creation_flag: nil }
+    attributes[:embedding_creation_error] = nil if record.respond_to?(:embedding_creation_error)
+    record.update!(**attributes) if attributes.keys.any? { |key| !record.public_send(key).nil? }
+  end
+
+  # A newer upload stops pending work on its predecessor. Its history
+  # stays intact, including any previous vectors.
+  def superseded_version?
+    return false unless record.is_a?(DocumentVersion)
+
+    !Document.uncached { Document.exists?(id: record.document_id, current_version_id: record.id) }
+  end
+
+  def opted_out?
+    return true if record.respond_to?(:create_embeddings) && !record.create_embeddings
+    return record.removed? if record.is_a?(DocumentationPage)
+
+    # A private comment can still be found by the recipient. Its files
+    # cannot, even while the attachment's own opt-in is still set.
+    record.is_a?(PostDocument) && !Post.uncached { Post.public_posts.exists?(id: record.post_id) }
+  end
+
   # An opt-out purge may have run while this job was mid-flight, and STEP 1 writes
   # fragments even for an AI-off organisation, so the race is no longer confined to the
   # embedding path. Re-reading the flag AFTER our writes closes it: whichever side acts
@@ -145,9 +167,12 @@ class EmbeddingProcessingService
   # The rescue is scoped to the #reload, the only legitimate RecordNotFound source here —
   # a broader catch would misread a foreign error as "record gone".
   #
-  # @return [Boolean] true when it purged and the caller must stop.
+  # @return [Boolean] true when the caller must stop.
   def purge_if_opted_out_or_gone?
-    if record.respond_to?(:create_embeddings) && !record.reload.create_embeddings
+    record.reload if record.respond_to?(:create_embeddings) || record.is_a?(DocumentationPage)
+    return true if superseded_version?
+
+    if opted_out?
       # Opt-out purge: fragments AND their sidecar rows together (embedding v2 PR 2),
       # else exactly the content_embeddings rows THIS run just wrote survive the fragment
       # purge — a direct break of the #247 "no retrievable trace" guarantee.
@@ -369,6 +394,20 @@ class EmbeddingProcessingService
     new_version_token
   end
 
+  # Reuse the catch-up rules for each transfer without loading the entire
+  # transcript or file again. A job may span several requests and the
+  # query cache must not preserve the first permission across them.
+  def transfer_allowed?
+    return true unless record.is_a?(ApplicationRecord)
+
+    entry = Embeddings::ContentTypes.entry_for(record.class.table_name)
+    return true unless entry
+
+    scope = record.class.where(id: record.id)
+    scope = scope.joins(entry.join) if entry.join
+    record.class.uncached { scope.where(entry.opt_in).exists? }
+  end
+
   # Embeds exactly the fragments of this version that have no vector yet. On a first run
   # that is all of them; on a retry after a rate limit it is only the remainder.
   def embed_fragments(version_token)
@@ -376,14 +415,30 @@ class EmbeddingProcessingService
     return if pending.empty?
 
     total_tokens = 0
-    pending.each do |fragment|
-      embedding, tokens = generate_embedding(fragment.plain_text_content)
-      total_tokens += tokens
-      attach_embedding(fragment, embedding)
+    sent = 0
+    begin
+      pending.each do |fragment|
+        break unless transfer_allowed?
+
+        embedding, tokens = generate_embedding(fragment.plain_text_content)
+        total_tokens += tokens
+        sent += 1
+        # A privacy change during the request may have removed the fragment.
+        # Meter the completed call, discard its result and stop the batch.
+        break unless transfer_allowed?
+
+        # If the destination changed in flight, leave the fragment pending
+        # rather than making an obsolete vector look current.
+        embed_provider.verify_embedding_access!
+        attach_embedding(fragment, embedding)
+      end
+      # ONE aggregated metering row per run (decision 1A): summed tokens over the fragments
+      # this run actually embedded, subject = the indexed record. Never raises.
+    ensure
+      # Revocation can stop a later fragment. Account for successful calls
+      # on their original access even when the remaining work has to wait.
+      record_run_usage(total_tokens, sent) if sent.positive?
     end
-    # ONE aggregated metering row per run (decision 1A): summed tokens over the fragments
-    # this run actually embedded, subject = the indexed record. Never raises.
-    record_run_usage(total_tokens, pending.size)
   end
 
   # Ordered because the CALLER picks a row out of it, not because the comparison needs it

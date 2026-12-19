@@ -28,9 +28,8 @@
 #  fk_rails_...  (organisation_id => organisations.id) ON DELETE => cascade
 #
 FactoryBot.define do
-  # A vector space an org holds (embedding v2 PR 6a). Defaults to the SYSTEM path
-  # (all credential columns nil = "resolve the system AiCredential"), because that is
-  # the common case; :byok gives it its own snapshot.
+  # An unbound, historical space by default. A usable space needs an
+  # authorised system reference or a matching own snapshot (:byok).
   factory :embedding_space do
     association :organisation
     embedding_provider { 'openai' }

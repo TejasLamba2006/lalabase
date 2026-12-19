@@ -231,6 +231,7 @@ module Lalabase
         # configured model is honoured when it inherits this method.
         model ||= default_embedding_model
         params = embedding_parameters(model: model, input: text)
+        verify_embedding_access!
         response = with_mapped_errors { client.embeddings(parameters: params) }
         result = {
           embedding: response.dig('data', 0, 'embedding'),
@@ -256,6 +257,7 @@ module Lalabase
 
         model ||= default_embedding_model
         params = embedding_parameters(model: model, input: texts)
+        verify_embedding_access!
         response = with_mapped_errors { client.embeddings(parameters: params) }
         data = response['data'] || []
         # API guarantees order matches input order — but be defensive and sort by index.

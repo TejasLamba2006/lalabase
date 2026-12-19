@@ -5,9 +5,8 @@ module Lalabase
     # Semantic search across CodeSymbol records of the active chat's project,
     # ranked by cosine distance over signature embeddings.
     #
-    # Drill-down companion to the M7 baseline retrieval: the baseline already
-    # surfaces top-10 symbols for the user's primary message, while this tool
-    # lets the LLM fetch additional or differently-phrased matches mid-answer.
+    # The assistant asks for symbols explicitly. Its optional project content
+    # search supplies no code, so a failed lookup must be visible to the caller.
     class SearchCodeSymbols < Base
       DEFAULT_LIMIT = 10
       MAX_LIMIT     = 25
@@ -90,14 +89,15 @@ module Lalabase
           fence_guarded: true,
           coverage: coverage
         )
-      # AiDisabledError and MissingCredentialError must be rescued BEFORE
-      # Provider::Error: both inherit from it, so swapping the order would mask
+      # Specific refusals must be rescued BEFORE Provider::Error, which would mask
       # them. Every case returns a FIXED message (no e.message): raw internal
       # exception text must not cross the MCP boundary to external clients. A
       # missing credential names credential and space ids or a package, a provider
-      # error wraps the HTTP client's message with its endpoint. They go to the log.
+      # error wraps the HTTP client's message with its endpoint.
       rescue Lalabase::Llm::AiDisabledError
         Result.refused('AI features are disabled for this organisation.', reason: :ai_disabled)
+      rescue Lalabase::Llm::QuotaExceededError
+        Result.refused('embedding unavailable: the AI quota is exhausted', reason: :ai_unavailable)
       rescue Lalabase::Llm::Factory::MissingCredentialError => e
         log_embedding_error(e)
         Result.refused('embedding unavailable: no usable embedding credential is configured', reason: :ai_unavailable)
@@ -107,7 +107,7 @@ module Lalabase
       end
 
       def self.log_embedding_error(error)
-        Rails.logger.warn("[#{name}] #{error.class}: #{error.message}")
+        Rails.logger.warn("[#{name}] #{Lalabase::Llm::Provider.error_kind(error)}")
       end
       private_class_method :log_embedding_error
 

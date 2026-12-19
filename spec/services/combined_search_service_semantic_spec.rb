@@ -15,7 +15,9 @@ require 'rails_helper'
 # mirror each fragment's vector into content_embeddings (mirror_embedding_to_sidecar)
 # — inline-only seeds would find nothing at all.
 RSpec.describe CombinedSearchService do
-  let(:organisation) { create(:organisation) }
+  let(:organisation) do
+    create(:organisation, embedding_provider: 'openai', embedding_access_token: 'sk-test-embedding-access')
+  end
   let(:project) { create(:project, organisation: organisation) }
 
   let(:standard_role) do

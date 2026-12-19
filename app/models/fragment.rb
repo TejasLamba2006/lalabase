@@ -116,7 +116,9 @@ class Fragment < ApplicationRecord
     'Ticket' => "(fragments.fragmentable_type = 'Ticket' AND tickets.project_id IN (:%<bind>s))",
     'Post' => "(fragments.fragmentable_type = 'Post' AND post_tickets.project_id IN (:%<bind>s) " \
               'AND posts.is_private = false)',
-    'DocumentVersion' => "(fragments.fragmentable_type = 'DocumentVersion' AND documents.project_id IN (:%<bind>s))",
+    # A citation opens the current version. Keep older fragments out of its results.
+    'DocumentVersion' => "(fragments.fragmentable_type = 'DocumentVersion' AND documents.project_id IN (:%<bind>s) " \
+                         'AND documents.current_version_id = document_versions.id)',
     'DocumentationPage' => "(fragments.fragmentable_type = 'DocumentationPage' " \
                            'AND documentation_sets.project_id IN (:%<bind>s) ' \
                            'AND documentation_pages.removed_at IS NULL)',

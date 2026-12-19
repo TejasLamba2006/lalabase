@@ -514,6 +514,8 @@ de:
               package_not_published: "Das gewählte KI-Paket ist nicht veröffentlicht und kann nicht gewählt werden."
               package_not_curated: "„Eigene Konfiguration“ wird nicht als Paket gewählt — dafür das aktuelle Paket abwählen."
               unknown_tier: "%{key} ist keine gültige Leistungsstufe."
+              stale_selection: "Die KI-Einstellungen haben sich geändert. Bitte prüfe die Auswahl erneut."
+              conflicting_deployment: "Die Suchmodelle lassen sich nicht eindeutig unterscheiden. Bitte wähle ein anderes Paket."
               missing_tier: "Bitte wähle eine Leistungsstufe für das Paket."
               tier_not_offered: "Dieses Paket bietet die Stufe %{key} nicht an."
               # Kein Datenfehler des Pakets, sondern ein Betreiber-Eingriff DANACH:

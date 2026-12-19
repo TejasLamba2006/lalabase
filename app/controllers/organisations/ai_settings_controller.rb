@@ -31,7 +31,7 @@ module Organisations
     ACTIVITY_ACTIVATED = 'ai_activated'
     ACTIVITY_DEACTIVATED = 'ai_deactivated'
 
-    # [has a vector-space pointer?, quota exhausted?] => the ONE sentence the P4b
+    # [has an authorised reader?, quota exhausted?] => the ONE sentence the P4b
     # dialog says about search in that state. See #search_outcome for why this is
     # data rather than two branches in two different blocks.
     SEARCH_OUTCOMES = {
@@ -186,7 +186,7 @@ module Organisations
 
       result = Actors::SelectAiPackage.call(
         organisation: @organisation,
-        params: { ai_package_id: id,
+        params: { ai_package_id: id, selection_token: params[:selection_token],
                   ai_package_tier_key: params[:ai_package_tier_key].presence },
         current_user: current_user
       )
@@ -218,10 +218,6 @@ module Organisations
         redirect_to organisation_ai_settings_path(@organisation, package_mode: mode_for(result.resource)),
                     notice: package_selection_notice(package_changed)
       else
-        # The Actor's ActorError texts are the customer-facing explanation
-        # (including the "switch is blocked until the guided migration" one) —
-        # rendering them verbatim keeps ONE wording for both doors, the greyed-out
-        # card and the direct POST.
         # The REQUEST's pane here, not the record's: nothing was written, so the customer
         # should be looking at what they were looking at. A refused switch that also
         # closed the pane would answer one rejection with two surprises.
@@ -276,14 +272,17 @@ module Organisations
                            alert: t('views.organisations.ai_settings.packages.switch.tier_unusable'))
       end
 
-      # Nothing to consent to when the lane does not move — the switch is a plain
-      # write then, and the settings page is where it belongs. Said out loud rather
-      # than bounced silently: a customer who saved this URL, or whose catalogue
-      # went stale between render and click, otherwise lands back on the settings
-      # page with no idea why.
-      unless switch_moves_lane?
+      # An absent destination has no migration cost, but does change what
+      # search can do. A saved confirmation link must still explain that.
+      @target_search_failure = ::Lalabase::Llm::Factory.embedding_failure(@organisation, package: @target_package)
+      unless @target_search_failure || switch_moves_lane?
         return redirect_to(organisation_ai_settings_path(@organisation),
                            notice: t('views.organisations.ai_settings.packages.switch.same_lane'))
+      end
+
+      if Actors::SelectAiPackage.conflicting_deployment?(@organisation, package: @target_package)
+        return redirect_to(organisation_ai_settings_path(@organisation),
+                           alert: t("#{Actors::SelectAiPackage::ERROR_SCOPE}.conflicting_deployment"))
       end
 
       load_switch_consequences
@@ -474,8 +473,7 @@ module Organisations
 
     # Does this target actually move the search lane? The SAME helper the cards,
     # the "Eigene Konfiguration" card and Actors::SelectAiPackage ask — one rule,
-    # four callers. A same-lane pick has no consequences to confirm: nothing is
-    # re-embedded, nothing is charged, and the card offers a direct button for it.
+    # four callers. Only a usable, changed target can require a rebuild.
     def switch_moves_lane?
       ::Lalabase::Llm::Factory.embedding_switch?(@organisation, package: @target_package)
     end
@@ -507,7 +505,7 @@ module Organisations
       @current_retention = @current_package&.derived_retention
       @target_retention = @target_package&.derived_retention
       @training_change = training_change
-      return unless @organisation.ai_enabled?
+      return if @target_search_failure || !@organisation.ai_enabled?
 
       @estimate = ::Embeddings::SwitchEstimate.call(organisation: @organisation)
       load_quota_consequences
@@ -517,37 +515,23 @@ module Organisations
       # disclosure describes an organisation, and there is no org yet that sits
       # on the target.
       @disclosure = ::Lalabase::Llm::Factory.routing_disclosure(@organisation)
-      @target_search_label = target_search_label
       # LAST of the four, because it needs the quota answer above.
       @search_outcome = search_outcome
     end
 
-    # What the page says about search, derived ONCE from BOTH facts that decide it.
-    #
-    # It used to be two independent statements: the quota box carried its own "bis
-    # dahin durchsucht die Suche unverändert den bisherigen Index" while the search
-    # box branched on the pointer alone. They disagreed in two of these four
-    # combinations, and the worst of them promised continuity to an organisation
-    # whose search would be empty — and empty until the month rolled over. Enforcing
-    # one rule by hand in two places is what produced that, so it is expressed once,
-    # as data (#437 review, fourth round).
-    #
-    # Both axes are real and independent:
-    #   * POINTER — without active_embedding_space_id,
-    #     Factory.embedding_space_for(:active) falls back to the CONFIGURED triple,
-    #     so reads jump onto the new, empty space as soon as the write lands (a HARD
-    #     switch). Reachable: the column is nullable and #431's ActivationBackfill is
-    #     fail-soft.
-    #   * QUOTA — an exhausted budget does not stop the write, it postpones the
-    #     REBUILD to next month (P4d's watcher resumes it), which moves the "until
-    #     then" of every one of these sentences.
-    #
-    # fetch, not [], so a third state added to either axis fails loudly here instead
-    # of rendering a nil key.
+    # A pointer alone cannot keep search running during a rebuild. The old
+    # access must still be usable and authorised for queries.
     def search_outcome
-      SEARCH_OUTCOMES.fetch(
-        [@organisation.active_embedding_space_id.present?, @quota_exhausted.present?]
-      )
+      pointer = @organisation.active_embedding_space_id.present?
+      serving = pointer && @disclosure.embedding_provider_label.present?
+      # Re-selecting the exact access behind an untouched pointer can make
+      # matching entries available again as soon as the choice is confirmed.
+      if pointer && !serving && !@quota_exhausted &&
+         ::Lalabase::Llm::Factory.embedding_failure(@organisation, space: :active, package: @target_package).nil?
+        return :search_return
+      end
+
+      SEARCH_OUTCOMES.fetch([serving, @quota_exhausted.present?])
     end
 
     # Whether this switch is measured against the quota AT ALL — and only then what
@@ -560,11 +544,10 @@ module Organisations
     # rebuild starts next month" for a run that starts immediately, and green
     # reassuring about credits nobody books (#437 review, blocker 1).
     #
-    # Same predicate and same shape as Embeddings::SwitchWatcherJob#resume_build, so
-    # the page and the machinery cannot disagree about who is metered. The provider
-    # comes from the DERIVED target triple rather than the package's column — the
-    # constant-model trap makes those two different answers, which is why
-    # #embedding_triple_for exists (it also answers the `package: nil` way back).
+    # Same credential as Embeddings::SwitchWatcherJob#attempt_flip asks before a
+    # build (Factory.embedding_billing_credential), so the page and the machinery
+    # cannot disagree about who is metered. `package: nil` answers the way back to
+    # an own access, which bills nothing.
     def load_quota_consequences
       credential = target_billing_credential
       @quota_relevant = credential&.included_in_quota? || false
@@ -610,22 +593,6 @@ module Organisations
     # than CLAUDE.md's third, because the first copy already got it wrong once.
     def target_billing_credential
       ::Lalabase::Llm::Factory.embedding_billing_credential(@organisation, package: @target_package)
-    end
-
-    # Who will receive the search input afterwards. A package answers with its own
-    # embedding credential — the same row Factory#routing_disclosure would label
-    # once the org sits on it, and the same string the package card already shows,
-    # so "today → afterwards" is one vocabulary rather than two.
-    #
-    # The way back to "Eigene Konfiguration" gets a NAME, not a label: what serves
-    # then is whatever the org configures in the provider form below the
-    # catalogue, and that is a setting the customer owns — resolving it here would
-    # state a recipient that the very next save can change.
-    def target_search_label
-      return t('views.organisations.ai_settings.packages.switch.recipient_custom') if @target_package.nil?
-
-      ::Lalabase::Llm::Factory.credential_recipient_label(@target_package.embedding_credential) ||
-        t('views.organisations.ai_settings.packages.card.tier_provider_missing')
     end
 
     # How the legal statement moves, as one of five cases.
@@ -710,6 +677,7 @@ module Organisations
     # Everything the §7 card catalogue needs. Called from BOTH render paths of
     # this page (#show and #update's 422).
     def load_package_catalogue
+      @organisation.embedding_spaces.load
       @package_catalogue = AiPackage.published.ordered.with_customer_claims.to_a
       package = resolve_current_package
       @current_package = package if package&.curated?

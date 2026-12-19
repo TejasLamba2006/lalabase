@@ -23,6 +23,7 @@ module EmbeddingsRakeHelpers
   def alignment_lines(result)
     lines =
       case result.status
+      when :full_text then ['Verdict: FULL-TEXT — own chat is configured without semantic search. No reindex needed.']
       when :unresolved then unresolved_lines(result)
       when :aligned then aligned_lines(result)
       else misaligned_lines(result)
@@ -62,7 +63,8 @@ module EmbeddingsRakeHelpers
   #     space unresolvable — the wall switch_repair_line already refuses to send an
   #     operator into. That org is reported as BROKEN on its own line anyway.
   def pointer_note(result)
-    return [] if result.pointer_resolved? || !result.ai_enabled || !result.resolved?
+    return [] if result.pointer_resolved? || !result.ai_enabled || result.full_text_only
+    return [] if result.pointer_state == :missing && !result.resolved?
 
     org = result.organisation.id
     case result.pointer_state
@@ -71,9 +73,9 @@ module EmbeddingsRakeHelpers
        'the configured triple. That works today, but a package change would switch reads HARD ' \
        "instead of staged. Repair: rake \"embeddings:backfill_spaces[#{org}]\"."]
     when :dangling
-      ["WARNING: organisation #{org} points at embedding space " \
+      ["ERROR: organisation #{org} points at embedding space " \
        "#{result.organisation.active_embedding_space_id}, which is not one of ITS spaces — " \
-       'serving silently falls back to the configured triple. This is a DATA FAULT, not a ' \
+       'semantic search is blocked. This is a DATA FAULT, not a ' \
        'missing backfill (deleting a space nullifies the column instead): find out what wrote ' \
        'a foreign id before repointing.']
     else
@@ -330,7 +332,7 @@ module EmbeddingsRakeHelpers
     active = ActsAsTenant.with_tenant(organisation) do
       organisation.active_embedding_space_id && EmbeddingSpace.find_by(id: organisation.active_embedding_space_id)
     end
-    lines = ["Active space: #{active ? "#{active.label} (id #{active.id})" : 'NONE — serving falls back to the configured space'}"]
+    lines = ["Stored active space: #{active ? "#{active.label} (id #{active.id})" : 'NONE'}"]
     lines + configured_space_lines(organisation, active)
   end
 
@@ -338,6 +340,8 @@ module EmbeddingsRakeHelpers
     configured = ::Lalabase::Llm::Factory.embedding_space_for(organisation, space: :configured)
     label = "#{configured[:embedding_provider]}/#{configured[:embedding_model]}/#{configured[:embedding_dims]}"
     return ["Configured space: #{label} (= active)"] if active && active.triple == configured
+
+    return ["Configured space: #{label} — no confirmed switch pending."] unless ::Lalabase::Llm::Factory.embedding_switch_pending?(organisation)
 
     row = ActsAsTenant.with_tenant(organisation) { EmbeddingSpace.find_by(organisation_id: organisation.id, **configured) }
     gap = row ? missing_summary(organisation, row) : nil
@@ -409,21 +413,22 @@ namespace :embeddings do
        'are effectively on, and point them at it. Idempotent; never overwrites a pointer.'
   task :backfill_spaces, [:organisation_id] => :environment do |_task, args|
     EmbeddingsRakeHelpers.each_target_org(args[:organisation_id]) do |organisation|
-      if organisation.active_embedding_space_id.present?
+      begin
+        space = organisation.with_lock do
+          next if organisation.active_embedding_space_id.present?
+
+          target = Embeddings::EnsureSpace.call(organisation:)
+          organisation.update_column(:active_embedding_space_id, target.id)
+          target
+        end
+      rescue StandardError => e
+        puts "org #{organisation.id}: SKIPPED — space not resolvable (#{e.class})"
+        next
+      end
+      unless space
         puts "org #{organisation.id}: pointer already set — skipped."
         next
       end
-
-      begin
-        space = Embeddings::EnsureSpace.call(organisation: organisation)
-      rescue StandardError => e
-        # A whole-fleet sweep must not die on org 3 of 200 — an org without any
-        # resolvable embedding credential simply has no space to record.
-        puts "org #{organisation.id}: SKIPPED — space not resolvable (#{e.class}: #{e.message})"
-        next
-      end
-
-      organisation.update_column(:active_embedding_space_id, space.id)
       puts "org #{organisation.id} (#{organisation.name}): active space = #{space.label}"
       # HONEST about what this does NOT do: it freezes the CURRENT state. For an org
       # whose stored rows sit in a different space than the read path resolves, the
@@ -470,23 +475,16 @@ namespace :embeddings do
       # retired space first would serve zero rows org-wide until reactivation finished —
       # in exactly the situation a roll-back exists for.
       puts "Rolling organisation #{organisation.id} (#{organisation.name}) back to #{space.label}."
-      puts "  1/3 Reactivating: #{Embeddings::SpaceIndexFlag.call(space: space, indexed: true)} " \
-           'row(s) back in the ANN index.'
-
-      # target_space: pins BOTH the provider (built from this space's own credential
-      # snapshot — B2, no re-entry of old BYOK credentials) and the triple the rows are
-      # stamped with. delta: catches records created or edited since this space was
-      # last active; unchanged records cost nothing.
-      puts '  2/3 Delta-reindexing drift since this space was last active…'
+      puts '  1/2 Checking access, reusing unchanged vectors and reindexing the delta…'
       Embeddings::OrganisationReindexer
-        .call(organisation: organisation, metered: false, delta: true, target_space: space)
+        .call(organisation: organisation, metered: false, delta: true, target_space: space, rollback: true)
         .each do |model, result|
           puts "      #{model}: re-embedded #{result.reindexed} " \
                "(of which drift #{result.stale_reembedded}), total #{result.total}"
         end
 
       result = Actors::FlipEmbeddingModel.call(organisation: organisation, target_space: space,
-                                               current_user: nil)
+                                               current_user: nil, rollback: true)
       # The three steps are NOT one transaction, and step 2 takes as long as the corpus
       # needs: on an active organisation, content created DURING it lands only in the
       # configured space and makes the target incomplete again. Refusing here leaves the
@@ -500,32 +498,15 @@ namespace :embeddings do
               '  catch up on whatever was created in the meantime.'
       end
 
-      puts "  3/3 Flipped back to #{space.label}."
+      puts "  2/2 Flipped back to #{space.label}."
       puts "  Verify: rake \"embeddings:check_alignment[#{organisation.id}]\""
-      puts '  NOTE: the org CONFIGURATION still points at the space you rolled away from — ' \
-           'new content keeps landing there until you change it back.'
+      puts '  This does not grant new access. Search requires an existing authorisation or a matching selection.'
     end
   end
 
-  desc 'Roll the system embedding default (ada-002 → text-embedding-3-small) across all ' \
-       'system-default orgs and re-embed their corpora (BYOK/divergent orgs untouched)'
+  desc 'Retired system default migration. Reports the number of skipped organisations.'
   task migrate_default_model: :environment do
-    puts 'Migrating system-default organisations to text-embedding-3-small…'
-
-    summary = Embeddings::DefaultModelMigrator.new.call
-
-    summary.results.each do |org_result|
-      model_change = org_result.normalised ? 'ada-002 → nil (follow default)' : 'model unchanged'
-      reindex_note =
-        if org_result.reindex
-          org_result.reindex.map { |model, res| "#{model}=#{res.reindexed}/#{res.total}" }.join(' ')
-        else
-          'reindex skipped'
-        end
-      puts "  org #{org_result.organisation_id}: #{model_change}; reindexed #{reindex_note}"
-    end
-
-    puts "Done. Migrated #{summary.migrated} org(s); skipped #{summary.skipped} (BYOK/divergent)."
+    puts "No implicit embedding default. No changes made. Skipped #{Organisation.count} organisation(s)."
   end
 
   desc 'Reclaim orphaned embedding rows (owner gone) AND vector spaces beyond the org ' \
@@ -627,7 +608,7 @@ namespace :embeddings do
       # per-org line must never disagree about who is affected, and the surest way to
       # keep two checks in step is to have only one. Building the strings twice costs
       # nothing here.
-      pointer_gaps << organisation.id if EmbeddingsRakeHelpers.pointer_note(result).any?
+      pointer_gaps << organisation.id if result.pointer_state == :missing && EmbeddingsRakeHelpers.pointer_note(result).any?
     end
 
     # Two kinds of non-fatal finding, and lumping them together would send operators to

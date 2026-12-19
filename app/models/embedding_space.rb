@@ -10,16 +10,10 @@
 # query embedding (B1) and for a roll-back delta reindex. A roll-back is an incident
 # situation — the worst possible moment to re-enter access tokens.
 #
-# All three credential columns NULL means "resolve the system AiCredential", NOT "no
-# credentials": copying the system credential in would freeze a rotating secret.
-#
-# WHICH system credential that is, is what ai_credential_id says (P0,
-# doc/ki_pakete_plan.md §7b.2). NULL = resolve the provider's default by name (legacy
-# rows and rows that never got a pin); SET = exactly this credential, and a pin that is
-# gone or disabled is a LOUD error rather than a silent fall-back to the default — with
-# two system credentials of one provider (Mistral FR / IONOS DE) that fall-back would
-# serve this space the other one's key. The FK's ON DELETE nullify is the deliberate
-# degradation: deleting a credential drops the pin back to name resolution.
+# A system room references one concrete credential. A missing reference,
+# including one cleared by ON DELETE SET NULL, cannot select a replacement.
+# Own rooms have a token snapshot instead. Neither snapshot nor reference
+# alone authorises a transfer.
 #
 # The pointer organisations.active_embedding_space_id selects which of an org's spaces
 # SERVES; Actors::FlipEmbeddingModel is the only writer of that pointer.
@@ -64,9 +58,8 @@ class EmbeddingSpace < ApplicationRecord
   reencrypts_tokens :access_token
 
   validates :embedding_provider, :embedding_model, presence: true
-  # Hard inclusion, deliberately WITHOUT the allow_nil that Organisation#embedding_dims
-  # carries: that column means "unconfigured → system default", while a row here
-  # describes an ALREADY RESOLVED space, and a space without a dimension does not exist.
+  # An own access may leave the dimension to its adapter. A stored
+  # space always records the dimension that was actually resolved.
   validates :embedding_dims, inclusion: { in: ::Organisation::SUPPORTED_DIMS,
                                           message: :supported_dimension }
 

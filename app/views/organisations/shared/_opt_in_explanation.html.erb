@@ -21,25 +21,7 @@
                       target: '_blank', rel: 'noopener',
                       class: "underline decoration-2 underline-offset-2 #{link_class}" %>
 </p>
-<% recipients = ai_activation_recipients(@organisation) %>
-<% if recipients.any? %>
-  <p class="mt-2 text-sm font-bold <%= text_class %>">
-    <%= t('views.organisations.ai_overview.activation.recipients') %>
-  </p>
-  <ul class="list-disc break-words pl-5 text-sm <%= text_class %>">
-    <% recipients.each do |recipient, tasks| %>
-      <li>
-        <%= tasks %>
-        <span aria-hidden="true">·</span>
-        <%= recipient %>
-      </li>
-    <% end %>
-  </ul>
-<% else %>
-  <p class="mt-2 text-sm <%= text_class %>">
-    <%= t('views.organisations.ai_overview.activation.no_recipient') %>
-  </p>
-<% end %>
+<%= render 'organisations/shared/ai_recipients', organisation: @organisation %>
 <%# S3 KI-Kontingent (DSGVO §4.3): purpose of the per-user usage attribution. %>
 <p class="mt-2 text-sm <%= text_class %>">
   <%= t('views.organisations.ai_overview.activation.usage_note') %>

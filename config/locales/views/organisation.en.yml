@@ -453,7 +453,15 @@ en:
           cancel: Cancel
           save: Save settings
       ai_settings:
+        search:
+          not_configured: Semantic search is not set up
+          unavailable: Semantic search is unavailable
+          full_text: Full-text search remains available. Chat receives no semantic search results.
+          packages: View packages with semantic search
+          location: Processing location %{region}
+          location_unknown: Processing location unknown
         show:
+          chat_unavailable: Chat requires a working connection and a selected model.
           # What is NO LONGER here: the strings of the old provider form (system vs. own
           # credentials, the API key field, the security notice, "Own configuration" …).
           # S7 moved that form onto its own page, where it got fresh keys under
@@ -481,8 +489,8 @@ en:
           # doc/ki_zugang_umbau_plan.md D7, state Z3: neither a package nor own
           # credentials. This line used to read "Current: own configuration" — a decision
           # nobody had made. It states what is true and names both ways instead.
-          none_configured_title: No AI access set up yet
-          none_configured_hint: Pick a system package or store your own credentials. Until then neither way is available.
+          none_configured_title: No chat access set up yet
+          none_configured_hint: Pick a system package or store your own credentials for chat.
           # doc/ki_zugang_umbau_plan.md D6: the either/or as two tiles. `active_chip`
           # says which way is IN FORCE; which way is currently OPEN is said by the
           # selection frame. Two statements, two carriers: otherwise looking at the
@@ -631,7 +639,7 @@ en:
             # D7: absence, stated. There was nothing here before, in the very state
             # that needs explaining most. `not_ready_hint` is added on top when this way
             # is IN FORCE and still has nothing behind it.
-            not_configured: No credentials stored yet.
+            not_configured: No chat credentials stored yet.
             not_ready_hint: "Chat requires your own access with a model or a package."
             after_without_chat: "If you deselect the package, chat will be unavailable until you set up your own access with a model or select another package."
             after_with_chat: "If you deselect the package, chat will use your own access at %{recipient}."
@@ -679,12 +687,13 @@ en:
             quota_exhausted_body: The switch is saved, but the rebuild only starts once quota is available again next month.
             search_heading: Search during the migration
             search_body: Your content is being prepared for search again in the background. Until that finishes, search keeps returning results from the existing index. Depending on the provider and the amount of data this takes minutes to hours.
-            search_body_hard: Your content is being prepared for search again in the background. This organisation has no existing search index to fall back on in the meantime, so search, and chat answers that draw on your content, will return nothing until it finishes. Depending on the provider and the amount of data this takes minutes to hours.
+            search_return: Once you confirm, search can use the existing index again. Missing entries will be added in the background.
+            search_body_hard: Full-text search remains available while the new index is being built. Chat will have no semantic results from the previous index.
             search_body_paused: Your content will be prepared for search again once quota is available next month. Until then, search keeps returning results from the existing index.
-            search_body_hard_paused: Your content will be prepared for search again once quota is available next month. This organisation has no existing search index, so search, and chat answers that draw on your content, will return nothing until then.
-            search_recipients: "Search queries and search entries go to %{today} today and to %{after} after the migration."
-            search_gap: Content created during the migration only becomes findable once the migration has finished.
-            recipient_custom: this organisation's own provider configuration
+            search_body_hard_paused: Indexing starts when quota is available next month. Until then, full-text search remains available. Chat will have no semantic search results.
+            search_recipients: Search queries currently go to %{today}. During the switch, %{after} processes content for the new index. Once the switch is complete, queries also go to %{after}.
+            search_gap: Full-text search can find new content during the switch. Semantic search results may still be incomplete.
+            search_after: Semantic search will be configured to use %{after}.
             ai_disabled_note: This organisation's AI features are not activated. No content is therefore transmitted to any provider, no search index is rebuilt and no credits are spent. The switch merely records which package applies once you activate the AI features.
             confirm_button: Start switch
       ai_sync_statuses:
@@ -703,7 +712,9 @@ en:
           total_fragments: Total Fragments
           fragments_with_embeddings: Fragments with Embeddings
           projects: Projects
-          content_count: "%{count} items"
+          content_count:
+            one: "%{count} item"
+            other: "%{count} items"
           processed: Processed
           types:
             notes: Notes
@@ -716,7 +727,7 @@ en:
             ticket_documents: Ticket attachments
             post_documents: Comment attachments
           total: Total
-          enabled: Enabled
+          enabled: Selected for indexing
           fragments: Fragments
           no_projects: No projects found.
           fragment_statistics: Fragment Statistics

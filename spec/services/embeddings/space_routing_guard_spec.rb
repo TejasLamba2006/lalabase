@@ -45,6 +45,24 @@ RSpec.describe 'space routing per seam' do
   # once for the re-ranking vectors. Both must be :active, or a similarity is computed
   # between vectors from incompatible spaces: a number without meaning, not an error.
   describe 'PowerSearchService#sidecar_vectors_for' do
+    let(:active_space) { super().merge(embedding_provider: 'openai_compatible') }
+
+    before do
+      organisation.update!(**active_space, embedding_api_base: 'https://vectors.example.com/v1',
+                                           embedding_access_token: 'sk-test-embedding-access')
+      reader = create(:embedding_space, organisation: organisation, **active_space, api_base: organisation.embedding_api_base,
+                                        access_token: organisation.embedding_access_token)
+      organisation.update!(active_embedding_space: reader)
+      package = create(:ai_package, embedding_model: 'text-embedding-3-small', embedding_dims: 1536)
+      fields = Lalabase::Llm::Factory.embedding_transition_parameters(organisation, package:)
+      organisation.update!(ai_package: package)
+      Activity.create!(organisation: organisation, actor: create(:user), trackable: organisation,
+                       action: AiProtocolActions::PACKAGE_SELECTED, skip_notifications: true,
+                       parameters: fields.merge('to_package_id' => package.id, 'embedding_lane_moved' => true))
+    end
+
+    let(:configured_space) { super().merge(embedding_model: 'text-embedding-3-small') }
+
     it 'reads vectors from the ACTIVE space' do
       fragment = create(:fragment, :for_ticket, organisation: organisation)
       sidecar_row(fragment, active_space)
@@ -62,7 +80,7 @@ RSpec.describe 'space routing per seam' do
     end
 
     def described_service(fragment)
-      PowerSearchService.new('query', organisation).send(:sidecar_vectors_for, [fragment])
+      PowerSearchService.new('query', organisation).send(:sidecar_vectors_for, [fragment], Array.new(1536, 0.1))
     end
   end
 
@@ -105,7 +123,7 @@ RSpec.describe 'space routing per seam' do
   # never happens and nothing raises.
   describe 'Embeddings::EnsureSpace' do
     it 'records the CONFIGURED triple, not the active one' do
-      create(:ai_credential, :active, :embedding_only, provider: 'openai', access_token: 'sk-sys')
+      organisation.update!(embedding_provider: 'openai', embedding_access_token: 'sk-test-embedding-key-1234567', embedding_model: 'configured-model')
 
       space = Embeddings::EnsureSpace.call(organisation: organisation)
 

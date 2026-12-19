@@ -92,13 +92,14 @@
           <%= t('views.organisations.ai_settings.packages.card.switch_button') %>
         <% end %>
       <% else %>
+        <%= render 'organisations/ai_settings/search_after_selection', package: nil %>
         <%# Same Actor, blank id — deselecting is one write, not a second code path. %>
         <%= render Neo::Buttons::ButtonComponent.new(
           variant: :secondary,
           size: :medium,
           form: { action: select_package_organisation_ai_settings_path(@organisation),
                   method: :post,
-                  params: { ai_package_id: '' } }
+                  params: Actors::SelectAiPackage.selection_params(@organisation, package: nil) }
         ) do %>
           <%= t('views.organisations.ai_settings.packages.custom.select_button') %>
         <% end %>

@@ -25,8 +25,8 @@ module Neo
 
       # Embeddings route INDEPENDENTLY of chat (own BYOK lane in the factory).
       # When they go to a DIFFERENT provider than chat, the notice must name it
-      # too — an Anthropic-chat org with default OpenAI embeddings sends input
-      # to both, and naming only one would understate the recipients. Compared
+      # too. An organisation may choose Anthropic for chat and OpenAI for
+      # search, or leave search unconfigured and use chat alone. Compared
       # by LABEL, not provider name: since P0 two different EU companies can
       # share the provider 'openai_compatible' (§3.4), and a name comparison
       # would hide the second recipient exactly there.

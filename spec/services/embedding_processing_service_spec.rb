@@ -19,7 +19,7 @@ RSpec.describe EmbeddingProcessingService do
   # stub that seam so both #generate_embedding and the provenance stamp in
   # #create_fragment (which reads provider_name/default_embedding_model) work.
   let(:embed_provider) do
-    instance_double(Lalabase::Llm::OpenAiProvider, billing_credential: nil,
+    instance_double(Lalabase::Llm::OpenAiProvider, billing_credential: nil, verify_embedding_access!: nil,
                                                    embed_with_usage: { embedding: fake_embedding, total_tokens: 10 },
                                                    provider_name: 'openai',
                                                    default_embedding_model: 'text-embedding-3-small',

@@ -48,6 +48,8 @@ class RepoReindexJob < ApplicationJob
     ActsAsTenant.with_tenant(project_repository.organisation) do
       repo  = ProjectRepository.find(project_repository.id)
       index = repo.project_index
+      check_access = embedding_access_check(repo, index, trigger:, incremental: true, triggered_by_user_id:)
+      return unless check_access.call
 
       # A push carries the commit SHA in its payload; a manual "reindex now" does
       # not, so resolve the branch head via the API. On failure resolve_head_sha
@@ -56,6 +58,7 @@ class RepoReindexJob < ApplicationJob
       if after_sha.blank?
         after_sha = resolve_head_sha(repo, index, triggered_by_user_id)
         return if after_sha.nil?
+        return unless check_access.call
       end
 
       # Anomalous after_sha (not a hex object name) → safe full re-index instead of
@@ -67,6 +70,7 @@ class RepoReindexJob < ApplicationJob
       return full_reindex(repo, trigger) if index.nil? || index.last_indexed_commit.blank?
 
       changed = fetch_changed_files(repo, index.last_indexed_commit, after_sha)
+      return unless check_access.call
       return full_reindex(repo, trigger) if changed.nil?
 
       # Nothing changed between base and head → just advance the baseline. A manual
@@ -74,12 +78,15 @@ class RepoReindexJob < ApplicationJob
       # history even when there was nothing to do; a push stays silent (a no-op
       # push would only be noise).
       if changed.empty?
+        # A previous attempt can have stopped before touching any layer.
+        # An empty diff cannot repair an incomplete layer.
+        index.assign_attributes(status: 'ready', error_message: nil) if index.status == 'failed' && [index.layer_1_status, index.layer_3_status, index.layer_4_status].all?('ready')
         index.update!(last_indexed_commit: after_sha)
         record_noop_run(repo, after_sha, triggered_by_user_id) if trigger == 'manual'
         return
       end
 
-      reindex(repo, index, after_sha, changed, trigger, triggered_by_user_id)
+      reindex(repo, index, after_sha, changed, trigger, triggered_by_user_id, &check_access)
     end
   end
 
@@ -150,7 +157,7 @@ class RepoReindexJob < ApplicationJob
   # rubocop:disable Metrics/ParameterLists -- one indexing run has this many
   # independent inputs; a params object would only obscure them (same call
   # convention as JobSupport#record_index_run).
-  def reindex(repo, index, after_sha, changed, trigger, triggered_by_user_id)
+  def reindex(repo, index, after_sha, changed, trigger, triggered_by_user_id, &check_access)
     started_at = Time.current
     index.update!(status: 'stale', layer_1_status: 'indexing', error_message: nil)
 
@@ -178,6 +185,7 @@ class RepoReindexJob < ApplicationJob
       new_symbols = changed.reject { |c| c[:status] == 'removed' }
                            .flat_map { |c| walker.symbols_for(c[:filename]) }
       added_count = new_symbols.size
+      return false unless check_access.call
 
       # Atomic per-repo swap: purge the touched paths' old symbols and insert the
       # freshly extracted ones together, so a mid-flight embed failure rolls back

@@ -13,9 +13,9 @@ module Meetings
   #
   # Run semantics (Eng-Review 2A): the LLM call, the parse AND the matching all run
   # OUTSIDE the transaction (never hold one open across N embedding API calls); only
-  # the final "delete open, insert new" is transactional. A failed run (quota, net,
-  # bad JSON) leaves the existing open suggestions untouched and records only the
-  # error status on the meeting — accepted/dismissed rows always stay as history.
+  # the final "delete open, insert new" is transactional. Failed matching is
+  # recorded per suggestion. A failed chat, parse or save keeps existing rows
+  # untouched. Accepted/dismissed rows always stay as history.
   class TicketSuggestionService < BaseLlmService
     # NO model constant on purpose (doc/ki_provider_reichweite_plan.md, E2): the
     # factory supplies the model selected on the own access or package tier.
@@ -38,14 +38,15 @@ module Meetings
     SIMILARITY_THRESHOLD = 0.81
     CANDIDATE_POOL = 10
 
-    def self.call(meeting:, run: nil)
-      new(meeting: meeting, run: run).process
+    def self.call(meeting:, run: nil, legacy_job_id: nil)
+      new(meeting: meeting, run: run, legacy_job_id: legacy_job_id).process
     end
 
-    def initialize(meeting:, run: nil)
+    def initialize(meeting:, run: nil, legacy_job_id: nil)
       super()
       @meeting = meeting
       @run = run
+      @legacy_job_id = legacy_job_id
       @result_truncated = false
     end
 
@@ -179,7 +180,7 @@ module Meetings
       # Matching runs OUTSIDE the transaction (2A) — N embedding API calls must never
       # sit inside an open DB transaction.
       @result_truncated = result_truncated?(result[:content])
-      matched = suggestions.map { |s| s.merge(similar_ticket_id: similar_ticket_id_for(s)) }
+      matched = suggestions.map { |suggestion| suggestion.merge(check_similarity(suggestion)) }
       persist_run(matched)
     end
 
@@ -195,18 +196,31 @@ module Meetings
           return unless @run.running?
           return record_error(unavailable_run_message) unless authorized_run?
         end
+        result_run = @run || legacy_result_run
         @meeting.meeting_ticket_suggestions.open.delete_all
-        rows = suggestions.map do |suggestion|
-          @meeting.meeting_ticket_suggestions.create!(
-            organisation: @meeting.organisation, meeting_ticket_suggestion_run: @run,
+        results = suggestions.map do |suggestion|
+          row = @meeting.meeting_ticket_suggestions.create!(
+            organisation: @meeting.organisation, meeting_ticket_suggestion_run: result_run,
             title: suggestion[:title], description: suggestion[:description],
             similar_ticket_id: suggestion[:similar_ticket_id]
           )
+          row.attributes.slice('id', 'title', 'description').merge('similarity_check' => suggestion.fetch(:similarity_check))
         end
-        @run&.update!(status: :succeeded, results: rows.map { |row| row.attributes.slice('id', 'title', 'description') },
-                      result_truncated: @result_truncated, error: '')
+        result_run&.update!(status: :succeeded, results: results, result_truncated: @result_truncated, error: '')
         @meeting.update!(suggestions_creation_flag: false, suggestions_creation_error: '')
       end
+    end
+
+    # Jobs queued before runs existed have no snapshot for their check results.
+    # Create one only at publication, under the same lock as the replacement.
+    def legacy_result_run
+      return unless @legacy_job_id
+
+      MeetingTicketSuggestionRun.create!(
+        meeting: @meeting, organisation: @meeting.organisation, project_id: @meeting.project_id,
+        meeting_title: @meeting.title, project_title: @meeting.project.name,
+        job_id: @legacy_job_id, status: :succeeded
+      )
     end
 
     def authorized_run?
@@ -261,15 +275,17 @@ module Meetings
     # PR 4b), then keep the best only if its COSINE similarity clears the threshold.
     # Semantics unchanged: euclidean pool in SQL, cosine threshold in Ruby — only the
     # vector SOURCE moved from fragment.embedding to the sidecar hit (PR 7 drops the
-    # inline column). Returns the matched TICKET id (the fragment's fragmentable_id)
-    # or nil. An LLM-supplied id can NEVER reach here — the match is computed solely
+    # inline column). Store the outcome separately from the nullable ticket link.
+    # An LLM-supplied id can NEVER reach here — the match is computed solely
     # from our own embeddings. The job has no current_user; the query object filters
     # the org explicitly on top of the ActiveJob tenant propagation.
-    def similar_ticket_id_for(suggestion)
+    def check_similarity(suggestion)
+      return { similarity_check: 'unchecked' } if @search_unavailable
+
       embedding = Lalabase::QueryEmbedding.embed(
         "#{suggestion[:title]}\n#{suggestion[:description]}", @meeting.organisation
       )
-      return nil if embedding.blank?
+      return { similarity_check: 'unchecked' } if embedding.blank?
 
       hits = Embeddings::NearestNeighbors.call(
         embeddable_type: 'Fragment', organisation: @meeting.organisation,
@@ -278,9 +294,16 @@ module Meetings
         with_vectors: true
       )
       best = hits.max_by { |hit| cosine_similarity(hit.vector, embedding) }
-      return nil if best.nil? || cosine_similarity(best.vector, embedding) < SIMILARITY_THRESHOLD
+      return { similarity_check: 'no_match' } if best.nil? || cosine_similarity(best.vector, embedding) < SIMILARITY_THRESHOLD
 
-      best.record.fragmentable_id
+      { similarity_check: 'matched', similar_ticket_id: best.record.fragmentable_id }
+    rescue Lalabase::Llm::AiDisabledError
+      raise
+    rescue Lalabase::Llm::Provider::Error, Faraday::Error => e
+      # Avoid sending the remaining suggestions to a failing search service.
+      Rails.logger.warn "#{log_prefix}: similarity check unavailable (#{Lalabase::Llm::Provider.error_kind(e)})"
+      @search_unavailable = true
+      { similarity_check: 'unchecked' }
     end
 
     # Deliberate duplication of CombinedSearchService#calculate_cosine_similarity

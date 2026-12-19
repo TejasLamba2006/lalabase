@@ -37,16 +37,22 @@ module Embeddings
     def perform(organisation)
       # GDPR opt-in gate: a bulk re-index embeds ALL org content — skip quietly
       # for a disabled org instead of failing on the factory's AiDisabledError.
+      organisation.reload
       unless organisation.ai_enabled?
         Rails.logger.debug { "ReindexOrganisationJob: skipping organisation #{organisation.id} — AI disabled" }
         return
       end
 
-      # metered: true — THIS job IS the customer-triggered path (P4a: enqueued by
-      # Actors::SelectAiPackage when a package choice moves the embedding lane).
-      # Operator runs never come through here: rake and DefaultModelMigrator call
-      # the reindexer directly and pass false.
+      # A queued job is never proof of a switch. A first selection has
+      # already installed its pointer when the job runs.
+      factory = Lalabase::Llm::Factory
+      target = factory.embedding_space_for(organisation, space: :configured)
+      return unless target == factory.embedding_space_for(organisation, space: :active) ||
+                    factory.embedding_switch_pending?(organisation)
+
       Embeddings::OrganisationReindexer.call(organisation: organisation, metered: true)
+    rescue Lalabase::Llm::Factory::MissingCredentialError
+      Rails.logger.info("ReindexOrganisationJob: organisation #{organisation.id} has no authorised destination")
     rescue Lalabase::Llm::QuotaExceededError => e
       # The LIKELY failure of a customer-triggered switch, and until now the quiet
       # one: the quota gate fires at the provider build (factory.rb), this job

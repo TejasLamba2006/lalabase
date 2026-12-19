@@ -793,6 +793,7 @@ de:
           regenerate: neu erzeugen
           regenerating: wird neu erzeugt…
           coverage_notice: 'Durchsucht: %{searched} von %{total} Projekten'
+          semantic_degraded: Die semantische Suche war nicht verfügbar. Der Assistent hat ohne diesen Suchkontext geantwortet.
           coverage_notice_chosen: 'Durchsucht: nur %{project}'
           # Dritter Grund, warum eine Antwort nicht einfach "alles" ist (E3): der
           # Faden zeigt auf ein Objekt außerhalb des Durchsuchten, und seit dem

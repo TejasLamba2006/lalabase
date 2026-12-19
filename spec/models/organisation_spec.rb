@@ -904,7 +904,7 @@ RSpec.describe Organisation, type: :model do
     # "GDPR AI opt-in gate", which pins the same fail-closed contract on every entry).
   end
 
-  describe 'embedding BYOK credentials' do
+  describe 'embedding BYOK credentials', :ci_guard do
     describe '#has_own_embedding_credentials?' do
       it 'is true when a token is present and the provider matches' do
         org = build(:organisation, embedding_provider: 'openai_compatible',
@@ -913,9 +913,17 @@ RSpec.describe Organisation, type: :model do
         expect(org.has_own_embedding_credentials?('openai_compatible')).to be(true)
       end
 
-      it 'is true when a token is present and embedding_provider is blank (defaults to openai)' do
-        org = build(:organisation, embedding_provider: nil, embedding_access_token: 'sk-embed')
-        expect(org.has_own_embedding_credentials?('openai')).to be(true)
+      it 'does not infer OpenAI from a stored key without a provider', :chat_wire, :aggregate_failures do
+        org = create(:organisation, ai_enabled: true, embedding_provider: nil, embedding_access_token: wire.key('orphan'))
+
+        expect(org.reload.has_own_embedding_credentials?('openai')).to be(false)
+        expect(org.has_own_embedding_credentials?).to be(false)
+        expect(org.ai_available_for?(:semantic_search)).not_to be_available
+        ActsAsTenant.with_tenant(org) do
+          expect { Lalabase::QueryEmbedding.embed('example', org) }.to raise_error(Lalabase::Llm::Factory::MissingCredentialError)
+          expect(AiUsage.count).to be_zero
+        end
+        expect(wire.calls).to be_empty
       end
 
       it 'is false when no token is present' do
@@ -956,8 +964,19 @@ RSpec.describe Organisation, type: :model do
         expect(build(:organisation, embedding_provider: 'anthropic')).not_to be_valid
       end
 
-      it 'allows a blank embedding_provider (falls back to system)' do
-        expect(build(:organisation, embedding_provider: nil)).to be_valid
+      it 'can save a blank embedding_provider without granting access to the operator default', :chat_wire, :aggregate_failures do
+        create(:ai_credential, :active, :embedding_only, access_token: wire.key('other'))
+        org = create(:organisation, ai_enabled: true, embedding_provider: nil)
+
+        expect(org.reload).to be_valid
+        expect(org.embedding_provider).to be_nil
+        expect(org.has_valid_embedding_configuration?('openai')).to be(false)
+        expect(org.ai_available_for?(:content_indexing)).not_to be_available
+        ActsAsTenant.with_tenant(org) do
+          expect { Lalabase::QueryEmbedding.embed('example', org) }.to raise_error(Lalabase::Llm::Factory::MissingCredentialError)
+          expect(AiUsage.count).to be_zero
+        end
+        expect(wire.calls).to be_empty
       end
 
       it 'requires api_base and model for a full openai_compatible BYOK setup (own token)' do
@@ -969,10 +988,11 @@ RSpec.describe Organisation, type: :model do
         expect(org.errors[:embedding_model]).to be_present
       end
 
-      it 'allows openai_compatible without api_base/model when relying on the system credential' do
-        # No own token → uses the system AiCredential, which supplies uri_base + model.
-        expect(build(:organisation, embedding_provider: 'openai_compatible',
-                                    embedding_access_token: nil)).to be_valid
+      it 'allows saving openai_compatible without a key, base or model as an incomplete configuration' do
+        org = build(:organisation, embedding_provider: 'openai_compatible', embedding_access_token: nil)
+
+        expect(org).to be_valid
+        expect(org.has_valid_embedding_configuration?('openai_compatible')).to be(false)
       end
 
       it 'does not require api_base/model for the plain openai provider' do

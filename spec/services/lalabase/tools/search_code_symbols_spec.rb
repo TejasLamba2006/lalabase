@@ -6,7 +6,9 @@ require 'rails_helper'
 # sidecar via Embeddings::NearestNeighbors, so the seed helper below mirrors each
 # symbol's inline vector into it — an inline-only seed would be invisible to search.
 RSpec.describe Lalabase::Tools::SearchCodeSymbols do
-  let(:organisation) { create(:organisation) }
+  let(:organisation) do
+    create(:organisation, embedding_provider: 'openai', embedding_access_token: 'sk-test-embedding-access')
+  end
   let(:project)      { create(:project, organisation: organisation) }
   let(:repo)         { create(:project_repository, project: project, organisation: organisation) }
   let(:other_repo)   { create(:project_repository, project: project, organisation: organisation) }
@@ -15,7 +17,8 @@ RSpec.describe Lalabase::Tools::SearchCodeSymbols do
 
   let(:query_embedding) { Array.new(1536, 0.1) }
   let(:embed_provider) do
-    instance_double(Lalabase::Llm::OpenAiProvider, billing_credential: nil, provider_name: 'openai',
+    instance_double(Lalabase::Llm::OpenAiProvider, billing_credential: nil, organisation: organisation,
+                                                   verify_search_access!: Lalabase::Llm::Factory.embedding_source_key(organisation), provider_name: 'openai',
                                                    embed_with_usage: { embedding: query_embedding, total_tokens: 5 })
   end
 

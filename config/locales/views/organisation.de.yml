@@ -454,7 +454,15 @@ de:
           cancel: Abbrechen
           save: Einstellungen speichern
       ai_settings:
+        search:
+          not_configured: Semantische Suche nicht eingerichtet
+          unavailable: Semantische Suche nicht verfügbar
+          full_text: Die Volltextsuche bleibt verfügbar. Der Chat erhält keine semantischen Suchergebnisse.
+          packages: Pakete mit semantischer Suche ansehen
+          location: Verarbeitungsort %{region}
+          location_unknown: Verarbeitungsort unbekannt
         show:
+          chat_unavailable: Für den Chat fehlt ein nutzbarer Zugang mit Modell.
           # Was hier NICHT mehr steht: die Strings des alten Anbieter-Formulars
           # (System-/eigene Credentials, API-Key-Feld, Sicherheitshinweis, „Eigene
           # Konfiguration“ …). Das Formular ist mit S7 auf die eigene Seite gezogen und
@@ -485,8 +493,8 @@ de:
           # Zugangsdaten. Hier stand bis zum Umbau „Aktuell: Eigene Konfiguration" — eine
           # Entscheidung, die niemand getroffen hatte. Der Text sagt jetzt, was zutrifft,
           # und nennt beide Wege, statt einen zu behaupten.
-          none_configured_title: Noch kein KI-Zugang eingerichtet
-          none_configured_hint: Wählen Sie ein Systempaket oder hinterlegen Sie eigene Zugangsdaten. Bis dahin steht keiner der beiden Wege zur Verfügung.
+          none_configured_title: Noch kein Chat-Zugang eingerichtet
+          none_configured_hint: Wählen Sie für den Chat ein Systempaket oder hinterlegen Sie eigene Zugangsdaten.
           # doc/ki_zugang_umbau_plan.md D6: die Entweder-oder-Frage als zwei Kacheln.
           # `active_chip` sagt, welcher Weg GILT — welcher Weg gerade GEÖFFNET ist, sagt
           # der Auswahlrahmen. Zwei Aussagen, zwei Träger: sonst sähe ein Blick auf den
@@ -638,7 +646,7 @@ de:
             # D7: die Abwesenheit als Aussage. Vorher stand hier nichts, ausgerechnet im
             # Zustand mit dem größten Erklärungsbedarf. `not_ready_hint` kommt zusätzlich,
             # wenn dieser Weg GILT und trotzdem nichts dahintersteht.
-            not_configured: Noch keine Zugangsdaten hinterlegt.
+            not_configured: Noch keine Zugangsdaten für den Chat hinterlegt.
             not_ready_hint: "Für den Chat brauchst du einen eigenen Zugang mit Modell oder ein Paket."
             after_without_chat: "Wenn du das Paket abwählst, bleibt der Chat aus, bis du einen eigenen Zugang mit Modell einrichtest oder wieder ein Paket wählst."
             after_with_chat: "Wenn du das Paket abwählst, verwendet der Chat deinen eigenen Zugang bei %{recipient}."
@@ -686,12 +694,13 @@ de:
             quota_exhausted_body: Der Wechsel wird gespeichert, der Neuaufbau beginnt aber erst, wenn im nächsten Monat wieder Kontingent zur Verfügung steht.
             search_heading: Suche während der Umstellung
             search_body: Ihre Inhalte werden im Hintergrund neu für die Suche aufbereitet. Bis das abgeschlossen ist, liefert die Suche unverändert Treffer aus dem bisherigen Index. Je nach Anbieter und Datenmenge dauert das Minuten bis Stunden.
-            search_body_hard: Ihre Inhalte werden im Hintergrund neu für die Suche aufbereitet. Für diese Organisation ist kein bestehender Suchindex hinterlegt, auf den in der Zwischenzeit zurückgegriffen werden kann. Suche und Chat-Antworten mit Bezug auf Ihre Inhalte liefern deshalb bis zum Abschluss keine Treffer. Je nach Anbieter und Datenmenge dauert das Minuten bis Stunden.
+            search_return: Nach der Bestätigung ist der vorhandene Suchindex wieder verfügbar. Fehlende Einträge werden im Hintergrund ergänzt.
+            search_body_hard: Während der Neuaufbereitung steht die Volltextsuche zur Verfügung. Der Chat erhält keine semantischen Suchergebnisse aus dem bisherigen Index.
             search_body_paused: Ihre Inhalte werden neu für die Suche aufbereitet, sobald im nächsten Monat wieder Kontingent zur Verfügung steht. Bis dahin liefert die Suche unverändert Treffer aus dem bisherigen Index.
-            search_body_hard_paused: Ihre Inhalte werden neu für die Suche aufbereitet, sobald im nächsten Monat wieder Kontingent zur Verfügung steht. Für diese Organisation ist kein bestehender Suchindex hinterlegt. Suche und Chat-Antworten mit Bezug auf Ihre Inhalte liefern deshalb bis dahin keine Treffer.
-            search_recipients: "Suchanfragen und Sucheinträge gehen heute an %{today}, nach der Umstellung an %{after}."
-            search_gap: Inhalte, die während der Umstellung neu entstehen, sind erst auffindbar, wenn die Umstellung abgeschlossen ist.
-            recipient_custom: die Anbieter-Konfiguration dieser Organisation
+            search_body_hard_paused: Die Neuaufbereitung beginnt, sobald im nächsten Monat wieder Kontingent verfügbar ist. Bis dahin steht die Volltextsuche zur Verfügung. Der Chat erhält keine semantischen Suchergebnisse.
+            search_recipients: Bisher gehen Suchanfragen an %{today}. Während der Umstellung verarbeitet %{after} die Inhalte für den neuen Index. Nach der Umstellung erhält %{after} auch die Suchanfragen.
+            search_gap: Neue Inhalte sind während der Umstellung über die Volltextsuche auffindbar. Sie können in der semantischen Suche noch fehlen.
+            search_after: Die semantische Suche ist danach für %{after} eingerichtet.
             ai_disabled_note: Die KI-Features dieser Organisation sind nicht aktiviert. Es werden deshalb keine Inhalte an einen Anbieter übertragen, kein Suchindex neu aufgebaut und keine Credits verbraucht. Der Wechsel legt nur fest, welches Paket gilt, sobald Sie die KI-Features aktivieren.
             confirm_button: Wechsel starten
       ai_sync_statuses:
@@ -703,14 +712,16 @@ de:
           col_details: Details
           toggle_details: "Details zu %{project} ein- oder ausblenden"
           overview: Gesamtübersicht
-          total_content: Gesamt Inhalte
+          total_content: Inhalte insgesamt
           with_embeddings: Mit Embeddings
           pending: Wartend
           errors: Fehler
-          total_fragments: Gesamt Fragments
-          fragments_with_embeddings: Fragments mit Embeddings
+          total_fragments: Fragmente insgesamt
+          fragments_with_embeddings: Fragmente mit Embedding
           projects: Projekte
-          content_count: "%{count} Inhalte"
+          content_count:
+            one: "%{count} Inhalt"
+            other: "%{count} Inhalte"
           processed: Verarbeitet
           types:
             notes: Notizen
@@ -723,15 +734,15 @@ de:
             ticket_documents: Ticket-Anhänge
             post_documents: Kommentar-Anhänge
           total: Gesamt
-          enabled: Aktiviert
-          fragments: Fragments
+          enabled: Für den Index vorgesehen
+          fragments: Fragmente
           no_projects: Keine Projekte gefunden.
           fragment_statistics: Fragment-Statistiken
           by_content_type: Nach Content-Typ
-          recent_fragments: Neueste Fragments
+          recent_fragments: Neueste Fragmente
           with_embedding: Mit Embedding
           without_embedding: Ohne Embedding
-          no_fragments: Keine Fragments gefunden.
+          no_fragments: Keine Fragmente gefunden.
           refresh_status: Status aktualisieren
           reprocess_embeddings: Embeddings neu verarbeiten
       invitation_mailer:

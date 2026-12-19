@@ -198,8 +198,8 @@ codebase understanding.
   the assistant's own loop is guarded at its channel (`Runner#tool_result_message`), a client's
   model is only told.
 * `indexer/` — codebase indexing (populates `project_index`, `code_symbol`, `fragment`)
-* `project_rag/` — retrieval for project-scoped chats; org threads (S3a T3) use only the
-  content layer through `Fragment.for_context_map` (project set narrowed per area)
+* `project_rag/` retrieves content for the organisation assistant through
+  `Fragment.for_context_map`, with the project set narrowed per area.
 * `github/` — repository integration (import only, no ongoing sync)
 * `fence_guard.rb` — neutralizes Markdown fence breakouts (prompt-injection protection;
   spec: `spec/services/lalabase/fence_guard_spec.rb`)
@@ -336,16 +336,37 @@ Important:
    Start a new operation to use a new selection. Keep the guard before OAuth
    and again before the model request. Never hold a lock over network I/O.
    A request already in flight cannot be recalled.
-   `Factory.embedding_space_for` resolves a local search identity without
-   sending data. `for_embeddings` remains gated. `speech_access` checks the
-   independent dictation permission, protocol and recipient even when chat
-   has no model. Preserve the package limits and own-key boundary for speech.
-   **`space:` is required** on `for_embeddings` and `embedding_space_for`.
-   `:configured` = where NEW embeddings go, `:active` = which space serves search.
-   Deliberately no default — either possible default would have a SILENT failure mode;
-   `ArgumentError` does not. Reads (`QueryEmbedding`, `NearestNeighbors`,
-   `PowerSearchService`, `SpaceAlignment`) use `:active`; write/build paths use
-   `:configured`.
+   * Search requires its own selection. Use the curated package's exact
+     embedding credential or the organisation's explicit provider and own
+     working access. Chat, dictation, a provider name, a stored space or a
+     system default cannot grant search access. Never repair a missing
+     credential reference or send a system key to a snapshot's other endpoint.
+   * Keep `space:` mandatory. New writes use `:configured`. Queries use
+     `:active`, including during an authorised transition. Record the source
+     and destination in the existing package choice activity under the lock.
+     A missing destination has no reindex, flip or cleanup work. A held
+     snapshot alone cannot authorise rollback.
+   * `Factory.embedding_space_for` exposes local metadata for maintenance.
+     Use `search_space_for` for vector reads and the gated factory provider
+     for transfers. Check current opt-in and access at execution, including
+     injected search providers, individual batches and both sides of OAuth.
+     Only a genuinely unset pointer permits a first use of the chosen target.
+     Check quota against the credential that actually serves the call.
+   * `speech_access` checks the independent dictation permission, protocol
+     and recipient even when chat has no model. Preserve the package limits
+     and own-key boundary for speech.
+   * Keep local extraction and permission checks independent of semantic
+     ranking. Search and chat use only the current document version. Signal
+     unavailable retrieval with `semantic_degraded`, including on a revised
+     answer. An ordinary search with no hits carries no warning. A semantic-only
+     tool must report an unavailable search without inventing results.
+   * For meeting ticket suggestions, keep the similarity outcome in the
+     existing run results per suggestion. A missing ticket link alone cannot
+     distinguish an unavailable check from a successful check with no match.
+     Publish the results and suggestions atomically after checking access again.
+   * Keep unembedded content pending while access or quota is unavailable.
+     Check the write destination before scheduling catch-up or fetching a
+     repository. An unavailable destination must leave the symbols intact.
 5. **Preserve the model of an embedding space.** `QueryEmbedding.embed` and
    `OrganisationReindexer#reembed_batch` pass the resolved space model explicitly.
    The OpenAI and Vertex adapters still have embedding defaults that can differ

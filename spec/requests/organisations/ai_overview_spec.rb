@@ -200,9 +200,8 @@ RSpec.describe 'Organisations::AiOverviews', type: :request do
         expect(body).to include(hub_t('actions.switch_off'))
       end
 
-      # D6 of the plan: "nothing works" keys on the gate every AI button asks
-      # (ai_available?), which includes the operator's credential — NOT on the setup
-      # state. The two examples below hold the two facts apart on one page.
+      # The dot tracks chat setup. Independent search can be available
+      # while the dot is still amber, but a provider default cannot enable it.
       describe 'the sentence' do
         it 'says nothing works while no usable access exists' do
           body = hub_body
@@ -211,8 +210,19 @@ RSpec.describe 'Organisations::AiOverviews', type: :request do
           expect(body).not_to include(hub_t('status.active'))
         end
 
-        it 'says active once the operator credential serves the organisation, while the access row still asks for a choice' do
+        it 'leaves an unassigned operator credential out of the status' do
           create(:ai_credential, :active, provider: 'openai')
+
+          body = hub_body
+
+          expect(body).to include(hub_t('status.active_without_access'))
+          expect(body).not_to include(hub_t('status.active'))
+          expect(row_states).to eq(%w[attention])
+        end
+
+        it 'says active for independent search while the access row still asks for a chat choice' do
+          organisation.update!(embedding_provider: 'openai', embedding_access_token: "sk-#{'x' * 24}",
+                               embedding_model: 'text-embedding-3-small', embedding_dims: 1536)
 
           body = hub_body
 
@@ -385,6 +395,8 @@ RSpec.describe 'Organisations::AiOverviews', type: :request do
         end
 
         it 'names failures before the backlog, and the backlog in the description' do
+          organisation.update!(embedding_provider: 'openai', embedding_access_token: 'sk-example-indexing-credential',
+                               embedding_model: 'text-embedding-3-small', embedding_dims: 1536)
           ActsAsTenant.with_tenant(organisation) do
             create(:note, project: project, organisation: organisation,
                           create_embeddings: true, embedding_creation_error: 'boom')

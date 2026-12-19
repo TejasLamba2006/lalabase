@@ -30,16 +30,24 @@ module Lalabase
       # credentials of the same provider in service (KI-Pakete,
       # doc/ki_pakete_plan.md §4.1) a name-based lookup is ambiguous.
       #
-      # `kind` MUST match the call being predicted: chat and embeddings have
-      # SEPARATE BYOK columns and route independently (Factory.for_chat vs
-      # .for_embeddings), so an org can run BYOK chat on the system embedding
-      # credential (or vice versa).
+      # `kind` MUST match the call being predicted: chat and embeddings route
+      # independently. Embeddings bill the credential of the chosen package
+      # and nothing on an own access.
       # @param kind [Symbol] :chat or :embedding
       # @return [AiCredential, nil]
       def billing_credential(organisation, provider_name, kind: :chat)
-        return nil if byok?(organisation, provider_name, kind)
+        if kind == :embedding
+          credential = Factory.embedding_billing_credential(organisation)
+          return credential if credential&.provider == provider_name
+
+          return nil
+        end
+
+        return nil if byok?(organisation, provider_name)
 
         ::AiCredential.active_for_provider(provider_name)
+      rescue Factory::MissingCredentialError
+        nil
       end
 
       # @param credential [AiCredential, nil] resolved via .billing_credential (nil = don't bill)
@@ -70,13 +78,10 @@ module Lalabase
         (BigDecimal(seconds.to_s) * BigDecimal(price.to_i)) / 3600
       end
 
-      # BYOK for the given kind: the chat and embedding credentials are checked on
-      # their OWN columns (has_own_ai_credentials? = chat, has_own_embedding_credentials?
-      # = embeddings), matching how Factory routes each.
-      def byok?(organisation, provider_name, kind = :chat)
-        predicate = kind == :embedding ? :has_own_embedding_credentials? : :has_own_ai_credentials?
-        organisation.respond_to?(predicate) &&
-          organisation.public_send(predicate, provider_name)
+      # Own chat access of this provider: nothing to bill.
+      def byok?(organisation, provider_name)
+        organisation.respond_to?(:has_own_ai_credentials?) &&
+          organisation.has_own_ai_credentials?(provider_name)
       end
 
       # (tokens / 1_000_000) * price_per_1m_cents, as BigDecimal. nil price (not yet

@@ -163,7 +163,9 @@
                end,
         state: index_state,
         state_title: index_state_title,
-        description: if @index_health.paused?
+        description: if @index_health.pause_reason
+                       t('views.organisations.ai_overview.index_summary.heading_unavailable')
+                     elsif @index_health.paused?
                        t('views.organisations.ai_overview.rows.index.description_paused')
                      elsif @index_health.failed.positive? && @index_health.pending.positive?
                        t('views.organisations.ai_overview.rows.index.description_failed_pending',

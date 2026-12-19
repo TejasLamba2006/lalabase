@@ -94,8 +94,8 @@ RSpec.describe 'Organisations::AiSyncStatuses', type: :request do
     # rewrite renamed it to totals[:total].
     #
     # ⚠️ Through the page's own anchors, NOT a body substring: a check for "3 Inhalte"
-    # is vacuous here, because the summary at the top of the same page says "3 Inhalte
-    # sind vorgemerkt" (measured) and satisfies it over an empty project header.
+    # is vacuous here, because the summary at the top of the same page also
+    # names that number even if the project header is empty.
     it 'names how much content the project holds' do
       ActsAsTenant.with_tenant(organisation) do
         3.times { create(:ticket, project: project, organisation: organisation, creator: admin) }
@@ -106,6 +106,36 @@ RSpec.describe 'Organisations::AiSyncStatuses', type: :request do
       expect(page.at_css('[data-project-content-count]').text.strip)
         .to eq(I18n.t('views.organisations.ai_sync_statuses.show.content_count', count: 3))
       expect(page.at_css('[data-project-total]').text.strip).to eq('3')
+    end
+
+    # Opt-in and completion differ when there is no search access. The count
+    # describes which records are eligible for indexing.
+    [
+      [:de, 1, '1 Inhalt', 'Für den Index vorgesehen', 'Für 1 Inhalt steht die semantische Indexierung noch aus.'],
+      [:de, 2, '2 Inhalte', 'Für den Index vorgesehen', 'Für 2 Inhalte steht die semantische Indexierung noch aus.'],
+      [:en, 1, '1 item', 'Selected for indexing', '1 item still needs semantic indexing.'],
+      [:en, 2, '2 items', 'Selected for indexing', '2 items still need semantic indexing.']
+    ].each do |locale, count, project_count, label, backlog|
+      it "shows the number of items awaiting indexing in #{locale} (count: #{count})", :chat_wire, :aggregate_failures do
+        ActsAsTenant.with_tenant(organisation) do
+          count.times do
+            create(:note, project: project, organisation: organisation, create_embeddings: true, embeddings_creation_flag: nil)
+          end
+        end
+
+        get organisation_ai_sync_status_path(organisation, locale: locale)
+        page = Nokogiri::HTML(response.body)
+        summary = page.at_css('[data-index-summary-state]')
+        figures = page.css('[data-overview-figure]').to_h { |cell| [cell.at_css('dt').text.strip, cell.at_css('dd').text.strip] }
+
+        expect(summary['data-index-summary-state']).to eq('paused')
+        expect(summary.text).to include(backlog)
+        expect(figures).to include(label => count.to_s)
+        expect(page.at_css('[data-overview-figure="pending"] dd').text.strip).to eq(count.to_s)
+        expect(page.at_css('[data-overview-figure="fragments_with_embeddings"] dd').text.strip).to eq('0')
+        expect(page.at_css('[data-project-content-count]').text.strip).to eq(project_count)
+        expect(wire.calls).to be_empty
+      end
     end
 
     # The card's own arithmetic. Since the pending/failed split, "Wartend" no longer
@@ -156,6 +186,8 @@ RSpec.describe 'Organisations::AiSyncStatuses', type: :request do
 
     context 'when content is outstanding' do
       before do
+        organisation.update!(embedding_provider: 'openai', embedding_access_token: 'sk-example-indexing-credential',
+                             embedding_model: 'text-embedding-3-small', embedding_dims: 1536)
         ActsAsTenant.with_tenant(organisation) do
           create(:note, project: project, organisation: organisation,
                         create_embeddings: true, embeddings_creation_flag: nil)
@@ -248,6 +280,8 @@ RSpec.describe 'Organisations::AiSyncStatuses', type: :request do
     # item never does, so the two must not collapse into one "es läuft"-shaped state.
     context 'when content failed to embed' do
       before do
+        organisation.update!(embedding_provider: 'openai', embedding_access_token: 'sk-example-indexing-credential',
+                             embedding_model: 'text-embedding-3-small', embedding_dims: 1536)
         ActsAsTenant.with_tenant(organisation) do
           create(:note, project: project, organisation: organisation,
                         create_embeddings: true, embedding_creation_error: 'boom')
@@ -267,6 +301,8 @@ RSpec.describe 'Organisations::AiSyncStatuses', type: :request do
     # not help. The switch is stated ALONGSIDE the backlog, never instead of it.
     context 'while a staged switch is running' do
       before do
+        organisation.update!(embedding_provider: 'openai', embedding_access_token: 'sk-example-indexing-credential',
+                             embedding_model: 'text-embedding-3-small', embedding_dims: 1536)
         allow(Embeddings::SwitchProgress).to receive(:call).and_return(
           Embeddings::SwitchProgress::Result.new(state: :building, remaining: 4, total: 10)
         )

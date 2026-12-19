@@ -83,33 +83,10 @@ module Embeddings
     def call
       return result(:none) unless @organisation.ai_enabled?
 
-      # WITHOUT a pointer this class is structurally blind, and the honest answer is
-      # silence. Factory#embedding_space_for(:active) falls back to the CONFIGURED
-      # triple when no pointer row resolves (factory.rb:379-390), so both sides of the
-      # predicate below become the same expression and no switch can register as
-      # pending either way. This early return is therefore a SHORTCUT, not a branch —
-      # deleting it changes no answer, only two queries and this explanation. Keep it.
-      #
-      # An earlier version reported a state of its own here, and being wrong about it
-      # is worth recording (P4c review, blocker 1). The INTENT was right: an org that
-      # switched without a pointer reads from the new, empty space immediately and no
-      # flip ever ends it. But `active_embedding_space_id.blank?` does not select that
-      # population — it selects EVERY pointerless org, and for the vast majority
-      # nothing is wrong at all: reads and writes both land on the configured space, so
-      # search works perfectly. With the measured production pointer count at zero, the
-      # notice would have warned every single organisation about a rebuild that was not
-      # running. A detector that IS correct — missing_in_space against the configured
-      # space — costs four anti-joins per settings page load for every pointerless org,
-      # which is §5 Falle 1 exactly.
-      #
-      # So the fault is not reported here. It already has an operator surface built for
-      # it: SpaceAlignment#pointer_state and the `pointer_note` roster line in
-      # `embeddings:check_alignment` (#431). That is the division of labour — the
-      # customer page shows what it can answer, the operator check finds what it cannot.
       return result(:none) if @organisation.active_embedding_space_id.blank?
 
       target = factory.embedding_space_for(@organisation, space: :configured)
-      return result(:none) if target == factory.embedding_space_for(@organisation, space: :active)
+      return result(:none) unless factory.embedding_switch_pending?(@organisation)
 
       measured(target)
     rescue ::Lalabase::Llm::Provider::Error => e
@@ -118,7 +95,7 @@ module Embeddings
       # finding to `embeddings:check_alignment`, which is built to report it to an
       # operator. A customer settings page must not 500 over it.
       Rails.logger.warn("#{self.class}: no progress statement for organisation " \
-                        "#{@organisation.id} — #{e.class}: #{e.message}")
+                        "#{@organisation.id} — #{e.class}")
       result(:none)
     end
 
@@ -129,9 +106,9 @@ module Embeddings
     end
 
     def measured(target)
-      remaining, total = measure(target)
+      remaining, total, returning = measure(target)
       return result(:awaiting_flip, remaining: remaining, total: total) if remaining.zero?
-      return result(:retired_target, remaining: remaining, total: total) if retired?(target)
+      return result(:retired_target, remaining: remaining, total: total) if !returning && retired?(target)
       return result(:paused, remaining: remaining, total: total) if quota_blocked?
 
       result(:building, remaining: remaining, total: total)
@@ -156,13 +133,14 @@ module Embeddings
     # the org, but also from specs and jobs where it is not.
     def measure(space)
       ActsAsTenant.with_tenant(@organisation) do
+        returning = EmbeddingSpace.where(organisation_id: @organisation.id, **space).where.not(retired_at: nil).exists?
         remaining = OrganisationReindexer.missing_in_space(
-          organisation: @organisation, space: space
+          organisation: @organisation, space: space, check_source: returning
         ).values.sum
         total = OrganisationReindexer::TARGETS.sum do |target|
           target[:model].constantize.where(organisation_id: @organisation.id).count
         end
-        [remaining, total]
+        [remaining, total, returning]
       end
     end
 
@@ -201,12 +179,8 @@ module Embeddings
     # dialog says "das Kontingent deckt den Wechsel" and this page says "pausiert"
     # about the SAME run, so they must not be two derivations.
     #
-    # ⚠️ Embeddings::SwitchWatcherJob#resume_build still asks Gate.exhausted? with a
-    # provider NAME, which resolves through AiCredential.active_for_provider and can
-    # therefore judge a different row than the run bills (P4d follow-up). Gate's own
-    # docstring calls the name-based form a UX pre-check rather than the guarantee —
-    # the guarantee is Gate.ensure_within_quota! at the provider build, and that one is
-    # credential-based like this. So this page agrees with what actually stops the run.
+    # Embeddings::SwitchWatcherJob#attempt_flip asks the same credential before it
+    # starts another build, so this page agrees with what actually stops the run.
     def quota_blocked?
       credential = factory.embedding_billing_credential(@organisation)
       return false unless credential&.included_in_quota?

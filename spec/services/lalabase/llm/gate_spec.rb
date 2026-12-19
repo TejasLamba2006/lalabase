@@ -75,13 +75,14 @@ RSpec.describe Lalabase::Llm::Gate do
   # wrong call against the shared quota.
   describe 'per-kind BYOK (chat vs embeddings route independently)' do
     it 'does NOT gate an embedding call when the org has its OWN embedding key' do
-      organisation.update!(embedding_provider: 'openai', embedding_access_token: 'sk-own-emb-123456')
+      organisation.update!(embedding_provider: 'openai', embedding_access_token: 'sk-own-emb-123456789012345')
       book(50)
       expect(described_class.exhausted?(organisation, 'openai', kind: :embedding)).to be(false)
     end
 
     it 'DOES gate an embedding call on the system credential when only CHAT is BYOK' do
-      organisation.update!(ai_access_token: 'sk-own-chat-123456') # chat BYOK, embeddings on system
+      package = create(:ai_package, embedding_credential: credential, jurisdiction: 'self_hosted')
+      organisation.update!(ai_access_token: 'sk-own-chat-123456', ai_package: package)
       book(50)
       expect(described_class.exhausted?(organisation, 'openai', kind: :embedding)).to be(true)
     end
