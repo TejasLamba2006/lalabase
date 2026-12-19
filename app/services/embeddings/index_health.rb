@@ -33,7 +33,7 @@ module Embeddings
     #   both "not asked for" (the hub) and "not resolvable" (see #active_space) — a
     #   caller that must tell those apart has asked the wrong object; what a surface
     #   can do with either is the same, namely say nothing about the space.
-    Result = Struct.new(:pending, :failed, :space, :ai_enabled, keyword_init: true) do
+    Result = Struct.new(:pending, :failed, :space, :ai_enabled, :pause_reason, keyword_init: true) do
       # "Everything the pipeline was asked to do is done." Both halves, because a
       # backlog of zero with three failures is not a healthy index.
       def clear?
@@ -52,14 +52,14 @@ module Embeddings
       # must keep seeing exactly these records. The count is honest, the WORD for it was
       # not. This is a display question, not a selection one.
       def working?
-        ai_enabled && pending.positive? && failed.zero?
+        !paused? && pending.positive? && failed.zero?
       end
 
       # "The pipeline is not allowed to run at all." Surfaces ask this FIRST — over an
       # AI-off organisation neither "alles verarbeitet" nor "Verarbeitung läuft" is a true
       # sentence, and there is no button that changes it.
       def paused?
-        !ai_enabled
+        !ai_enabled || pause_reason.present?
       end
     end
 
@@ -74,8 +74,8 @@ module Embeddings
     # derives from the registry, and index_health_pending_parity_spec.rb proves it by
     # stubbing the list rather than by comparing transcripts.
 
-    def self.call(organisation:, with_space: false)
-      new(organisation: organisation, with_space: with_space).call
+    def self.call(organisation:, with_space: false, quota: nil)
+      new(organisation: organisation, with_space: with_space, quota: quota).call
     end
 
     # @param with_space [Boolean] also resolve WHICH vector space the counts describe.
@@ -86,16 +86,20 @@ module Embeddings
     #   more than one space, and that page has room for the extra read where the hub has
     #   none. One source for both surfaces, two levels of detail, rather than a second
     #   reader growing next to this one.
-    def initialize(organisation:, with_space: false)
+    def initialize(organisation:, with_space: false, quota: nil)
       @organisation = organisation
       @with_space = with_space
+      @quota = quota
     end
 
     def call
       row = ActiveRecord::Base.connection.select_one(sanitised_sql)
-      Result.new(pending: row['pending'].to_i, failed: row['failed'].to_i,
-                 space: @with_space ? active_space : nil,
-                 ai_enabled: @organisation.ai_enabled?)
+      pending = row['pending'].to_i
+      enabled = @organisation.ai_enabled?
+      failed = row['failed'].to_i
+      reason = EmbeddingReprocessingService.pause_reason(@organisation, quota: @quota) if enabled && (pending + failed).positive?
+      Result.new(pending: pending, failed: failed, space: @with_space ? active_space : nil,
+                 ai_enabled: enabled, pause_reason: reason)
     end
 
     private

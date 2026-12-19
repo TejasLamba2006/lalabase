@@ -3,7 +3,9 @@
 require 'rails_helper'
 
 RSpec.describe PowerSearchService, type: :service do
-  let(:organisation) { create(:organisation) }
+  let(:organisation) do
+    create(:organisation, embedding_provider: 'openai', embedding_access_token: 'sk-test-embedding-access')
+  end
   let(:project) { create(:project, organisation: organisation) }
   let(:user) { create(:user) }
   let(:fake_embedding) { Array.new(1536) { 0.1 } }
@@ -1143,7 +1145,7 @@ RSpec.describe PowerSearchService, type: :service do
 
     # The §2.8 repro: before the fix this org scored 0.0 across the board.
     it 'scores a 1024-dim org from its 1024 sidecar row (inline is NULL there)' do
-      space = stub_embedding_space(dims: 1024)
+      space = select_embedding_dimension(organisation, dims: 1024)
       short_vector = Array.new(1024, 0.0).tap { |v| v[0] = 1.0 }
       # Exactly what the PR-5 write guard produces: no inline vector, sidecar only.
       fragment = create(:fragment, fragmentable: ticket, organisation: organisation,
@@ -1176,7 +1178,7 @@ RSpec.describe PowerSearchService, type: :service do
     # A row of the OLD space stays indexed: true until PR 6 retires it — it must not
     # be picked up as the current space's vector (that is the reindexer's `stale`).
     it 'ignores a sidecar row from a different space' do
-      space = stub_embedding_space(dims: 1024)
+      space = select_embedding_dimension(organisation, dims: 1024)
       fragment = create(:fragment, fragmentable: ticket, organisation: organisation,
                                    plain_text_content: 'x')
       create(:content_embedding, embeddable: fragment, organisation: organisation,
@@ -1195,12 +1197,12 @@ RSpec.describe PowerSearchService, type: :service do
                                    plain_text_content: 'x')
       stub_embedding_failure
       stub_combined_search_with_real_similarity([fragment])
-      allow(Lalabase::Llm::Factory).to receive(:embedding_space_for).and_call_original
+      allow(Lalabase::Llm::Factory).to receive(:search_space_for).and_call_original
 
       result = described_class.new('q', organisation, project.id, user).execute.first
 
       expect(result[:similarity]).to eq(0.0)
-      expect(Lalabase::Llm::Factory).not_to have_received(:embedding_space_for)
+      expect(Lalabase::Llm::Factory).not_to have_received(:search_space_for)
     end
 
     # Review finding I1: the lookup sits inside #execute, where every other AI step is
@@ -1211,7 +1213,7 @@ RSpec.describe PowerSearchService, type: :service do
                                    plain_text_content: 'x')
       stub_embedding(query_vector)
       stub_combined_search_with_real_similarity([fragment])
-      allow(Lalabase::Llm::Factory).to receive(:embedding_space_for)
+      allow(Lalabase::Llm::Factory).to receive(:search_space_for)
         .and_raise(Lalabase::Llm::Factory::MissingCredentialError, 'gone mid-request')
 
       service = described_class.new('q', organisation, project.id, user)

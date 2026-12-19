@@ -3,7 +3,10 @@
 require 'rails_helper'
 
 RSpec.describe EmbeddingReprocessingService do
-  let(:organisation) { create(:organisation) }
+  let(:organisation) do
+    create(:organisation, embedding_provider: 'openai', embedding_access_token: 'sk-example-indexing-credential',
+                          embedding_model: 'text-embedding-3-small', embedding_dims: 1536)
+  end
   let(:project) { create(:project, organisation: organisation) }
 
   subject { described_class.new(organisation) }
@@ -193,9 +196,9 @@ RSpec.describe EmbeddingReprocessingService do
   # NOT enqueue a job storm when the org's budget is exhausted.
   describe 'quota-aware catch-up' do
     let(:organisation) do
-      create(:organisation, ai_quota_credits_override: 0, ai_quota_buffer_override: 0)
+      create(:organisation, ai_quota_credits_override: 0, ai_quota_buffer_override: 0, ai_package: package, ai_package_tier_key: 'fast')
     end
-    let!(:credential) { create(:ai_credential, :active, provider: 'openai', included_in_quota: true) }
+    let(:package) { create(:ai_package, :with_tiers, active: true) }
     let!(:pending_note) do
       create(:note, project: project, organisation: organisation, create_embeddings: true,
                     plain_text_version: 'pending content', embeddings_creation_flag: false)

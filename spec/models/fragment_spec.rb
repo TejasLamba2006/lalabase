@@ -48,7 +48,7 @@ RSpec.describe Fragment, '.for_project_context' do
 
   def document_version_in(target_project)
     doc = create(:document, project: target_project, organisation: organisation)
-    create(:document_version, document: doc, organisation: organisation)
+    create(:document_version, document: doc, organisation: organisation).tap { |version| doc.update!(current_version: version) }
   end
 
   describe 'includes each fragmentable type bound to the project (one disjunct per type)' do

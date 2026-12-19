@@ -123,51 +123,29 @@ class CombinedSearchService
   # private-post filter in place. An optionally passed project_id is authorized
   # against the user's actual access (protection against param tampering).
   def apply_access_filter(fragment_query)
-    general_ids       = scope_to_requested_project(accessible_project_ids)
-    documentation_ids = scope_to_requested_project(documentation_readable_project_ids)
-    meeting_ids       = scope_to_requested_project(meetings_readable_project_ids)
+    # Project access can come from an unrelated area. Apply the same area
+    # rights to both full-text and semantic candidates before ranking.
+    return fragment_query.none unless current_user
 
-    # No access in ANY dimension (or the explicitly requested project is allowed in
-    # none) => no matches. This short-circuit covers the "nothing accessible at all"
-    # case; the query below stays correct even when only some of the three id sets
-    # are populated, because Rails renders an empty array as `IN (NULL)` (valid SQL
-    # that matches nothing).
-    return fragment_query.none if general_ids.empty? && documentation_ids.empty? && meeting_ids.empty?
+    note_ids = readable_projects(:notes)
+    ticket_ids = readable_projects(:tickets)
+    document_ids = readable_projects(:documents)
+    documentation_ids = readable_projects(:documentation)
+    meeting_ids = readable_projects(:meetings)
+    return fragment_query.none if [note_ids, ticket_ids, document_ids, documentation_ids, meeting_ids].all?(&:empty?)
 
-    # JOIN centralized in Fragment (shared with ProjectRag::Retriever#fetch_content).
-    # The WHERE clause below stays here because its visibility semantics (current_user,
-    # multi-project, private posts addressed to the recipient) differ from the
-    # content RAG — for details see the Fragment::FRAGMENTABLE_PROJECT_JOINS docs.
-    #
-    # DocumentationPage is gated on a SEPARATE id set (documentation_ids): its area
-    # right documentation_access defaults to no_access, so gating it on plain project
-    # visibility (general_ids) would surface doc excerpts to members who cannot browse
-    # them (content leak + 403 on click). `removed_at IS NULL` mirrors
-    # Fragment#for_project_context (defense-in-depth against a lingering fragment of a
-    # soft-removed page).
-    #
-    # Meeting is likewise gated on its OWN id set (meeting_ids): meetings_access also
-    # defaults to no_access, AND a meeting is searchable only on its explicit
-    # per-meeting opt-in — hence the extra `create_embeddings = TRUE` (mirrors
-    # Fragment#for_project_context; PII fail-closed, plan §7 "Rohtranskript ungewollt
-    # auffindbar").
-    #
-    # MeetingAnalysis (Slice 7b) shares the SAME meeting_ids gate (same :meetings
-    # permission — no new id set needed) plus a per-analysis row filter is_private =
-    # FALSE AND include_in_search = TRUE (Entscheidung 5). analysis_meetings is the
-    # aliased meeting join (Fragment::FRAGMENTABLE_PROJECT_JOINS). This row filter is
-    # DELIBERATELY duplicated from Fragment#for_project_context — the WHERE semantics
-    # diverge per consumer (see the FRAGMENTABLE_PROJECT_JOINS docs); do NOT unify.
+    # Keep the per-record privacy rules in addition to the area rights.
+    # Unlike RAG, search may return private comments to their recipients.
     fragment_query.joins(Fragment::FRAGMENTABLE_PROJECT_JOINS).where(
-      "(fragments.fragmentable_type = 'Note' AND notes.project_id IN (:ids)) OR " \
-      "(fragments.fragmentable_type = 'Ticket' AND tickets.project_id IN (:ids)) OR " \
-      "(fragments.fragmentable_type = 'Post' AND post_tickets.project_id IN (:ids) AND posts.id IN (:readable_post_ids)) OR " \
-      "(fragments.fragmentable_type = 'DocumentVersion' AND documents.project_id IN (:ids)) OR " \
+      "(fragments.fragmentable_type = 'Note' AND notes.project_id IN (:note_ids)) OR " \
+      "(fragments.fragmentable_type = 'Ticket' AND tickets.project_id IN (:ticket_ids)) OR " \
+      "(fragments.fragmentable_type = 'Post' AND post_tickets.project_id IN (:ticket_ids) AND posts.id IN (:readable_post_ids)) OR " \
+      "(fragments.fragmentable_type = 'DocumentVersion' AND documents.project_id IN (:document_ids) AND documents.current_version_id = document_versions.id) OR " \
       "(fragments.fragmentable_type = 'DocumentationPage' AND documentation_sets.project_id IN (:doc_ids) AND documentation_pages.removed_at IS NULL) OR " \
       "(fragments.fragmentable_type = 'Meeting' AND meetings.project_id IN (:meeting_ids) AND meetings.create_embeddings = TRUE) OR " \
       "(fragments.fragmentable_type = 'MeetingAnalysis' AND analysis_meetings.project_id IN (:meeting_ids) " \
       'AND meeting_analyses.is_private = FALSE AND meeting_analyses.include_in_search = TRUE)',
-      ids: general_ids, doc_ids: documentation_ids, meeting_ids: meeting_ids,
+      note_ids: note_ids, ticket_ids: ticket_ids, document_ids: document_ids, doc_ids: documentation_ids, meeting_ids: meeting_ids,
       # A relation, so Rails inlines it as a subquery AFTER the named binds are
       # replaced: the rule stays Post.readable_by, and no bind can reach inside it
       readable_post_ids: Post.readable_by(current_user, organisation).select(:id)
@@ -183,63 +161,10 @@ class CombinedSearchService
     project_ids.include?(project_id) ? [project_id] : []
   end
 
-  # Single source of truth for project visibility: ProjectPolicy::Scope handles
-  # org admins (all projects) and global read rights correctly. This is the same source
-  # that controllers use via Organisations::ProjectScoping#selectable_projects — called
-  # directly here because this service is not a controller (no access to the concern).
-  # with_tenant ensures that the admin check runs against the correct organisation
-  # (ProjectPolicy::Scope reads the tenant from ActsAsTenant).
-  #
-  # pluck DELIBERATELY loads the IDs into a Ruby list for the `IN (:ids)` clause; with
-  # the realistic per-org project counts here this is uncritical.
-  def accessible_project_ids
-    @accessible_project_ids ||= if current_user.nil?
-                                  []
-                                else
-                                  ActsAsTenant.with_tenant(organisation) do
-                                    ProjectPolicy::Scope.new(current_user, organisation.projects)
-                                                        .resolve.pluck(:id)
-                                  end
-                                end
-  end
-
-  # Project ids in which current_user may READ documentation — the :documentation
-  # area right, DELIBERATELY distinct from accessible_project_ids (general project
-  # visibility). documentation_access defaults to no_access, so a project member
-  # without an explicit doc grant must not see doc content in search results. This is
-  # the canonical, SQL-based source (admins, org-wide doc roles, per-project grants,
-  # minus no_access overrides) — the same :documentation area right that governs
-  # browsing via DocumentationSetPolicy. (Search is marginally stricter than that
-  # policy in one edge: a global-doc-role holder with an explicit per-project
-  # no_access override loses that project here, but keeps it under the policy's
-  # scope.all — a safe, no-leak divergence.)
-  def documentation_readable_project_ids
-    @documentation_readable_project_ids ||= if current_user.nil?
-                                              []
-                                            else
-                                              ActsAsTenant.with_tenant(organisation) do
-                                                AccessCheck::ProjectAccessService.accessible_project_ids(
-                                                  current_user, organisation, action: :read, area: :documentation
-                                                )
-                                              end
-                                            end
-  end
-
-  # Project ids in which current_user may READ meetings — the :meetings area right,
-  # DELIBERATELY distinct from accessible_project_ids (general project visibility)
-  # AND from documentation_ids. meetings_access defaults to no_access, so a plain
-  # project member must not see meeting content in search results. Combined with the
-  # per-meeting create_embeddings opt-in in the WHERE clause, this is the fail-closed
-  # gate for the PII-heavy transcript/notes (plan §7). Gespräche Slice 6.
-  def meetings_readable_project_ids
-    @meetings_readable_project_ids ||= if current_user.nil?
-                                         []
-                                       else
-                                         ActsAsTenant.with_tenant(organisation) do
-                                           AccessCheck::ProjectAccessService.accessible_project_ids(
-                                             current_user, organisation, action: :read, area: :meetings
-                                           )
-                                         end
-                                       end
+  def readable_projects(area)
+    ActsAsTenant.with_tenant(organisation) do
+      ids = AccessCheck::ProjectAccessService.accessible_project_ids(current_user, organisation, action: :read, area: area)
+      scope_to_requested_project(ids)
+    end
   end
 end

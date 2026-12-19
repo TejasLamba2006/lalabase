@@ -1,6 +1,19 @@
 # frozen_string_literal: true
 
 class EmbeddingReprocessingService
+  # Both the admin pages and the catch-up job need to know whether a
+  # batch could run. Check the write credential, including its own quota.
+  def self.pause_reason(organisation, quota: nil)
+    return :access unless organisation.ai_available_for?(:content_indexing).available?
+
+    credential = Lalabase::Llm::Factory.embedding_billing_credential(organisation)
+    return :quota if credential&.included_in_quota? && (quota || organisation.ai_quota_ledger).hard_exhausted?
+
+    nil
+  rescue Lalabase::Llm::Factory::MissingCredentialError, ActiveRecord::Encryption::Errors::Decryption
+    :access
+  end
+
   def initialize(organisation)
     @organisation = organisation
   end
@@ -14,14 +27,11 @@ class EmbeddingReprocessingService
                error: I18n.t('shared.ai.disabled_admin_hint') }
     end
 
-    # Quota-aware catch-up (S3, test 30): if the org's embedding calls would be
-    # metered AND its budget is already exhausted, don't enqueue a storm of jobs
-    # that would each just pause — leave the rest pending until budget returns.
-    # BYOK/non-quota orgs are unaffected (Gate.exhausted? is false for them).
-    embedding_provider = Lalabase::Llm::Factory.embedding_provider_name(@organisation)
-    if Lalabase::Llm::Gate.exhausted?(@organisation, embedding_provider, kind: :embedding)
-      return { success: false, total_jobs: 0,
-               error: I18n.t('services.embedding_reprocessing.quota_exhausted') }
+    case self.class.pause_reason(@organisation)
+    when :access
+      return { success: false, total_jobs: 0, error: I18n.t('views.organisations.indexing.errors.ai_access_missing') }
+    when :quota
+      return { success: false, total_jobs: 0, error: I18n.t('services.embedding_reprocessing.quota_exhausted') }
     end
 
     ActsAsTenant.with_tenant(@organisation) do

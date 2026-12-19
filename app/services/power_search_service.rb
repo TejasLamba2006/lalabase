@@ -54,6 +54,17 @@ class PowerSearchService
       nil
     end
 
+    search_results(question_embedding)
+  rescue Lalabase::Llm::Factory::MissingCredentialError, Lalabase::Llm::AiDisabledError
+    # The access may be withdrawn after the query was sent. Discard its
+    # semantic candidates and re-run only the local, permission-scoped search.
+    @semantic_degraded = true
+    search_results(nil)
+  end
+
+  private
+
+  def search_results(question_embedding)
     weights = dynamic_weights(@query)
 
     # Perform the search with CombinedSearchService
@@ -74,7 +85,7 @@ class PowerSearchService
     # Similarity vectors for the re-scoring below, ONE batch fetch for all results
     # (embedding v2 PR 5, §3.4.1). Skipped without a question embedding — then every
     # similarity is 0.0 anyway, exactly as before.
-    vectors = question_embedding.present? ? sidecar_vectors_for(results) : {}
+    vectors = question_embedding.present? ? sidecar_vectors_for(results, question_embedding) : {}
 
     # Eager-load fragmentable objects to avoid N+1 queries
     preload_fragmentables(results)
@@ -115,8 +126,6 @@ class PowerSearchService
     processed_results
   end
 
-  private
-
   # Similarity vectors for the result fragments, from the SIDECAR (embedding v2
   # PR 5, §3.4.1). The inline fragments.embedding column this used to read is a
   # 1536-only lane since PR 5 (NULL for a non-1536 org, dropped entirely in PR 7),
@@ -133,21 +142,22 @@ class PowerSearchService
   # semantic candidates. Handing that map out instead would drop full-text-only hits
   # to 0.0, a real behaviour change. To be re-evaluated together with
   # CombinedSearchService in PR 7, when the inline columns go.
-  # Rescued like every other AI-touching step of #execute: search is a core feature
-  # and must not 500 because a credential was deactivated between the query
-  # embedding and this lookup. Degrades to 0.0 similarities (full-text ranking) —
-  # the same fail-soft the callers below already expect from a missing vector.
-  def sidecar_vectors_for(fragments)
+  # Lost access invalidates the entire semantic result set. Let #execute
+  # repeat the search using only full text. Other lookup failures merely
+  # leave the local candidates without a similarity score.
+  def sidecar_vectors_for(fragments, vector)
     return {} if fragments.empty?
 
     # :active — the SAME space the query embedding came from (#execute above). Having
     # both resolutions in one class is exactly why they must not drift: a similarity
     # between a target-space vector and an active-space query would be a meaningless
     # number, not an error.
-    space = Lalabase::Llm::Factory.embedding_space_for(@organisation, space: :active)
+    space = Lalabase::Llm::Factory.search_space_for(@organisation, vector: vector)
     ContentEmbedding.where(embeddable_type: 'Fragment', embeddable_id: fragments.map(&:id),
                            organisation_id: @organisation.id, indexed: true, **space)
                     .pluck(:embeddable_id, :embedding).to_h
+  rescue Lalabase::Llm::Factory::MissingCredentialError, Lalabase::Llm::AiDisabledError
+    raise # Discard semantic-only results too.
   rescue StandardError => e
     Rails.logger.warn "PowerSearchService: sidecar vector lookup failed (#{e.class}: #{e.message}). " \
                       'Falling back to full-text ranking.'

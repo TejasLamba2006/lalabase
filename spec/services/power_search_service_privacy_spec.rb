@@ -3,7 +3,9 @@
 require 'rails_helper'
 
 RSpec.describe PowerSearchService, type: :service do
-  let(:organisation) { create(:organisation) }
+  let(:organisation) do
+    create(:organisation, embedding_provider: 'openai', embedding_access_token: 'sk-test-embedding-access')
+  end
   let(:project) { create(:project, organisation: organisation) }
   let(:ticket) { create(:ticket, project: project, organisation: organisation, title: 'Test Ticket') }
   let(:user1) { create(:user) }
