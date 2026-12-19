@@ -256,9 +256,25 @@ RSpec.describe 'Mechanisms behind the claims on lalabase.com' do
     # 'github' itself; that a row holds no address of its own; the address GitCloner
     # clones a row of each provider from; the host of the one API client; and that no
     # Ruby code under app/, lib/ and config/ names GitLab beside the list of the model.
-    # Not seen: a host connected under a name this guard does not know (another service,
-    # a class that never says "gitlab"), an address read from the environment, a second
-    # door that writes rows. What the door answers to a request is pinned in
+    #
+    # Not seen:
+    # * a host connected under a name this guard does not know (another service, a class
+    #   that never says "gitlab");
+    # * an address that does not stand in this code: read from the environment, from a
+    #   setting of the instance or the organisation, or from a column of another table.
+    #   GitHub Enterprise or a self-hosted server would come that way, under the name
+    #   "github";
+    # * a second writer of rows (another door, a service, a job, a task);
+    # * code put together at run time, files that are not Ruby, and code outside app/,
+    #   lib/ and config/.
+    #
+    # It can also turn red where nothing is connected: "provider" in the door's code may
+    # mean something else (the AI provider in a message), a constant may hold 'github',
+    # a column may hold an address that is no host of its own (a page on GitHub). The
+    # message names the line or the column. Whoever reads it decides, and writes the
+    # exception down in the example.
+    #
+    # What the door answers to a request is pinned in
     # spec/controllers/organisations/project_repositories_controller_spec.rb ("ignores
     # the params-provided provider"); that file is not in the CI guard list.
     let(:repository_sentence) do
@@ -269,7 +285,9 @@ RSpec.describe 'Mechanisms behind the claims on lalabase.com' do
     end
 
     # The Ruby code of a file by line number, comments left out: a comment that names a
-    # host connects nothing.
+    # host connects nothing. The reader of rack_attack_params_guard_spec.rb, repeated
+    # here on purpose: two users are no shared helper yet. A token of several lines
+    # counts for the line it starts on.
     def code_lines(file)
       comments = %i[on_comment on_embdoc_beg on_embdoc on_embdoc_end]
       Ripper.lex(Rails.root.join(file).read).reject { |(_, type, _)| comments.include?(type) }
@@ -299,11 +317,20 @@ RSpec.describe 'Mechanisms behind the claims on lalabase.com' do
       expect(beside).to be_empty, <<~MESSAGE
         The connect door names a provider beside the 'github' it writes itself. Read these lines:
         #{located(door_file, beside).join("\n")}
+        A line that means something else (the AI provider in a message) or writes 'github'
+        another way connects nothing: tell it apart in this example. For a line that lets a
+        repository row name another provider:
         #{repository_sentence}
       MESSAGE
 
       # A row holds a name and a token, and no address of its own.
-      expect(ProjectRepository.column_names.grep(/host|url|server|endpoint|domain/)).to be_empty, repository_sentence
+      addresses = ProjectRepository.column_names.grep(/host|url|server|endpoint|domain/)
+      expect(addresses).to be_empty, <<~MESSAGE
+        A repository row has a column that reads like an address: #{addresses.join(', ')}.
+        A column that cannot name another host (a page on GitHub) connects nothing: except it
+        in this example. For a column that says where a repository lives:
+        #{repository_sentence}
+      MESSAGE
 
       # Whatever a row is called, its code is cloned from github.com, and the token is
       # checked against GitHub's API.
@@ -322,7 +349,7 @@ RSpec.describe 'Mechanisms behind the claims on lalabase.com' do
     # cloner, a client, a webhook door, a branch on the provider of a row), and that code
     # would name the host.
     it 'names GitLab in no code beside the list of the model' do
-      files = Rails.root.glob('{app,lib,config}/**/*.{rb,rake}').select { |file| file.read.match?(/gitlab/i) }
+      files = Rails.root.glob('{app,lib,config}/**/*.{rb,rake}').select { |file| file.read.scrub.match?(/gitlab/i) }
                    .map { |file| file.relative_path_from(Rails.root).to_s }.sort
       named = files.flat_map do |file|
         located(file, code_lines(file).select { |_, text| text.match?(/gitlab/i) })
