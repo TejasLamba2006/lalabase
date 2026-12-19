@@ -210,6 +210,7 @@ jobs:
           spec/helpers/timeline_helper_spec.rb
           spec/services/lalabase/safe_markdown_spec.rb
           spec/services/lalabase/indexer/git_cloner_spec.rb
+          spec/services/lalabase/indexer/symbol_access_spec.rb
           spec/services/lalabase/public_address_spec.rb
           spec/services/lalabase/llm/public_endpoint_adapter_spec.rb
           spec/services/lalabase/llm/address_race_spec.rb
@@ -610,6 +611,8 @@ jobs:
           spec/requests/organisations/tickets_timeline_row_spec.rb
           spec/requests/organisations/project_permissions_spec.rb
           spec/requests/organisations/time_report_citation_drilldown_spec.rb
+          spec/requests/organisations/ai_search_setup_spec.rb
+          spec/requests/organisations/project_repositories_reindex_spec.rb
           spec/requests/organisations/ai_settings_activation_spec.rb
           spec/requests/organisations/ai_sync_statuses_spec.rb
           spec/requests/organisations/ai_overview_query_budget_spec.rb
@@ -929,6 +932,16 @@ jobs:
           spec/services/meetings/summary_service_spec.rb
           spec/services/summary_processing_service_spec.rb
           spec/services/lalabase/llm/chat_transport_spec.rb
+          spec/components/neo/chat/semantic_context_spec.rb
+          spec/jobs/repository_embedding_access_spec.rb
+          spec/requests/api/mcp_semantic_symbols_spec.rb
+          spec/requests/organisations/ai_package_embedding_transition_spec.rb
+          spec/requests/organisations/full_text_without_embeddings_spec.rb
+          spec/requests/organisations/meeting_suggestion_matching_spec.rb
+          spec/services/embeddings/embedding_lifecycle_access_spec.rb
+          spec/services/lalabase/llm/embedding_transport_spec.rb
+          spec/system/meeting_suggestion_matching_spec.rb
+          spec/system/semantic_search_availability_spec.rb
           spec/services/lalabase/llm/connection_check_spec.rb
           spec/services/lalabase/llm/model_catalogue_spec.rb
           spec/services/lalabase/llm/provider_isolation_spec.rb
@@ -938,6 +951,7 @@ jobs:
           spec/models/concerns/own_chat_access_spec.rb
           spec/models/organisation_spec.rb
           spec/models/organisation_ai_availability_spec.rb
+          spec/models/organisation_ai_gate_routing_parity_spec.rb
           spec/services/customer_description_generator_spec.rb
           spec/services/bulk_customer_description_generator_spec.rb
           spec/services/actors/generate_group_customer_descriptions_spec.rb
