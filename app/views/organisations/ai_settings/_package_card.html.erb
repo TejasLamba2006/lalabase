@@ -151,12 +151,13 @@
       <% end %>
     <% else %>
       <p class="mb-3 text-sm text-body"><%= ai_package_selection_hint(package) %></p>
+      <%= render 'organisations/ai_settings/search_after_selection', package: package %>
       <%= render Neo::Buttons::ButtonComponent.new(
         variant: :primary,
         size: :medium,
         form: { action: select_package_organisation_ai_settings_path(@organisation),
                 method: :post,
-                params: { ai_package_id: package.id, ai_package_tier_key: package.default_selection_tier.key } }
+                params: Actors::SelectAiPackage.selection_params(@organisation, package:) }
       ) do %>
         <%= t('views.organisations.ai_settings.packages.card.select_button') %>
       <% end %>

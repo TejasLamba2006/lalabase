@@ -116,12 +116,7 @@
     <% end %>
   </div>
 
-  <%# The three blocks below exist exactly when there is a migration to describe.
-      Asked as "did the controller compute the consequences?" rather than as a
-      second `ai_enabled?` read: #load_switch_consequences already decides that,
-      and a view re-deciding it is how the page and the queries behind it drift
-      into disagreeing about which case this is. @estimate is nil precisely when
-      the AI opt-in is off — see the else branch. %>
+  <%# Only a usable destination with AI enabled can start a paid rebuild. %>
   <% if @estimate %>
     <%# 2 — the price. An ESTIMATE and labelled as one (E7): the token count is a
         characters/4 rule of thumb, and the whole corpus is counted although the
@@ -189,37 +184,17 @@
       </div>
     <% end %>
 
-    <%# 4 — what the search does meanwhile (E3, decided as A: name the gap rather
-        than write into both spaces).
-
-        TWO different promises, because two different org states exist:
-          * with a space pointer — the old index keeps serving until the new one is
-            complete, so the BESTAND stays findable throughout; only content created
-            during the window is not, and that gets said out loud.
-          * WITHOUT one — Factory.embedding_space_for(:active) falls back to the
-            CONFIGURED triple, so reads move onto the new, empty space the moment the
-            write lands: search and RAG chat return nothing until the rebuild is done.
-            Printing the reassuring text there is a promise the code does not keep
-            (#437 review, blocker 2). The state is reachable because the pointer is
-            nullable and #431's backfill is fail-soft. %>
-    <div class="mt-4 border rounded-lg p-4 <%= @search_outcome == :search_body ? 'border-cream-300 bg-cream-100' : 'border-amber-300 bg-amber-50' %>">
+    <%# Search continues only with a still authorised reader. %>
+    <div class="mt-4 border rounded-lg p-4 <%= %i[search_body search_return].include?(@search_outcome) ? 'border-cream-300 bg-cream-100' : 'border-amber-300 bg-amber-50' %>">
       <h3 class="text-sm font-bold text-cream-900 uppercase tracking-wide">
         <%= t('views.organisations.ai_settings.packages.switch.search_heading') %>
       </h3>
       <p class="mt-2 text-sm text-cream-800">
         <%= t("views.organisations.ai_settings.packages.switch.#{@search_outcome}") %>
       </p>
-      <%# WHO receives the search input, before and after. The "today" side is the
-          P5 disclosure's own answer — the space that actually SERVES, not the
-          configured lane — so this page cannot name a different recipient than
-          the Art. 13 notice on the chat page does for the same moment. %>
-      <p class="mt-1 text-sm text-cream-800">
-        <%= t('views.organisations.ai_settings.packages.switch.search_recipients',
-              today: @disclosure.embedding_provider_label, after: @target_search_label) %>
-      </p>
       <p class="mt-1 text-sm text-cream-800"><%= t('views.organisations.ai_settings.packages.switch.search_gap') %></p>
     </div>
-  <% else %>
+  <% elsif !@organisation.ai_enabled? %>
     <%# The org's AI opt-in is off — the DB default, so this is the common case.
         Actors::SelectAiPackage#enqueue_jobs returns early for such an org: no
         corpus is re-embedded, nothing is charged, nothing is transmitted. A price
@@ -232,6 +207,8 @@
   <p class="mt-5 text-sm text-body">
     <%= @target_package ? ai_package_selection_hint(@target_package) : ai_deselection_hint(@organisation) %>
   </p>
+  <%= render 'organisations/ai_settings/search_after_selection', package: @target_package,
+                                                               today: @disclosure&.embedding_provider_label %>
   <div class="mt-6 flex flex-wrap items-center gap-3">
     <%# The SAME write the card used to fire directly, with the same blank-id
         convention for the way back (E1-C) — the dialog is a step in front of it,
@@ -243,8 +220,7 @@
       icon: "arrow-left-right",
       form: { action: select_package_organisation_ai_settings_path(@organisation),
               method: :post,
-              params: { ai_package_id: @target_package&.id.to_s,
-                        ai_package_tier_key: @target_package&.default_selection_tier&.key }.compact }
+              params: Actors::SelectAiPackage.selection_params(@organisation, package: @target_package) }
     ) do %>
       <%= t('views.organisations.ai_settings.packages.switch.confirm_button') %>
     <% end %>

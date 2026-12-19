@@ -1,19 +1,8 @@
 # frozen_string_literal: true
 
-# What: POST /ai_settings/select_package — the write behind the §7 package cards,
-#   including the deselect ("Eigene Konfiguration") case and the blocked
-#   embedding-effective switch.
-# Type: Request spec.
-# Why (philosophy): the card grid is only one of TWO doors into this write. A
-#   greyed-out button is a courtesy; the server has to refuse the same switch on
-#   a hand-crafted POST, or the block is decoration. Both doors are asserted here
-#   on purpose — that pairing is the point of the example, not duplication.
-#   The switch protocol (who/when, §7) is checked by reloading the record rather
-#   than by trusting the response: it is the basis for "EU is the default, US the
-#   deliberate deviation", so it has to be written, not merely intended.
-# Contract: a curated pick writes package + tier + protocol; a blank id clears it;
-#   an embedding-effective switch is refused with the Actor's own wording; a
-#   non-admin member gets no write at all.
+# The package and tier forms use one write endpoint. A valid submission
+# records both the choice and the responsible administrator. A switch
+# requiring a rebuild must go through the corresponding cost review.
 
 require 'rails_helper'
 
@@ -28,23 +17,22 @@ RSpec.describe 'Organisations::AiSettings package selection (§7)', type: :reque
     end
   end
 
-  # The org's own (package-less) lane resolves through this one — without it the
-  # switch guard has no "before" triple and fails closed on EVERY pick, so the
-  # happy path would never be reachable.
+  # Supply an operator default to catch accidental fallback on deselection.
   let!(:system_embedding_credential) do
     create(:ai_credential, provider: 'openai', active: true, region: 'eu', company_domicile: 'eu')
   end
 
-  # dims 1536 is the lane the system credential derives, so the default package is
-  # a same-lane pick — the only kind P2 allows at all (E5 until P4). Raising `dims`
-  # is how an example asks for an embedding-EFFECTIVE switch.
-  #
-  # `model` does NOT move the lane on this provider, and that is a provider-specific
-  # quirk worth knowing before writing a fixture: OpenAiProvider and
-  # GoogleVertexProvider answer #default_embedding_model from a CONSTANT, so two
-  # openai packages differing only in embedding_model resolve to the SAME triple.
-  # OpenAiCompatibleProvider (the rail all three EU presets run on) returns the
-  # configured model instead — there the model name alone does move the lane.
+  def selection(package, tier_key = package&.default_selection_tier&.key)
+    Actors::SelectAiPackage.selection_params(organisation, package:, tier_key:)
+  end
+
+  def reviewed_selection(package)
+    get confirm_package_organisation_ai_settings_path(organisation, ai_package_id: package&.id)
+    expect(response).to have_http_status(:ok)
+    form = Nokogiri::HTML(response.body).at_css(%(form[action="#{select_package_organisation_ai_settings_path(organisation)}"]))
+    form.css('input[type="hidden"]').to_h { |input| [input['name'], input['value']] }
+  end
+
   def publish_package(name:, dims: 1536, model: 'text-embedding-3-small')
     credential = create(:ai_credential, region: 'eu', company_domicile: 'eu')
     package = build(:ai_package, name: name, jurisdiction: 'eu_native', active: true,
@@ -66,7 +54,7 @@ RSpec.describe 'Organisations::AiSettings package selection (§7)', type: :reque
       package = publish_package(name: 'Europäisch')
 
       post select_package_organisation_ai_settings_path(organisation),
-           params: { ai_package_id: package.id, ai_package_tier_key: 'fast' }
+           params: selection(package)
 
       expect(response).to redirect_to(
         organisation_ai_settings_path(organisation, package_mode: 'packages')
@@ -83,7 +71,7 @@ RSpec.describe 'Organisations::AiSettings package selection (§7)', type: :reque
       package = publish_package(name: 'Europäisch')
 
       post select_package_organisation_ai_settings_path(organisation),
-           params: { ai_package_id: package.id, ai_package_tier_key: 'fast' }
+           params: selection(package)
 
       expect(flash[:notice]).to eq(
         I18n.t('flash.ai_settings.package_selected', package: 'Europäisch')
@@ -94,7 +82,7 @@ RSpec.describe 'Organisations::AiSettings package selection (§7)', type: :reque
       package = publish_package(name: 'Europäisch')
       organisation.update!(ai_package: package, ai_package_tier_key: 'fast')
 
-      post select_package_organisation_ai_settings_path(organisation), params: { ai_package_id: '' }
+      post select_package_organisation_ai_settings_path(organisation), params: selection(nil)
 
       expect(organisation.reload.ai_package_id).to be_nil
       expect(flash[:notice]).to eq(I18n.t('flash.ai_settings.package_cleared'))
@@ -133,11 +121,8 @@ RSpec.describe 'Organisations::AiSettings package selection (§7)', type: :reque
         expect(response.body).not_to include(%(value="#{other_space_package.id}"))
       end
 
-      # The seam has been open since P4a; P4b put a dialog in FRONT of the card,
-      # not a second refusal behind it. Asserted rather than assumed.
-      it 'accepts the same switch on a direct POST and starts the migration' do
-        post select_package_organisation_ai_settings_path(organisation),
-             params: { ai_package_id: other_space_package.id, ai_package_tier_key: 'fast' }
+      it 'accepts the reviewed switch and starts the migration' do
+        post select_package_organisation_ai_settings_path(organisation), params: reviewed_selection(other_space_package)
 
         expect(organisation.reload.ai_package_id).to eq(other_space_package.id)
         expect(flash[:alert]).to be_blank
@@ -167,7 +152,9 @@ RSpec.describe 'Organisations::AiSettings package selection (§7)', type: :reque
       before do
         # Placed directly rather than selected through the seam: the card door is
         # what an org would meet, and this sets up the state behind it.
-        organisation.update!(ai_package: other_space_package, ai_package_tier_key: 'fast')
+        organisation.update!(ai_package: other_space_package, ai_package_tier_key: 'fast',
+                             embedding_provider: 'openai', embedding_access_token: "sk-#{SecureRandom.hex}",
+                             embedding_model: 'text-embedding-3-small', embedding_dims: 1536)
       end
 
       # package_mode=custom opens the pane the way back lives in (D6). An org on a
@@ -190,8 +177,8 @@ RSpec.describe 'Organisations::AiSettings package selection (§7)', type: :reque
         )
       end
 
-      it 'accepts the deselection on a direct POST and migrates the way back' do
-        post select_package_organisation_ai_settings_path(organisation), params: { ai_package_id: '' }
+      it 'accepts the reviewed deselection and migrates to the explicit own search access' do
+        post select_package_organisation_ai_settings_path(organisation), params: reviewed_selection(nil)
 
         expect(organisation.reload.ai_package_id).to be_nil
         expect(flash[:alert]).to be_blank
@@ -200,13 +187,17 @@ RSpec.describe 'Organisations::AiSettings package selection (§7)', type: :reque
         # rather than another hop between packages.
         space = ActsAsTenant.with_tenant(organisation) { EmbeddingSpace.last }
         expect(space.embedding_dims).to eq(1536)
+        expect(space.ai_credential_id).to be_nil
+        expect(space.access_token == organisation.embedding_access_token).to be(true)
       end
     end
 
     # The counterweight: a same-lane package must still be leaveable, or the guard
     # would be a one-way door rather than a rule about the vector space.
     it 'still offers the way back when the custom lane matches' do
-      organisation.update!(ai_package: publish_package(name: 'Europäisch'), ai_package_tier_key: 'fast')
+      organisation.update!(ai_package: publish_package(name: 'Europäisch'), ai_package_tier_key: 'fast',
+                           embedding_provider: 'openai', embedding_access_token: "sk-#{SecureRandom.hex}",
+                           embedding_model: 'text-embedding-3-small', embedding_dims: 1536)
 
       get organisation_ai_settings_path(organisation, package_mode: 'custom')
 
@@ -226,7 +217,7 @@ RSpec.describe 'Organisations::AiSettings package selection (§7)', type: :reque
         organisation.update!(ai_package: publish_package(name: 'Europäisch'), ai_package_tier_key: 'fast',
                              ai_access_token: nil)
 
-        post select_package_organisation_ai_settings_path(organisation), params: { ai_package_id: '' }
+        post select_package_organisation_ai_settings_path(organisation), params: selection(nil)
 
         expect(organisation.reload.ai_package_id).to be_nil
         expect(organisation.ai_custom_access_configured?).to be(false)
@@ -263,7 +254,7 @@ RSpec.describe 'Organisations::AiSettings package selection (§7)', type: :reque
       package = publish_package(name: 'Europäisch')
 
       post select_package_organisation_ai_settings_path(organisation),
-           params: { ai_package_id: package.id, ai_package_tier_key: 'thorough' }
+           params: selection(package, 'thorough')
 
       expect(organisation.reload.ai_package_tier_key).to eq('thorough')
     end
@@ -279,7 +270,7 @@ RSpec.describe 'Organisations::AiSettings package selection (§7)', type: :reque
 
       it 'switches the rung and leaves the package alone' do
         post select_package_organisation_ai_settings_path(organisation),
-             params: { ai_package_id: package.id, ai_package_tier_key: 'thorough' }
+             params: selection(package, 'thorough')
 
         organisation.reload
         expect(organisation.ai_package_tier_key).to eq('thorough')
@@ -288,7 +279,7 @@ RSpec.describe 'Organisations::AiSettings package selection (§7)', type: :reque
 
       it 'answers with the rung wording, not the package one' do
         post select_package_organisation_ai_settings_path(organisation),
-             params: { ai_package_id: package.id, ai_package_tier_key: 'thorough' }
+             params: selection(package, 'thorough')
 
         expect(flash[:notice]).to eq(
           I18n.t('flash.ai_settings.package_tier_selected',
@@ -304,45 +295,24 @@ RSpec.describe 'Organisations::AiSettings package selection (§7)', type: :reque
         successor = publish_package(name: 'Zweitpaket')
 
         post select_package_organisation_ai_settings_path(organisation),
-             params: { ai_package_id: successor.id, ai_package_tier_key: 'thorough' }
+             params: selection(successor, 'thorough')
 
         expect(flash[:notice]).to eq(
           I18n.t('flash.ai_settings.package_selected', package: 'Zweitpaket')
         )
       end
 
-      # The race the Actor's row lock exists for, seen from the FLASH rather than
-      # from the data. Admin B moves the org to a second package, admin A's stale
-      # tab posts the first one back. The Actor behaves correctly — #lock! reloads,
-      # the embedding guard runs, both packages share a lane, so the write goes
-      # through and the org lands back on 'Europäisch'. The question this example
-      # asks is what the customer is TOLD about it.
-      #
-      # Reading the package id before the Actor ran made the controller compare a
-      # value from before the lock against the value after it: stale P against
-      # written P, "no package change", and the flash announced "Rechtsraum und
-      # Suchindex bleiben unverändert" for a write that had just moved the
-      # jurisdiction from the second package back to the first. The one confusion
-      # §2's two axes exist to prevent, arriving through the door P3 opened.
-      #
-      # The competing write goes through update_all ON PURPOSE: it commits the
-      # new package id without touching the controller's in-memory @organisation,
-      # which is exactly the window between #set_organisation and the Actor's lock.
-      it 'reports the package wording when a concurrent write moved the package underneath' do
+      it 'rejects a stale tier form when a concurrent write moved the package underneath' do
         competitor = publish_package(name: 'Zweitpaket')
-        allow(Actors::SelectAiPackage).to receive(:call).and_wrap_original do |original, **kwargs|
-          Organisation.where(id: organisation.id).update_all(ai_package_id: competitor.id)
-          original.call(**kwargs)
-        end
+        fields = selection(package, 'thorough')
+        Organisation.where(id: organisation.id).update_all(ai_package_id: competitor.id)
 
-        post select_package_organisation_ai_settings_path(organisation),
-             params: { ai_package_id: package.id, ai_package_tier_key: 'thorough' }
+        post select_package_organisation_ai_settings_path(organisation), params: fields
 
-        # The write itself is the Actor's business and unchanged by this fix —
-        # asserted so a green flash can never rest on a write that did not happen.
-        expect(organisation.reload.ai_package_id).to eq(package.id)
-        expect(flash[:notice]).to eq(
-          I18n.t('flash.ai_settings.package_selected', package: 'Europäisch')
+        expect(organisation.reload.ai_package_id).to eq(competitor.id)
+        expect(flash[:notice]).to be_blank
+        expect(flash[:alert]).to eq(
+          I18n.t('activerecord.errors.models.organisation.attributes.ai_package.stale_selection')
         )
       end
 
@@ -353,7 +323,7 @@ RSpec.describe 'Organisations::AiSettings package selection (§7)', type: :reque
         organisation.update_columns(ai_package_selected_at: nil, ai_package_selected_by_id: nil)
 
         post select_package_organisation_ai_settings_path(organisation),
-             params: { ai_package_id: package.id, ai_package_tier_key: 'thorough' }
+             params: selection(package, 'thorough')
 
         organisation.reload
         expect(organisation.ai_package_selected_by_id).to eq(admin.id)
@@ -407,7 +377,7 @@ RSpec.describe 'Organisations::AiSettings package selection (§7)', type: :reque
       package = publish_package(name: 'Europäisch')
 
       post select_package_organisation_ai_settings_path(organisation),
-           params: { ai_package_id: package.id, ai_package_tier_key: 'fast' }
+           params: selection(package)
 
       expect(organisation.reload.ai_package_id).to be_nil
       expect(organisation.ai_package_selected_at).to be_nil
@@ -428,7 +398,7 @@ RSpec.describe 'Organisations::AiSettings package selection (§7)', type: :reque
       package = publish_package(name: 'Europäisch')
 
       post select_package_organisation_ai_settings_path(organisation),
-           params: { ai_package_id: package.id, ai_package_tier_key: 'fast' }
+           params: selection(package)
 
       expect(organisation.reload.ai_package_id).to be_nil
     end
