@@ -33,6 +33,7 @@ en:
       empty_scope: No verified input is ready. Check exclusions and gaps before interpreting zero cost.
       current: The current local input is complete and eligible for indexing.
       opted_out: The owner has opted out of indexing.
+      analysis_sources_unverified: The publication scope of the analysis sources cannot be verified.
       not_released: The required permission is missing.
       removed: The documentation page was removed.
       private_post_file: The file belongs to a private comment.
@@ -47,6 +48,7 @@ en:
       missing_file: The file link is missing or ambiguous.
       file_text_unverified: The extracted text cannot be verified against the file.
       file_storage_unverified: File storage was not contacted.
+      symbol_count_mismatch: The local symbol count differs from the last full index at this revision.
       revision_unverified: The local repository index lacks evidence of a complete revision.
       missing_fragments: At least one expected fragment is missing.
       stale_fragments: Stored fragments differ from the current text.

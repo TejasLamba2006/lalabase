@@ -28,21 +28,22 @@ module Embeddings
         raw = owner.plain_text_version
         return %i[unknown file_text_unverified] if mime.blank?
 
-        case ExtractPlainTextProcessingService.text_status(raw, mime)
-        when 'unsupported' then %i[empty unsupported]
-        when 'unavailable' then %i[repair unavailable]
-        when 'empty' then %i[empty empty_file]
-        else
-          # Only the plain text extractor preserves bytes. There is no local
-          # extraction-to-blob digest for PDF, DOCX, RTF or scrubbed text.
-          extractor = ExtractPlainTextProcessingService::SUPPORTED_CONTENT_TYPES[mime]
-          return %i[unknown file_text_unverified] unless extractor == :extract_text_from_text_file &&
-                                                         checksum == ActiveStorage.checksum_implementation.base64digest(raw)
+        status = ExtractPlainTextProcessingService.text_status(raw, mime)
+        return %i[empty unsupported] if status == 'unsupported'
+        return %i[repair unavailable] if status == 'unavailable'
 
-          return %i[excluded not_released] unless owner.opted_in
-
-          FragmentCheck.call(owner:)
+        # A plain-text file preserves bytes, including whitespace. There is
+        # no local extraction-to-blob digest for PDF, DOCX or RTF.
+        extractor = ExtractPlainTextProcessingService::SUPPORTED_CONTENT_TYPES[mime]
+        if extractor == :extract_text_from_text_file
+          return %i[unknown file_text_unverified] unless checksum == ActiveStorage.checksum_implementation.base64digest(raw)
+        elsif status != 'empty'
+          return %i[unknown file_text_unverified]
         end
+        return %i[empty empty_file] if status == 'empty'
+        return %i[excluded not_released] unless owner.opted_in
+
+        FragmentCheck.call(owner:)
       end
     end
   end

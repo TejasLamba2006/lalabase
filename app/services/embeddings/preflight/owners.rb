@@ -5,6 +5,8 @@
 module Embeddings
   module Preflight
     class Owners
+      MeetingIdentity = Data.define(:id, :project_id)
+
       def initialize(organisation:, findings:)
         @organisation = organisation
         @findings = findings
@@ -112,8 +114,21 @@ module Embeddings
         true
       end
 
+      def analysis_problem(owner)
+        context = owner.source_context
+        return if context.nil?
+
+        sources = context['provenance'] if context.is_a?(Hash)
+        return %i[unknown analysis_sources_unverified] unless sources.is_a?(Array) && sources.any? && sources.all?(Hash)
+
+        meeting = MeetingIdentity.new(owner.meeting_id, owner.local_project_id)
+        %i[excluded not_released] unless Assistant::AnalysisSources.publishable?(context:, meeting:)
+      end
+
       def text_problem(owner)
         case owner
+        when MeetingAnalysis
+          return analysis_problem(owner)
         when Note, Post, Ticket
           body = owner.rich_text_content&.body
           # Action Text resolves signed references one by one, potentially

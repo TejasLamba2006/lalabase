@@ -86,6 +86,20 @@ RSpec.describe Embeddings::Preflight::Sources, :ci_guard, :aggregate_failures do
     expect(sources.owners['Meeting']).to eq(excluded: { opted_out: 1 })
   end
 
+  it 'rechecks the publication scope of stored analyses, including malformed provenance' do
+    meeting = create(:meeting, organisation:, project:)
+    sources_by_type = [{ 'type' => 'project', 'id' => project.id }, { 'type' => 'ticket', 'id' => ticket.id },
+                       { 'type' => 'meeting', 'id' => meeting.id, 'project_id' => SecureRandom.uuid }, nil]
+    sources_by_type.each do |source|
+      analysis = create(:meeting_analysis, :published, meeting:, include_in_search: true, content: 'Answer')
+      analysis.update_column(:source_context, { 'provenance' => [source] })
+      fragment(analysis, 'Answer')
+    end
+
+    expect(rows.map(&:status).tally).to eq(ready: 1, excluded: 2, unknown: 1)
+    expect(sources.owners['MeetingAnalysis']).to include(unknown: { analysis_sources_unverified: 1 })
+  end
+
   it 'refuses a stale rich-text mirror, missing Markdown, removed pages and a stale transcript' do
     note = create(:note, organisation:, project:, content: 'Now')
     note.update_columns(plain_text_version: 'Before')
@@ -160,6 +174,14 @@ RSpec.describe Embeddings::Preflight::Sources, :ci_guard, :aggregate_failures do
     expect(sources.findings[:document_head_missing]).to eq(1)
   end
 
+  it 'checks blank plain text against the original checksum before declaring a file empty' do
+    create(:ticket_document, organisation:, ticket:, plain_text_version: '')
+    create(:ticket_document, organisation:, ticket:, plain_text_version: '  ')
+
+    expect(rows).to be_empty
+    expect(sources.owners['TicketDocument']).to eq(unknown: { file_text_unverified: 2 })
+  end
+
   it 'rejects broken tenant, project and parent links and counts only local orphans' do
     other = create(:organisation)
     foreign = ActsAsTenant.with_tenant(other) do
@@ -203,6 +225,19 @@ RSpec.describe Embeddings::Preflight::Sources, :ci_guard, :aggregate_failures do
       vision.id => ContentEmbedding.source_hash_for(vision.content)
     )
     expect(sources.findings[:edited_project_text]).to eq(1)
+  end
+
+  it 'does not use a previous full count after a delta or a different revision' do
+    sha = 'a' * 40
+    create(:project_index, project_repository: repo, status: 'ready', layer_1_status: 'ready', last_indexed_commit: sha)
+    create(:project_index_run, project_repository: repo, commit_sha: sha, symbols_added: 5, created_at: 1.day.ago)
+    create(:project_index_run, project_repository: repo, commit_sha: sha, symbols_added: 2, incremental: true)
+    second = create(:project_repository, project:)
+    create(:project_index, project_repository: second, status: 'ready', layer_1_status: 'ready', last_indexed_commit: sha)
+    create(:project_index_run, project_repository: second, commit_sha: 'b' * 40, symbols_added: 3)
+
+    expect(rows).to be_empty
+    expect(sources.findings).to be_empty
   end
 
   it 'excludes all code inputs once code indexing is withdrawn and still counts local content without a target' do

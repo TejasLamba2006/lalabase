@@ -33,6 +33,7 @@ de:
       empty_scope: Keine geprüfte Eingabe ist bereit. Vor der Bewertung der Nullkosten Ausschlüsse und Lücken prüfen.
       current: Die aktuelle lokale Eingabe ist vollständig und für den Index zugelassen.
       opted_out: Die Quelle ist für die Indexierung gesperrt.
+      analysis_sources_unverified: Die Freigabe der Analysequellen lässt sich nicht prüfen.
       not_released: Die erforderliche Freigabe fehlt.
       removed: Die Dokumentationsseite wurde entfernt.
       private_post_file: Die Datei gehört zu einem privaten Kommentar.
@@ -47,6 +48,7 @@ de:
       missing_file: Der Dateibezug fehlt oder ist nicht eindeutig.
       file_text_unverified: Die Zugehörigkeit des Klartexts zur Datei ist nicht belegt.
       file_storage_unverified: Der Speicherort der Datei wurde nicht abgefragt.
+      symbol_count_mismatch: Die lokale Symbolzahl weicht vom letzten vollständigen Index für diesen Stand ab.
       revision_unverified: Der lokale Repository-Index belegt keinen vollständigen Stand.
       missing_fragments: Mindestens ein erwartetes Fragment fehlt.
       stale_fragments: Die Fragmente stimmen nicht mit dem aktuellen Text überein.
