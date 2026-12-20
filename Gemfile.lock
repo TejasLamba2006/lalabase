@@ -3,7 +3,7 @@ GEM
   specs:
     Ascii85 (2.0.1)
     RedCloth (4.3.4)
-    action_text-trix (2.1.19)
+    action_text-trix (2.1.21)
       railties
     actioncable (8.1.4.1)
       actionpack (= 8.1.4.1)
