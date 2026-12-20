@@ -69,8 +69,8 @@ others find it.
   project.
 - **Time tracking.** Several sessions per ticket, each one billable on its own, with exports
   for the invoice.
-- **Documentation.** Notes and documents in the project, and a folder in your GitHub or GitLab
-  repository becomes the project's docs.
+- **Documentation.** Notes and documents in the project, and a folder in your GitHub repository
+  becomes the project's docs.
 - **Meetings.** Transcript, AI summary and the tasks that follow from it.
 - **AI assistant.** One question across tickets, docs, time and meetings, or about the one ticket
   or meeting you are looking at, answered with its sources.

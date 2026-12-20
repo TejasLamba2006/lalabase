@@ -23,23 +23,18 @@ repository.
 One search at the top level that finds tickets, comments and knowledge across every client you
 work with. No more switching into the right organisation first to find something.
 
-### 2. Conversations with clients
-
-Talk to your client directly in Lalabase, next to tickets and meetings. Questions, agreements
-and decisions stay with the project instead of disappearing into personal inboxes.
-
-### 3. Reply by email
+### 2. Reply by email
 
 Anyone who gets a notification about a conversation or a ticket can simply reply to the email,
 and the reply appears in Lalabase. Clients do not have to log in for that.
 
-### 4. Import emails
+### 3. Import emails
 
 Every organisation gets its own address. An email forwarded there becomes a conversation with
 the client or in the project, so client mail lands where the project lives in a couple of
 clicks.
 
-### 5. Link tickets to commits and pull requests
+### 4. Link tickets to commits and pull requests
 
 Lalabase picks up references such as `Fixes #187` in commits and pull requests on GitHub and
 GitLab and shows them on the ticket, optionally moving the ticket's status when the pull

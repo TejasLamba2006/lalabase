@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require 'rails_helper'
+require 'ripper'
 
 # What: the mechanisms that hold up the promises lalabase.com makes about this product.
 # Why:  the feature pages describe the product to people who have not signed anything.
@@ -242,9 +243,131 @@ RSpec.describe 'Mechanisms behind the claims on lalabase.com' do
         .to include(Lalabase::Tools::CreateTicket, Lalabase::Tools::PostComment)
     end
 
-    # "Nur GitHub und GitLab."
-    it 'accepts exactly the two repository providers the page names' do
-      expect(ProjectRepository::PROVIDERS).to contain_exactly('github', 'gitlab')
+    # "Nur GitHub. GitLab oder ein selbst betriebener Git-Server ist heute nicht angebunden."
+    #
+    # Until 2026-12-19 the page said "Nur GitHub und GitLab.", and this example compared
+    # ProjectRepository::PROVIDERS with those two names. That list says what a row may be
+    # called, and the schema is prepared for a second name. A name in it connects
+    # nothing: the page promised a host the code never reached. So the question goes to
+    # the places that reach a repository, not to the list.
+    #
+    # ⚠️ A tripwire, not a proof. Asked, in two examples: what the connect form may name,
+    # and that the code of the connect door mentions a provider only where it writes
+    # 'github' itself; that a row has no column beside the ones the example lists, none
+    # of which says where a repository lives; the address GitCloner clones a row of each
+    # provider from; the host of the one API client; and that no Ruby code under app/,
+    # lib/ and config/ names GitLab beside the list of the model.
+    #
+    # Not seen:
+    # * a host connected under a name this guard does not know (another service, a class
+    #   that never says "gitlab");
+    # * an address that does not stand in this code: read from the environment, from a
+    #   setting of the instance or the organisation, from a column of another table, or
+    #   from a column of today that is given another meaning. GitHub Enterprise or a
+    #   self-hosted server would come that way, under the name "github";
+    # * a second writer of rows (another door, a service, a job, a task);
+    # * code put together at run time, files that are not Ruby, and code outside app/,
+    #   lib/ and config/.
+    #
+    # It can also turn red where nothing is connected: "provider" in the door's code may
+    # mean something else (the AI provider in a message), a constant may hold 'github',
+    # a new column may say nothing about a host, a text may only mention GitLab (the
+    # description of a tool, a hint). The message names the line or the column. Whoever
+    # reads it decides, and writes the exception down in the example.
+    #
+    # What the door answers to a request is pinned in
+    # spec/controllers/organisations/project_repositories_controller_spec.rb ("ignores
+    # the params-provided provider"); that file is not in the CI guard list.
+    let(:repository_sentence) do
+      'The documentation chapter on lalabase.com says only GitHub is connected ' \
+        '(gboyke/lalabase-website, static.features_page.sections.docs.detail.limits, and ' \
+        'spec/requests/static/features_spec.rb there). If another host is connected now, ' \
+        'that sentence is false and has to be rewritten there.'
+    end
+
+    # The Ruby code of a source by line number, comments left out: a comment that names a
+    # host connects nothing. The reader of rack_attack_params_guard_spec.rb, repeated
+    # here on purpose: two users are no shared helper yet. A token of several lines
+    # counts for the line it starts on. Bytes that are no UTF-8 are replaced first, so
+    # such a file is read like every other.
+    def code_lines(source)
+      comments = %i[on_comment on_embdoc_beg on_embdoc on_embdoc_end]
+      Ripper.lex(source.scrub).reject { |(_, type, _)| comments.include?(type) }
+            .group_by { |((line, _), _, _)| line }
+            .transform_values { |tokens| tokens.map { |(_, _, text)| text }.join }
+    end
+
+    def located(file, lines) = lines.map { |line, text| "#{file}:#{line}: #{text.strip}" }
+
+    it 'connects a repository to GitHub and to no other host' do
+      # The connect form names no provider: the door takes a name and a token ...
+      door = Organisations::ProjectRepositoriesController.new
+      door.params = ActionController::Parameters.new(
+        project_repository: { full_name: 'acme/app', access_token: 'token', provider: 'gitlab' }
+      )
+      expect(door.send(:repository_params).to_h.keys).to contain_exactly('full_name', 'access_token'),
+                                                         repository_sentence
+
+      # ... and writes the provider itself. Every mention of a provider in its code is
+      # that one literal: an assignment, a parameter or a constant would be another way in.
+      door_file = 'app/controllers/organisations/project_repositories_controller.rb'
+      mentions = code_lines(Rails.root.join(door_file).read).select { |_, text| text.match?(/\bprovider\b/) }
+      beside = mentions.select { |_, text| text.gsub("provider: 'github'", '').match?(/\bprovider\b/) }
+      expect(mentions).to be_present,
+                          "#{door_file} writes no provider any more. Whatever writes it now is the door this " \
+                          "example has to read. #{repository_sentence}"
+      expect(beside).to be_empty, <<~MESSAGE
+        The connect door names a provider beside the 'github' it writes itself. Read these lines:
+        #{located(door_file, beside).join("\n")}
+        A line that means something else (the AI provider in a message) or writes 'github'
+        another way connects nothing: tell it apart in this example. For a line that lets a
+        repository row name another provider:
+        #{repository_sentence}
+      MESSAGE
+
+      # A row holds a name and a token, and no address of its own. Its columns are a closed
+      # list, so no name of a column is guessed: a new one is read before it joins the list.
+      read_columns = %w[id organisation_id project_id provider provider_repo_id full_name default_branch
+                        access_token connected_by_user_id connected_at created_at updated_at webhook_secret]
+      unread = ProjectRepository.column_names - read_columns
+      expect(unread).to be_empty, <<~MESSAGE
+        A repository row has a column this example has not read: #{unread.join(', ')}.
+        A column that says nothing about where a repository lives joins the list in this
+        example. For a column that names a host or an address:
+        #{repository_sentence}
+      MESSAGE
+
+      # Whatever a row is called, its code is cloned from github.com, and the token is
+      # checked against GitHub's API.
+      clone_hosts = ProjectRepository::PROVIDERS.to_h do |name|
+        row = ActsAsTenant.without_tenant do
+          ProjectRepository.new(provider: name, full_name: 'acme/app', access_token: 'token')
+        end
+        [name, URI.parse(Lalabase::Indexer::GitCloner.new(row).send(:clone_url)).host]
+      end
+      expect(clone_hosts.values.uniq).to eq(['github.com']),
+                                         "Rows are cloned from #{clone_hosts}. #{repository_sentence}"
+      expect(URI.parse(Lalabase::Github::Client::BASE_URL).host).to eq('api.github.com'), repository_sentence
+    end
+
+    # The other half of the same sentence: a second host would come as code of its own (a
+    # cloner, a client, a webhook door, a branch on the provider of a row), and that code
+    # would name the host.
+    it 'names GitLab in no code beside the list of the model' do
+      outside = Rails.root.glob('{app,lib,config}/**/*.{rb,rake}').sort.flat_map do |file|
+        source = file.read.scrub
+        next [] unless source.match?(/gitlab/i)
+
+        located(file.relative_path_from(Rails.root), code_lines(source).select { |_, text| text.match?(/gitlab/i) })
+      end.grep_v(%r{\Aapp/models/project_repository\.rb:\d+: PROVIDERS = })
+
+      expect(outside).to be_empty, <<~MESSAGE
+        Code names GitLab outside ProjectRepository::PROVIDERS:
+        #{outside.join("\n")}
+        A text that only mentions GitLab (the description of a tool, a hint) connects
+        nothing: except its line in this example. For code that reaches GitLab:
+        #{repository_sentence}
+      MESSAGE
     end
 
     # "Im Auslieferungszustand ist ein Gespräch nicht durchsuchbar." The sentence is about

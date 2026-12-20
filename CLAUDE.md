@@ -3256,7 +3256,7 @@ CI guard list through its directory entry:
 | Guard | Pins |
 |---|---|
 | `website_quoted_facts_guard_spec.rb` | **Values** quoted literally by a page: Devise `confirm_within`, `UnconfirmedSignupPurgeJob::RETENTION`, `AcquisitionSource::RETENTION`, `FounderSignup::REVENUE_BANDS`, the `path_prefix` default. The website keeps its copy in `CoreFacts` |
-| `website_feature_claims_guard_spec.rb` | **Mechanisms** behind feature-page promises: no stopwatch, no monetary amounts, seven switches, only GitHub and GitLab, chat does not write, … |
+| `website_feature_claims_guard_spec.rb` | **Mechanisms** behind feature-page promises: no stopwatch, no monetary amounts, seven switches, only GitHub, chat does not write, … |
 | `ai_provider_disclosure_guard_spec.rb` | **Which AI providers** the code can offer. The privacy policy in the other repository must formally name each of them; this is the half only this repository can answer |
 
 * **Red never means only “code” here.** Either the change is wrong, or a sentence on a
