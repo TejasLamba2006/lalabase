@@ -71,23 +71,28 @@ module Embeddings
       # The factory's metadata path only validates local access and reads the
       # adapter stamp. Preloading spaces above keeps model names out of SQL.
       def effective_stamp
-        triple = Lalabase::Llm::Factory.embedding_triple_for(@org, package: :current)
-        @access = :available
+        @access, triple = resolve(@org)
+        # A revoked or unreadable credential in the legacy space can fail
+        # the same validation as the selected access. The factory checks
+        # held spaces only on persisted organisations. An unsaved copy
+        # isolates the current selection without changing the original.
+        if @access == :invalid && @org.embedding_spaces.any?
+          current, = resolve(@org.dup)
+          @access = :conflict if current == :available
+        end
         triple
+      end
+
+      def resolve(organisation)
+        [:available, Lalabase::Llm::Factory.embedding_triple_for(organisation, package: :current)]
       rescue Lalabase::Llm::Factory::MissingCredentialError => e
-        @access = case e.reason
-                  when :not_configured then :missing
-                  when :conflict then :conflict
-                  else :invalid
-                  end
-        nil
+        state = { not_configured: :missing, conflict: :conflict }.fetch(e.reason, :invalid)
+        [state, nil]
       rescue TypeError, NoMethodError => e
-        # The factory also visits a matching historical credential. Its
-        # additional_config can predate validation of the JSON shape.
+        # Historical additional_config can predate validation of the JSON shape.
         raise if e.is_a?(NoMethodError) && e.name != :dig
 
-        @access = :invalid
-        nil
+        [:invalid, nil]
       end
 
       def current_recipient

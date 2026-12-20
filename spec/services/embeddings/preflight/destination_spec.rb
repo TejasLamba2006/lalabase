@@ -192,6 +192,31 @@ RSpec.describe Embeddings::Preflight::Destination, :ci_guard, :aggregate_failure
     expect(target.uncertainties).to include(:legacy_conflict)
   end
 
+  it 'isolates a revoked historical credential from valid current access to the same stamp' do
+    own_access
+    credential.update_column(:enabled, false)
+    ActsAsTenant.with_tenant(organisation) { create(:embedding_space, organisation:, ai_credential_id: credential.id) }
+
+    target = read
+    expect(target.blockers).to be_empty
+    expect(target.report).to include(access: :conflict, effective: nil)
+    expect(target.uncertainties).to include(:legacy_conflict)
+
+    organisation.update_column(:embedding_access_token, 'invalid')
+    expect(read.blockers).to include(:invalid_embedding_access)
+  end
+
+  it 'keeps a damaged historical token from invalidating the selected package' do
+    select_package
+    ActsAsTenant.with_tenant(organisation) do
+      space = create(:embedding_space, organisation:, embedding_dims: 768)
+      EmbeddingSpace.where(id: space.id).update_all("access_token = 'unreadable-token'")
+    end
+    target = read
+    expect(target.blockers).to be_empty
+    expect(target.uncertainties).to include(:legacy_conflict)
+  end
+
   describe 'recipient evidence' do
     let(:binding) do
       { 'version' => 1, 'provider' => 'openai', 'kind' => 'system', 'credential_id' => credential.id,
