@@ -915,6 +915,7 @@ jobs:
           spec/services/embeddings/nearest_neighbors_halfvec_spec.rb
           spec/services/embeddings/nearest_neighbors_spec.rb
           spec/services/embeddings/pending_embeddings_spec.rb
+          spec/services/embeddings/preflight_spec.rb
           spec/services/embeddings/preflight/destination_spec.rb
           spec/services/embeddings/preflight/estimate_spec.rb
           spec/services/embeddings/preflight/sources_spec.rb

@@ -1,0 +1,364 @@
+# frozen_string_literal: true
+
+require 'rails_helper'
+require 'rake'
+require 'open3'
+require_relative '../../migrations/embedding_schema_helpers'
+
+RSpec.describe Embeddings::Preflight, :ci_guard, :chat_wire, :real_transactions do
+  include EmbeddingSchemaHelpers
+
+  let(:org) { create(:organisation, :ai_disabled) }
+  let(:other) { create(:organisation, :ai_disabled) }
+  let(:project) { create(:project, organisation: org) }
+  let(:task) { Rake::Task['embeddings:preflight'] }
+
+  before do
+    Rails.application.load_tasks unless Rake::Task.task_defined?('embeddings:preflight')
+    ActsAsTenant.current_tenant = org
+  end
+
+  def fragment(text = 'Local source.')
+    ticket = create(:ticket, organisation: org, project:, title: text, content: nil, embeddings_creation_flag: true)
+    create(:fragment, organisation: org, fragmentable: ticket, plain_text_content: text)
+  end
+
+  def run_task(*args)
+    task.reenable
+    previous = $stdout
+    $stdout = StringIO.new
+    task.invoke(*args)
+    JSON.parse($stdout.string)
+  ensure
+    $stdout = previous
+  end
+
+  it 'counts processed sources even before the first generation, while AI is off' do
+    fragment
+    ActsAsTenant.with_tenant(other) do
+      result = run_task(org.id)
+      expect(result['organisation_id']).to eq(org.id)
+      expect(result['status']).to eq('prohibited')
+      expect(result.dig('estimate', 'total', 'records')).to eq(1)
+      expect(result.dig('inventory', 'generations')).to be_empty
+      expect(ActsAsTenant.current_tenant).to eq(other)
+    end
+  end
+
+  it 'detects one missing and one orphan despite equal counts for the active space' do
+    input = fragment
+    space = create(:embedding_space, organisation: org)
+    org.update!(active_embedding_space: space)
+    create(:content_embedding, organisation: org, embeddable: input, **space.triple,
+                               source_hash: ContentEmbedding.source_hash_for(input.plain_text_content)).update_column(:embeddable_id, SecureRandom.uuid)
+    result = run_task(org.id)
+    expect(result.dig('inventory', 'legacy', 0, 'coverage', 'Fragment')).to include(
+      'physical' => 1, 'matching' => 0, 'missing' => 1, 'orphan' => 1
+    )
+  end
+
+  def store(input, id, hash: ContentEmbedding.source_hash_for(input.plain_text_content))
+    insert_row(:embedding_vectors, organisation_id: org.id, generation_id: id, embeddable_id: input.id,
+                                   embeddable_type: 'Fragment', embedding_dims: 768, source_hash: hash,
+                                   embedded_at: Time.current, embedding: "[#{Array.new(768, 0.1).join(',')}]")
+  end
+
+  def transition(id, from: nil, restore: nil, state: 'completed')
+    kind = if restore
+             'rollback'
+           else
+             (from ? 'selection' : 'cutover')
+           end
+    approval = { package_id: nil, scope: 'full', unit: 'credits', estimated_units: 1, price_basis: SecureRandom.uuid, keep_source: true }
+    event = insert_row(:embedding_transitions, organisation_id: org.id, target_generation_id: id, from_activation_id: from,
+                                               restore_activation_id: restore, kind:, approval:, approver_kind: 'operator',
+                                               approved_by_id: SecureRandom.uuid, approved_at: Time.current, limit_units: 3)
+    where = "WHERE id = #{db.quote(event)}"
+    return event if state == 'approved'
+
+    if state == 'aborted'
+      db.execute("UPDATE embedding_transitions SET state='aborted', reason='operator', finished_at=now() #{where}")
+      return event
+    end
+
+    db.execute("UPDATE embedding_transitions SET state='building', attempt=1 #{where}")
+    return event if state == 'building'
+
+    if state == 'paused'
+      db.execute("UPDATE embedding_transitions SET state='paused', reason='operator' #{where}")
+      return event
+    end
+
+    db.execute("UPDATE embedding_transitions SET state='ready' #{where}")
+    return event if state == 'ready'
+
+    db.transaction do
+      db.execute("UPDATE embedding_transitions SET superseded_by_id=#{db.quote(event)} WHERE id=#{db.quote(from)}") if from
+      db.execute("UPDATE embedding_transitions SET state='completed', finished_at=now() #{where}")
+    end
+    event
+  end
+
+  it 'separates retained generations, stale hashes, orphan rows and a return to the same stamp on another account' do
+    input = fragment
+    gone = fragment('Gone.')
+    first = generation(org)
+    second = generation(org)
+    store(input, first)
+    store(input, second, hash: 'e' * 64)
+    store(gone, second)
+    gone.delete
+    a = transition(first)
+    b = transition(second, from: a)
+    latest = transition(first, from: b, restore: a)
+    transition(generation(org), from: latest, state: 'aborted')
+    foreign = generation(other)
+
+    result = run_task(org.id)
+    inventory = result.fetch('inventory')
+    rows = inventory.fetch('generations').index_by { |row| row.fetch('id') }
+    expect(rows.size).to eq(3)
+    expect(rows).not_to have_key(foreign)
+    expect(rows[first]['transitions']).to eq('active' => 1, 'superseded' => 1)
+    expect(rows[second]['transitions']).to eq('superseded' => 1)
+    expect(rows.values.pluck('transitions')).to include({ 'aborted' => 1 })
+    expect(rows[first].dig('coverage', 'Fragment')).to include('matching' => 1, 'missing' => 0, 'orphan' => 0)
+    expect(rows[second].dig('coverage', 'Fragment')).to include('matching' => 0, 'stale' => 1, 'orphan' => 1)
+    expect(inventory['same_stamp_recipients']).to eq('different' => 3)
+    expect(inventory['held_raw_bytes']).to eq('legacy' => 0, 'generations' => 9216)
+    expect(result['uncertainties']).to include('source_loss')
+    expect(result['uncertainties']).not_to include('open_transition')
+    expect(result.dig('estimate', 'total', 'records')).to eq(1)
+  end
+
+  %w[approved building paused ready].each do |state|
+    it "reports #{state} as open even without a single vector" do
+      transition(generation(org), state:)
+      result = run_task(org.id)
+      expect(result['uncertainties']).to include('open_transition')
+      expect(result.dig('inventory', 'generations', 0, 'transitions')).to eq(state => 1)
+    end
+  end
+
+  it 'does not count the same source twice across generations or reuse an earlier matching vector' do
+    input = fragment('Last.')
+    another = fragment('First.')
+    a = generation(org)
+    b = generation(org)
+    store(input, a)
+    store(another, b)
+    result = run_task(org.id)
+    expect(result.dig('estimate', 'total', 'records')).to eq(2)
+    result.dig('inventory', 'generations').each do |row|
+      expect(row.dig('coverage', 'Fragment')).to include('missing' => 1, 'matching' => 1)
+    end
+  end
+
+  it 'separates unindexed, excluded, stale and unregistered legacy rows without leaking arbitrary types' do
+    space = create(:embedding_space, organisation: org, retired_at: 1.day.ago)
+    note = create(:note, organisation: org, project:, create_embeddings: false)
+    part = create(:fragment, organisation: org, fragmentable: note)
+    input = fragment
+    create(:content_embedding, organisation: org, embeddable: part)
+    create(:content_embedding, organisation: org, embeddable: input, indexed: false,
+                               source_hash: ContentEmbedding.source_hash_for(input.plain_text_content))
+    create(:content_embedding, organisation: org, embeddable: fragment('Changed.'))
+    create(:content_embedding, organisation: org, embeddable: input, embedding_model: 'other')
+      .update_column(:embeddable_type, 'PRIVATE-MARKER')
+
+    result = run_task(org.id)
+    expect(result.to_json).not_to include('PRIVATE-MARKER')
+    expect(result['uncertainties']).to include('missing_pointer')
+    old, unknown = result.dig('inventory', 'legacy')
+    expect(old).to include('id' => space.id, 'retired' => true, 'active' => false)
+    expect(old.dig('coverage', 'Fragment')).to include('indexed' => 2, 'unindexed' => 1, 'excluded' => 1, 'stale' => 1, 'matching' => 0)
+    expect(unknown).to include('unregistered' => true)
+    expect(unknown.dig('coverage', 'unknown_type')).to include('orphan' => 1)
+  end
+
+  it 'keeps a foreign pointer and another tenant’s vector for a local ID out of the report' do
+    input = fragment
+    foreign = ActsAsTenant.with_tenant(other) do
+      create(:content_embedding, organisation: other, embeddable: input, source_hash: ContentEmbedding.source_hash_for(input.plain_text_content))
+      create(:embedding_space, organisation: other, embedding_model: 'FOREIGN-MODEL')
+    end
+    org.update_column(:active_embedding_space_id, foreign.id)
+    create(:embedding_space, organisation: org)
+    result = run_task(org.id)
+    expect(result['uncertainties']).to include('invalid_pointer')
+    expect(result.dig('inventory', 'legacy', 0, 'coverage', 'Fragment')).to include('physical' => 0, 'missing' => 1)
+    expect(result.to_json).not_to include(other.id, foreign.id, 'FOREIGN-MODEL')
+  end
+
+  it 'rejects omitted, malformed, unknown and multiple IDs without switching to a tenant sweep' do
+    [[], [''], ['all'], ['BAD-ARGUMENT'], [SecureRandom.uuid], [org.id, other.id]].each do |arguments|
+      expect do
+        expect { run_task(*arguments) }.to raise_error(SystemExit) { |error| expect(error.status).to eq(64) }
+      end.to output(/\A[^\n]*embeddings:preflight\[ORGANISATION_ID\][^\n]*\n\z/).to_stderr
+    end
+  end
+
+  def select_target
+    credential = create(:ai_credential, :embedding_only, region: 'eu', embedding_cost_per_1m_cents: 3)
+    package = create(:ai_package, jurisdiction: 'self_hosted', embedding_credential: credential,
+                                  embedding_model: 'text-embedding-3-small', embedding_dims: 1536)
+    org.update!(ai_enabled: true, ai_package: package, ai_quota_credits_override: 10, ai_quota_buffer_override: 0)
+  end
+
+  # Capture *all* SQL, including schema, transaction control and failed writes.
+  # Observe Active Job and cache attempts even when their adapters are inert.
+  def observe(&block)
+    statements = []
+    effects = []
+    events = /\A(?:sql\.active_record|enqueue.*\.active_job|cache_.*\.active_support|.*\.active_storage)\z/
+    handler = lambda do |name, *, payload|
+      name == 'sql.active_record' ? statements << payload.fetch(:sql) : effects << name
+    end
+    expect(Lalabase::PublicAddress).not_to receive(:resolve!)
+    expect(Socket).not_to receive(:tcp)
+    expect(TCPSocket).not_to receive(:open)
+    expect(TCPSocket).not_to receive(:new)
+    expect(OpenAI::Client).not_to receive(:new)
+    result = ActiveSupport::Notifications.subscribed(handler, events, &block)
+    expect(statements).to include('SET TRANSACTION READ ONLY')
+    expect(statements).to all(match(/\A\s*(?:SELECT|SHOW|BEGIN|SET TRANSACTION|COMMIT|ROLLBACK)\b/i))
+    expect(statements.grep(/SELECT.*(?:content_embeddings|embedding_vectors)/i).join).not_to match(/\."embedding"|\.\*/)
+    expect(effects).to be_empty
+    expect(wire.calls).to be_empty
+    result
+  end
+
+  it 'returns identical reports and estimates the entire pass even when one space already matches' do
+    select_target
+    input = fragment('0123456789ABCDEF')
+    space = create(:embedding_space, organisation: org)
+    org.update!(active_embedding_space: space)
+    create(:content_embedding, organisation: org, embeddable: input,
+                               source_hash: ContentEmbedding.source_hash_for(input.plain_text_content))
+    first = observe { run_task(org.id) }
+    stdout, stderr, status = Open3.capture3({ 'RAILS_ENV' => 'test', 'LOCALE' => I18n.locale.to_s },
+                                            'bin/rails', "embeddings:preflight[#{org.id}]", chdir: Rails.root.to_s)
+    expect(status.exitstatus).to eq(0), stderr
+    expect(first.to_json).to eq(JSON.parse(stdout).to_json)
+    expect(first['status']).to eq('clarify')
+    expect(first['uncertainties']).to include('account_unbound')
+    expect(first.dig('inventory', 'legacy', 0, 'coverage', 'Fragment')).to include('matching' => 1)
+    expect(first.dig('estimate', 'total')).to include('records' => 1, 'tokens' => 4, 'requests' => 1, 'raw_vector_bytes' => 6144)
+    expect(first.dig('estimate', 'pricing')).to include('credits' => 1, 'micro_eur' => '0.12')
+  end
+
+  it 'shows no work and no minimum charge when disabled with no data' do
+    report = observe { run_task(org.id) }
+    expect(report['status']).to eq('prohibited')
+    expect(report['blockers']).to include('ai_disabled')
+    expect(report['uncertainties']).to include('empty_scope')
+    expect(report.dig('estimate', 'pricing')).to include('credits' => 0, 'micro_eur' => '0.0')
+    expect(report['owners'].keys).to eq(Embeddings::ContentTypes.entries.map(&:model_name))
+  end
+
+  it 'never exports file, endpoint, customer, account, key or input markers, including in logs' do
+    input = fragment('MARKER-content')
+    file = create(:ticket_document, ticket: input.fragmentable, organisation: org, plain_text_version: 'test file content')
+    file.ticket_document_file.blob.update!(filename: 'MARKER-private.txt')
+    org.update_columns(name: 'MARKER-customer', ai_enabled: true, embedding_provider: 'openai_compatible',
+                       embedding_api_base: 'https://example.com/MARKER-address', embedding_access_token: 'MARKER-key',
+                       embedding_organization_id: 'MARKER-header', embedding_model: 'local-vector', embedding_dims: 1536)
+    generation(org, recipient: recipient.merge(provider_organization_id: 'MARKER-account'))
+    log = StringIO.new
+    logger = ActiveSupport::Logger.new(log)
+    Rails.logger.broadcast_to(logger)
+    expect do
+      report = observe { run_task(org.id) }
+      expect(report.to_json).not_to match(/MARKER|#{ContentEmbedding.source_hash_for(input.plain_text_content)}/)
+      expect(report.dig('owners', 'TicketDocument')).to eq('repair' => { 'missing_fragments' => 1 })
+    end.not_to output.to_stderr
+    expect(log.string).not_to include('MARKER')
+  ensure
+    Rails.logger.stop_broadcasting_to(logger) if logger
+  end
+
+  it 'sanitises exceptions after real reads and restores the tenant on rollback' do
+    fragment
+    allow(described_class::Inventory).to receive(:new).and_wrap_original do |method, **args|
+      method.call(**args)
+      expect(db.select_value('SHOW transaction_read_only')).to eq('on')
+      raise 'PRIVATE-FAILURE'
+    end
+    ActsAsTenant.with_tenant(other) do
+      observe do
+        expect do
+          expect { run_task(org.id) }.to raise_error(SystemExit) { |error| expect(error.status).to eq(1) }
+        end.to output("#{I18n.t('embedding_preflight.error')}\n").to_stderr
+      end
+      expect(ActsAsTenant.current_tenant).to eq(other)
+    end
+  end
+
+  it 'scans 251 inputs in three database batches, without querying for each row' do
+    select_target
+    org.update!(code_indexing_enabled: true)
+    project_id = project.id
+    ProjectCapability.insert_all!(Array.new(251) do |index|
+      { name: "Synthetic #{index}", description: '12345678', project_id:, organisation_id: org.id }
+    end)
+    generation(org)
+    # Measure a cold start in its own process. Repeated pages are expected,
+    # one vector query for every source record would exceed both budgets.
+    script = <<~'RUBY'
+      Rails.application.load_tasks
+      reads = batches = 0
+      ActiveSupport::Notifications.subscribe('sql.active_record') do |*, event|
+        next if event[:name] == 'SCHEMA'
+        reads += 1
+        batches += 1 if event[:sql].match?(/FROM "embedding_vectors".*"embeddable_id" IN/)
+      end
+      Rake::Task['embeddings:preflight'].invoke(ENV.fetch('PREFLIGHT_ORG'))
+      puts JSON.generate([reads, batches])
+    RUBY
+    stdout, stderr, status = Open3.capture3({ 'RAILS_ENV' => 'test', 'PREFLIGHT_ORG' => org.id },
+                                            'bin/rails', 'runner', script, chdir: Rails.root.to_s)
+    expect(status.exitstatus).to eq(0), stderr
+    lines = stdout.lines
+    reads, batches = JSON.parse(lines.pop)
+    expect(batches).to eq(3)
+    expect(reads).to be < 65
+    report = JSON.parse(lines.join)
+    expect(report.dig('estimate', 'total')).to include('records' => 251, 'tokens' => 502, 'requests' => 3)
+    expect(report.dig('inventory', 'generations', 0, 'coverage', 'ProjectCapability', 'missing')).to eq(251)
+  end
+
+  it 'does not quote a zero ceiling for incomplete data even when the ready subset is empty' do
+    select_target
+    create(:ticket, organisation: org, project:, content: nil, title: 'Missing fragment')
+    result = I18n.with_locale(:en) { run_task(org.id) }
+    expect(result['summary']).to include('Clarification needed')
+    expect(result.dig('estimate', 'total', 'records')).to eq(0)
+    expect(result.dig('estimate', 'pricing', 'basis')).to eq('no_ready_inputs')
+    expect(result.dig('estimate', 'overall_upper')).to eq('credits' => nil, 'micro_eur' => nil, 'quota_credits' => nil)
+    expect(result.dig('explanations', 'missing_fragments')).to include('fragment')
+  end
+
+  it 'distinguishes a superseded activation from the currently active return' do
+    first = generation(org)
+    a = transition(first)
+    b = transition(generation(org), from: a)
+    transition(first, from: b, restore: a)
+    rows = run_task(org.id).dig('inventory', 'generations')
+    expect(rows.find { |row| row['id'] == first }).to include('active_kind' => 'rollback')
+  end
+
+  it 'checks a Vertex selection locally, including quota, without constructing a transport or exchanging a token' do
+    credential = create(:ai_credential, :google)
+    package = create(:ai_package, jurisdiction: 'self_hosted', embedding_credential: credential,
+                                  embedding_model: Lalabase::Llm::GoogleVertexProvider::DEFAULT_EMBEDDING_MODEL, embedding_dims: 768)
+    org.update!(ai_enabled: true, ai_package: package, ai_quota_credits_override: 0, ai_quota_buffer_override: 0)
+    fragment('One.')
+    fragment('Two.')
+    expect(Lalabase::Llm::GoogleVertexProvider).not_to receive(:build_service_account_credentials)
+    expect(Faraday).not_to receive(:new)
+    result = observe { run_task(org.id) }
+    expect(result.dig('estimate', 'total', 'requests')).to eq(2)
+    expect(result['blockers']).to include('quota_exhausted')
+    expect(result.to_json).not_to include('lala-eu')
+  end
+end

@@ -878,6 +878,33 @@ Directory overview (selection):
   `nearest_neighbors` on inline columns no longer exists in application code. The seam owns
   the metric per record type, the required INNER JOIN (M1) and the 4a index predicates — NEVER build new
   vector searches alongside it. The rest: GC/reindex operations helpers.
+  **Local inventory** — `LOCALE=en bin/rails "embeddings:preflight[11111111-1111-4111-8111-111111111111]"`
+  takes one organisation UUID. The example uses a synthetic ID. Exit 0 means the JSON report
+  completed, 64 means an invalid invocation or missing organisation, 1 means the check failed.
+  German and English summaries explain the stable codes. For Ruby use
+  `Embeddings::Preflight.call(organisation_id: id)` outside a transaction. It opens a read-only
+  repeatable-read snapshot. Never use its status as approval for a transfer.
+  * `Preflight::Sources#each_batch` checks the current tenant, parents, permission and exact text.
+    Explicit exclusions take precedence, then unresolved ownership or provenance, then empty
+    and unsupported inputs or required repairs. Only complete current inputs are ready.
+    `owners` counts owners once, even without fragments. `inputs` counts each actual fragment
+    or direct project input once. Additional findings overlap. Text in a private comment does
+    not grant context or attachment access. Stored checksums can verify byte-preserving text.
+    Other extractions need independent evidence. No storage or repository is contacted.
+  * `inventory` compares each legacy triple and each generation separately. `matching` checks
+    current eligibility and hash, plus the legacy index flag. It proves neither historical
+    parentage nor permission to serve that space. `missing`, `stale`, `unindexed` and extra
+    rows (including orphans) explain differences. Only a completed, unsuperseded transition
+    is active. The old pointer, open target and configured wish can all differ.
+  * `estimate` prices every ready input at the configured target, even on a full match.
+    For example, 251 eight-character ASCII capability descriptions at 1536 dimensions give
+    502 estimated tokens, three requests and 1,542,144 raw bytes. The single-pass bounds
+    assume the indicated tokenizer and tariff. Retries, later changes, storage overhead
+    and missing evidence remain open. Provider micro-euros, tariff credits and the share
+    counted against quota are separate measures. A null value means unknown.
+  * A prohibition takes precedence over a need for clarification. An empty scope requires
+    inspection. Only a fully evidenced preview could be ready. Current access settings
+    have no durable provider account ID, so a matching model alone cannot establish this.
   **Staged switch (PR 6a):** The pointer
   `organisations.active_embedding_space_id` → `embedding_spaces` (triplet + credential snapshot)
   determines which space the seam reads, NOT the org configuration. `ensure_space.rb` creates spaces;
