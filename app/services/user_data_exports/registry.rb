@@ -375,6 +375,8 @@ module UserDataExports
                             'bare reference to the runner, and the changes themselves live on the ' \
                             'tickets and in activities',
       'organisations' => 'ai_activated_by_id is trigger metadata on the org AI opt-in (role model)',
+      'embedding_transitions' => 'Org activation history. approved_by identifies the approving user or operator. ' \
+                                 'superseded_by_id refers to the successor activation.',
       'accounts' => 'owner_id is billing-relationship metadata on an Account (role model, ' \
                     'doc/billing_agentur_konto_plan.md D4); bundled organisations remain the ' \
                     'data controllers for their own content, not the personal export. ' \

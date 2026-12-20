@@ -17,7 +17,7 @@ module EmbeddingSchemaHelpers
 
   def recipient
     { version: 1, kind: 'own', credential_id: nil, account_id: SecureRandom.uuid,
-      endpoint: Digest::SHA256.hexdigest('https://api.openai.com/v1'),
+      endpoint: Digest::SHA256.hexdigest('https://api.example.com/v1'),
       provider_organization_id: nil, region: nil, project_id: nil, location: nil }
   end
 
