@@ -866,7 +866,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_20_120000) do
   create_table "embedding_transitions", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
     t.uuid "organisation_id", null: false
     t.uuid "target_generation_id", null: false
-    t.uuid "approved_by", null: false
+    t.uuid "approved_by_id", null: false
     t.uuid "from_activation_id"
     t.uuid "restore_activation_id"
     t.uuid "superseded_by_id"

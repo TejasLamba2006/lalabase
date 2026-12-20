@@ -65,7 +65,9 @@ RSpec.describe 'Embedding vectors', :ci_guard do
   end
 
   Organisation::SUPPORTED_DIMS.each do |dims|
-    { 'Fragment' => '<->', 'CodeSymbol' => '<=>' }.each do |type, operator|
+    # The two types with an ANN index, queried with the operator the seam uses.
+    %w[Fragment CodeSymbol].each do |type|
+      operator = Embeddings::NearestNeighbors::OPERATORS.fetch(Embeddings::NearestNeighbors::METRICS.fetch(type))
       it "can use the partial HNSW index for #{type} at #{dims} dimensions" do
         cast = Embeddings::NearestNeighbors::INDEX_CAST_TYPE.fetch(dims)
         sql = <<~SQL.squish

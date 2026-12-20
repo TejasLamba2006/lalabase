@@ -15,7 +15,7 @@ RSpec.describe 'Embedding transitions', :ci_guard, :real_transactions do
 
   def approve(owner, target, **attributes)
     insert_row(:embedding_transitions, organisation_id: owner.id, target_generation_id: target,
-                                       kind: 'initial', approver_kind: 'operator', approved_by: SecureRandom.uuid,
+                                       kind: 'initial', approver_kind: 'operator', approved_by_id: SecureRandom.uuid,
                                        approval:, limit_units: 10, approved_at: Time.current, **attributes)
   end
 
@@ -82,7 +82,7 @@ RSpec.describe 'Embedding transitions', :ci_guard, :real_transactions do
     rejects { approve(org, target, kind: 'operator') }
     id = approve(org, target)
     rejects { change(id, approval: approval) }
-    rejects { change(id, approved_by: SecureRandom.uuid) }
+    rejects { change(id, approved_by_id: SecureRandom.uuid) }
     rejects { change(id, target_generation_id: generation(org)) }
     rejects { change(id, state: 'ready') }
     rejects { change(id, state: 'building') }

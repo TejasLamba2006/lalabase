@@ -6,6 +6,8 @@ require_relative '../embedding_integrity_v1'
 # the same model can hold a vector for the same source during a switch.
 class CreateEmbeddingGenerations < ActiveRecord::Migration[8.1]
   UUID = '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+  # Frozen with this migration, not read from Organisation::SUPPORTED_DIMS.
+  DIMS = [768, 1024, 1536, 3072].freeze
 
   def up
     generations
@@ -31,7 +33,7 @@ class CreateEmbeddingGenerations < ActiveRecord::Migration[8.1]
       t.datetime :created_at, null: false
       t.index %i[organisation_id id], unique: true, name: 'embedding_generation_owner'
       t.index %i[organisation_id id embedding_dims], unique: true, name: 'embedding_generation_dimensions'
-      t.check_constraint "embedding_model ~ '[^[:space:]]' AND embedding_dims IN (768, 1024, 1536, 3072)",
+      t.check_constraint "embedding_model ~ '[^[:space:]]' AND embedding_dims IN (#{DIMS.join(', ')})",
                          name: 'embedding_generation_stamp'
       t.check_constraint <<~SQL.squish, name: 'embedding_generation_profile'
         (embedding_provider IN ('openai', 'openai_compatible') AND request_profile IN ('v1:native', 'v1:dimensions'))
@@ -95,7 +97,7 @@ class CreateEmbeddingGenerations < ActiveRecord::Migration[8.1]
     # Empty table. Build these in the migration transaction. Only the 3072
     # index needs half precision, the stored vector remains full precision.
     { 'Fragment' => 'l2', 'CodeSymbol' => 'cosine' }.each do |type, metric|
-      [768, 1024, 1536, 3072].each do |dims|
+      DIMS.each do |dims|
         cast = dims == 3072 ? 'halfvec' : 'vector'
         add_index :embedding_vectors, "((embedding)::#{cast}(#{dims})) #{cast}_#{metric}_ops",
                   using: :hnsw, name: "embedding_vectors_#{type.underscore}_#{dims}_#{metric}",
@@ -107,7 +109,7 @@ class CreateEmbeddingGenerations < ActiveRecord::Migration[8.1]
   def transitions
     create_table :embedding_transitions, id: :uuid do |t| # rubocop:disable Rails/CreateTableWithTimestamps
       t.references :organisation, type: :uuid, null: false, index: false, foreign_key: { on_delete: :cascade }
-      t.uuid :target_generation_id, :approved_by, null: false
+      t.uuid :target_generation_id, :approved_by_id, null: false
       t.uuid :from_activation_id, :restore_activation_id, :superseded_by_id
       t.text :kind, :approver_kind, null: false
       t.text :state, null: false, default: 'approved'
