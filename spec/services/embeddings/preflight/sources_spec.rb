@@ -182,6 +182,17 @@ RSpec.describe Embeddings::Preflight::Sources, :ci_guard, :aggregate_failures do
     expect(sources.owners['TicketDocument']).to eq(unknown: { file_text_unverified: 2 })
   end
 
+  it 'flags stale fragments on empty and unsupported files while retaining both file statuses' do
+    blank = create(:ticket_document, :with_pdf, organisation:, ticket:, plain_text_version: '')
+    unsupported = create(:ticket_document, :with_png, organisation:, ticket:)
+    fragment(blank, 'Old text')
+    fragment(unsupported, 'Other old text')
+
+    expect(rows.map(&:reason)).to eq(%i[stale_fragments stale_fragments])
+    expect(sources.owners['TicketDocument']).to eq(repair: { stale_fragments: 2 })
+    expect(sources.findings).to include(empty_file: 1, unsupported: 1)
+  end
+
   it 'rejects broken tenant, project and parent links and counts only local orphans' do
     other = create(:organisation)
     foreign = ActsAsTenant.with_tenant(other) do
@@ -227,17 +238,30 @@ RSpec.describe Embeddings::Preflight::Sources, :ci_guard, :aggregate_failures do
     expect(sources.findings[:edited_project_text]).to eq(1)
   end
 
-  it 'does not use a previous full count after a delta or a different revision' do
+  it 'treats a successful delta as a lower bound and ignores totals for other revisions' do
     sha = 'a' * 40
     create(:project_index, project_repository: repo, status: 'ready', layer_1_status: 'ready', last_indexed_commit: sha)
     create(:project_index_run, project_repository: repo, commit_sha: sha, symbols_added: 5, created_at: 1.day.ago)
-    create(:project_index_run, project_repository: repo, commit_sha: sha, symbols_added: 2, incremental: true)
+    create(:project_index_run, project_repository: repo, commit_sha: sha, symbols_added: 1, incremental: true)
+    create(:code_symbol, project_repository: repo)
+    create(:code_symbol, project_repository: repo)
     second = create(:project_repository, project:)
     create(:project_index, project_repository: second, status: 'ready', layer_1_status: 'ready', last_indexed_commit: sha)
     create(:project_index_run, project_repository: second, commit_sha: 'b' * 40, symbols_added: 3)
 
-    expect(rows).to be_empty
+    expect(rows.size).to eq(2)
     expect(sources.findings).to be_empty
+  end
+
+  it 'counts a missing vision once across repositories and accepts a local vision' do
+    create(:project_index, project_repository: repo, layer_4_status: 'ready')
+    create(:project_index, project_repository: create(:project_repository, project:), layer_4_status: 'ready')
+    another = create(:project, organisation:)
+    create(:project_index, project_repository: create(:project_repository, project: another), layer_4_status: 'ready')
+    create(:project_layer4_vision, project: another)
+
+    expect(rows.size).to eq(1)
+    expect(sources.findings[:vision_missing]).to eq(1)
   end
 
   it 'excludes all code inputs once code indexing is withdrawn and still counts local content without a target' do

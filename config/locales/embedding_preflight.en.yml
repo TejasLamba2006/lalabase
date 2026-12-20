@@ -48,7 +48,8 @@ en:
       missing_file: The file link is missing or ambiguous.
       file_text_unverified: The extracted text cannot be verified against the file.
       file_storage_unverified: File storage was not contacted.
-      symbol_count_mismatch: The local symbol count differs from the last full index at this revision.
+      symbol_count_mismatch: The local symbol count contradicts the recorded index run at this revision.
+      vision_missing: An indexed project vision is missing. Editorial changes may require recovery from backup.
       revision_unverified: The local repository index lacks evidence of a complete revision.
       missing_fragments: At least one expected fragment is missing.
       stale_fragments: Stored fragments differ from the current text.

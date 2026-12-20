@@ -5,6 +5,9 @@
 module Embeddings
   module Preflight
     class ProjectSources
+      INDEX_FIELDS = %w[last_indexed_commit status layer_1_status layer_1_files_done layer_1_files_total]
+                     .map { |field| "project_indexes.#{field}" }.freeze
+
       def initialize(organisation:, findings:)
         @organisation = organisation
         @findings = findings
@@ -15,9 +18,7 @@ module Embeddings
         return scope.left_joins(:project) unless model == CodeSymbol
 
         check_counts if @organisation.code_indexing?
-        scope.left_joins(project_repository: %i[project project_index])
-             .select('project_indexes.last_indexed_commit, project_indexes.status, project_indexes.layer_1_status',
-                     'project_indexes.layer_1_files_done, project_indexes.layer_1_files_total')
+        scope.left_joins(project_repository: %i[project project_index]).select(*INDEX_FIELDS)
       end
 
       def check(row, text)
@@ -34,22 +35,39 @@ module Embeddings
 
       private
 
-      # Start at the index to catch a complete loss of both symbols and
-      # vectors. Only a full run at this revision records a total. A newer
-      # incremental run invalidates the comparison, even at the same SHA.
+      # Start at the index to catch a complete loss of both sources and
+      # vectors. Repositories in one project share a single vision.
       def check_counts
-        last_run = ProjectIndexRun.where(organisation_id: @organisation.id)
-                                  .where('project_index_runs.project_repository_id = project_indexes.project_repository_id')
-                                  .recent.limit(1)
-                                  .select(<<~SQL.squish)
-                                    CASE WHEN status = 'ready' AND NOT incremental AND commit_sha = project_indexes.last_indexed_commit
-                                         THEN symbols_added END
-                                  SQL
-        local = CodeSymbol.where(organisation_id: @organisation.id)
-                          .where('code_symbols.project_repository_id = project_indexes.project_repository_id').select('COUNT(*)')
-        count = ProjectIndex.where(organisation_id: @organisation.id).joins(project_repository: :project)
-                            .where("(#{last_run.to_sql}) <> (#{local.to_sql})").count
+        # With no surviving symbols the normal per-input check never
+        # runs. Do not equate an absent baseline with an empty repository.
+        ProjectRepository.where(organisation_id: @organisation.id).joins(:project).left_joins(:project_index)
+                         .where.missing(:code_symbols).select(:id, *INDEX_FIELDS).find_each(batch_size: Sources::BATCH_SIZE) do |repo|
+          @findings[:revision_unverified] += 1 unless complete_index?(repo)
+        end
+
+        indexes = ProjectIndex.where(organisation_id: @organisation.id).joins(project_repository: :project)
+        visions = ProjectLayer4Vision.where(organisation_id: @organisation.id).select(:project_id)
+        missing = indexes.where(layer_4_status: 'ready').where.not(project_repositories: { project_id: visions })
+                         .distinct.count('project_repositories.project_id')
+        @findings[:vision_missing] = missing if missing.positive?
+
+        count = inconsistent_symbol_counts(indexes)
         @findings[:symbol_count_mismatch] = count if count.positive?
+      end
+
+      # A full run records the total. An incremental run only counts new
+      # symbols written after the purge, so it establishes a lower bound.
+      # Ignore manual no-op runs, which leave the symbol set untouched.
+      def inconsistent_symbol_counts(indexes)
+        last_run = ProjectIndexRun.where(organisation_id: @organisation.id, status: 'ready')
+                                  .where.not(incremental: true, files_count: 0, symbols_added: 0)
+                                  .where('project_index_runs.project_repository_id = project_indexes.project_repository_id')
+                                  .recent.limit(1).select(:commit_sha, :symbols_added, :incremental)
+        local = CodeSymbol.where(organisation_id: @organisation.id)
+                          .where('code_symbols.project_repository_id = project_indexes.project_repository_id').select('COUNT(*) AS total')
+        indexes.joins("JOIN LATERAL (#{last_run.to_sql}) run ON run.commit_sha = project_indexes.last_indexed_commit")
+               .joins("CROSS JOIN LATERAL (#{local.to_sql}) symbols")
+               .where('symbols.total < run.symbols_added OR (NOT run.incremental AND symbols.total > run.symbols_added)').count
       end
 
       def symbol(row, link)

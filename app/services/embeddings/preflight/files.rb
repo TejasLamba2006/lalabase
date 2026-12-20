@@ -29,7 +29,7 @@ module Embeddings
         return %i[unknown file_text_unverified] if mime.blank?
 
         status = ExtractPlainTextProcessingService.text_status(raw, mime)
-        return %i[empty unsupported] if status == 'unsupported'
+        return empty_file(owner, findings, :unsupported) if status == 'unsupported'
         return %i[repair unavailable] if status == 'unavailable'
 
         # A plain-text file preserves bytes, including whitespace. There is
@@ -40,10 +40,17 @@ module Embeddings
         elsif status != 'empty'
           return %i[unknown file_text_unverified]
         end
-        return %i[empty empty_file] if status == 'empty'
+        return empty_file(owner, findings, :empty_file) if status == 'empty'
         return %i[excluded not_released] unless owner.opted_in
 
         FragmentCheck.call(owner:)
+      end
+
+      def empty_file(owner, findings, reason)
+        return [:empty, reason] if owner.fragments.empty?
+
+        findings[reason] += 1
+        %i[repair stale_fragments]
       end
     end
   end

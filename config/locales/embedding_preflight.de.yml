@@ -48,7 +48,8 @@ de:
       missing_file: Der Dateibezug fehlt oder ist nicht eindeutig.
       file_text_unverified: Die Zugehörigkeit des Klartexts zur Datei ist nicht belegt.
       file_storage_unverified: Der Speicherort der Datei wurde nicht abgefragt.
-      symbol_count_mismatch: Die lokale Symbolzahl weicht vom letzten vollständigen Index für diesen Stand ab.
+      symbol_count_mismatch: Die lokale Symbolzahl widerspricht dem protokollierten Indexlauf für diesen Stand.
+      vision_missing: Eine indexierte Projektvision fehlt. Redaktionelle Änderungen erfordern gegebenenfalls eine Sicherung.
       revision_unverified: Der lokale Repository-Index belegt keinen vollständigen Stand.
       missing_fragments: Mindestens ein erwartetes Fragment fehlt.
       stale_fragments: Die Fragmente stimmen nicht mit dem aktuellen Text überein.

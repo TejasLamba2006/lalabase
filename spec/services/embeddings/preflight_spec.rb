@@ -347,18 +347,44 @@ RSpec.describe Embeddings::Preflight, :ci_guard, :chat_wire, :real_transactions 
     expect(result.dig('explanations', 'missing_fragments')).to include('fragment')
   end
 
-  it 'detects lost symbols even with no surviving vectors, after a full index' do
+  [false, true].each do |incremental|
+    it "detects lost symbols with no surviving vectors after a #{incremental ? 'partial' : 'full'} index" do
+      select_target
+      org.update!(code_indexing_enabled: true)
+      sha = 'a' * 40
+      repo = create(:project_repository, project:)
+      create(:project_index, project_repository: repo, status: 'ready', layer_1_status: 'ready', last_indexed_commit: sha)
+      create(:project_index_run, project_repository: repo, commit_sha: sha, symbols_added: 2, incremental:)
+
+      result = run_task(org.id)
+      expect(result.dig('findings', 'symbol_count_mismatch')).to eq(1)
+      expect(result['uncertainties']).to include('incomplete_sources')
+      expect(result.dig('estimate', 'pricing', 'basis')).to eq('no_ready_inputs')
+      expect(result.dig('estimate', 'overall_upper').values).to all(be_nil)
+    end
+  end
+
+  it 'does not assume an empty repository when both its baseline and its symbols are absent' do
     select_target
     org.update!(code_indexing_enabled: true)
-    sha = 'a' * 40
     repo = create(:project_repository, project:)
-    create(:project_index, project_repository: repo, status: 'ready', layer_1_status: 'ready', last_indexed_commit: sha)
-    create(:project_index_run, project_repository: repo, commit_sha: sha, symbols_added: 2)
+    ProjectIndex.where(project_repository_id: repo.id).delete_all
 
     result = run_task(org.id)
-    expect(result.dig('findings', 'symbol_count_mismatch')).to eq(1)
+    expect(result.dig('findings', 'revision_unverified')).to eq(1)
     expect(result['uncertainties']).to include('incomplete_sources')
-    expect(result.dig('estimate', 'pricing', 'basis')).to eq('no_ready_inputs')
+    expect(result.dig('estimate', 'overall_upper').values).to all(be_nil)
+  end
+
+  it 'keeps the overall cost open if a previously indexed vision has disappeared' do
+    select_target
+    org.update!(code_indexing_enabled: true)
+    repo = create(:project_repository, project:)
+    create(:project_index, project_repository: repo, status: 'ready', layer_4_status: 'ready')
+
+    result = run_task(org.id)
+    expect(result.dig('findings', 'vision_missing')).to eq(1)
+    expect(result['uncertainties']).to include('incomplete_sources')
     expect(result.dig('estimate', 'overall_upper').values).to all(be_nil)
   end
 
