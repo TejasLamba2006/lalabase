@@ -277,6 +277,10 @@ jobs:
           spec/mailers/
           spec/middleware/active_storage_tenant_bypass_spec.rb
           spec/migrations/remove_ticket_id_from_chats_spec.rb
+          spec/migrations/create_embedding_generations_spec.rb
+          spec/migrations/embedding_generations_spec.rb
+          spec/migrations/embedding_transitions_spec.rb
+          spec/migrations/embedding_vectors_spec.rb
           spec/migrations/add_conversation_posted_to_notification_event_type_spec.rb
           spec/jobs/rich_text_embed_variant_job_spec.rb
           spec/models/action_text/rich_text_embed_guard_inclusion_spec.rb
