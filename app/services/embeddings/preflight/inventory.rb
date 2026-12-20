@@ -114,10 +114,10 @@ module Embeddings
       end
 
       def group(key, binding, profile = nil)
-        @bindings[key] << binding if binding
+        @bindings[key] << binding
         provider, model, dims = key
         { stamp: Destination.stamp(provider:, model:, dims:, profile:),
-          recipient_comparison: binding ? Recipient.compare(left: binding, right: @target.recipient) : :unknown,
+          recipient_comparison: Recipient.compare(left: binding, right: @target.recipient),
           coverage: Coverage.new }
       end
 
@@ -135,7 +135,7 @@ module Embeddings
         local(ContentEmbedding).group(*TRIPLE, :embeddable_type, :indexed).order(*TRIPLE).count.each do |parts, count|
           key = parts.first(3)
           type, indexed = parts.last(2)
-          @legacy[key] ||= group(key, nil).merge(unregistered: true)
+          @legacy[key] ||= group(key, { 'provider' => key.first }).merge(unregistered: true)
           @legacy.fetch(key).fetch(:coverage).physical(type, count, indexed ? count : 0)
           @held[:legacy] += 4 * key.last * count
         end

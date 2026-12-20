@@ -84,6 +84,16 @@ RSpec.describe Embeddings::Preflight::Destination, :ci_guard, :aggregate_failure
     expect(read.profile).to eq('v1:native')
   end
 
+  it 'rejects malformed compatible settings even when a separate base URL masks the error in the factory' do
+    select_package
+    credential.update_columns(provider: 'openai_compatible', api_base: 'https://other.example.com/v1', additional_config: 'invalid-json-object')
+
+    target = read
+    expect(target.report).to include(access: :invalid, effective: nil)
+    expect(target.profile).to be_nil
+    expect(target.blockers).to include(:invalid_embedding_access)
+  end
+
   it 'does not infer an account from key material, the billing account, the credential or its settings' do
     select_package
     credential.update_column(:additional_config, { 'account_id' => SecureRandom.uuid })

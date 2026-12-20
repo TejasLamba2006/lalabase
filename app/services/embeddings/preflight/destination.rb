@@ -58,8 +58,14 @@ module Embeddings
         end
         @dims = Organisation::SUPPORTED_DIMS.include?(@explicit_dims) ? @explicit_dims : nil
         @dims = Lalabase::Llm::Provider::DEFAULT_EMBEDDING_DIMS if @explicit_dims.nil? && kind == 'own' && model.present?
-        @config = credential&.additional_config
-        @config = {} unless @config.is_a?(Hash)
+        settings = credential&.additional_config
+        @config = settings.is_a?(Hash) ? settings : {}
+        return unless provider == AiCredential::PROVIDER_OPENAI_COMPATIBLE && !settings.nil? && !settings.is_a?(Hash)
+
+        # A separate api_base can mask invalid JSON settings in the
+        # factory, but the adapter still reads the dimensions flag.
+        @access = :invalid
+        @effective = nil
       end
 
       # The factory's metadata path only validates local access and reads the
@@ -98,7 +104,7 @@ module Embeddings
       end
 
       def request_profile(name)
-        return unless name.present? && dims && provider
+        return unless name.present? && dims && provider && @access != :invalid
         return 'v1:output_dimensionality' if provider == AiCredential::PROVIDER_GOOGLE
 
         unsupported = Lalabase::Llm::OpenAiProvider::EMBEDDING_DIMS_UNSUPPORTED_MODEL_MARKERS

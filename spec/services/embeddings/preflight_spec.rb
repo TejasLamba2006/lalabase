@@ -176,6 +176,15 @@ RSpec.describe Embeddings::Preflight, :ci_guard, :chat_wire, :real_transactions 
     expect(unknown.dig('coverage', 'unknown_type')).to include('orphan' => 1)
   end
 
+  it 'retains provider evidence even when a legacy vector has no registered space' do
+    select_target
+    %w[google openai].each { |provider| create(:content_embedding, organisation: org, embeddable: fragment, embedding_provider: provider) }
+
+    spaces = run_task(org.id).dig('inventory', 'legacy')
+    expect(spaces.to_h { |row| [row.dig('stamp', 'provider'), row['recipient_comparison']] })
+      .to eq('google' => 'different', 'openai' => 'unknown')
+  end
+
   it 'keeps a foreign pointer and another tenant’s vector for a local ID out of the report' do
     input = fragment
     foreign = ActsAsTenant.with_tenant(other) do
