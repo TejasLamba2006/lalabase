@@ -95,6 +95,52 @@ RSpec.describe 'Embedding transitions', :ci_guard, :real_transactions do
     expect(activate(org, generation(org))).to be_present
   end
 
+  it 'accepts each approver kind, scope, unit and reason, and an estimate exactly at the limit' do
+    reasons = %w[operator budget quota access source provider interrupted]
+    terms = %w[full delta activate].product(%w[credits micro_eur]).cycle
+    reasons.each_with_index do |reason, index|
+      scope, unit = terms.next
+      id = approve(org, generation(org), approver_kind: index.even? ? 'user' : 'operator',
+                                         approval: approval.merge(scope:, unit:, package_id: SecureRandom.uuid,
+                                                                  estimated_units: 10))
+      change(id, state: 'building', attempt: 1)
+      change(id, state: 'paused', reason:)
+      change(id, state: 'aborted', finished_at: Time.current)
+    end
+    expect(db.select_values('SELECT DISTINCT reason FROM embedding_transitions')).to match_array(reasons)
+    expect(db.select_values('SELECT DISTINCT approver_kind FROM embedding_transitions')).to contain_exactly('user', 'operator')
+  end
+
+  it 'rejects an unknown approver kind, scope, unit or reason, and a package or estimate of the wrong form' do
+    target = generation(org)
+    rejects { approve(org, target, approver_kind: 'admin') }
+    [{ scope: 'partial' }, { unit: 'eur' }, { package_id: 'basic' }, { estimated_units: 1.5 },
+     { estimated_units: '8' }, { keep_source: 'yes' }].each do |invalid|
+      rejects { approve(org, target, approval: approval.merge(invalid)) }
+    end
+    id = approve(org, target)
+    change(id, state: 'building', attempt: 1)
+    rejects { change(id, state: 'paused', reason: 'tired') }
+  end
+
+  it 'refuses the steps the state machine does not name' do
+    id = approve(org, generation(org))
+    rejects { change(id, state: 'paused', reason: 'operator') }
+    change(id, state: 'building', attempt: 1)
+    rejects { change(id, state: 'completed', finished_at: Time.current) }
+    change(id, state: 'paused', reason: 'operator')
+    rejects { change(id, state: 'ready', reason: nil) }
+    expect(db.select_value("SELECT state FROM embedding_transitions WHERE id = '#{id}'")).to eq('paused')
+  end
+
+  it 'holds one approval per generation outside rollbacks, an aborted one included' do
+    target = generation(org)
+    id = approve(org, target)
+    change(id, state: 'aborted', reason: 'operator', finished_at: Time.current)
+    rejects(ActiveRecord::RecordNotUnique) { approve(org, target) }
+    expect(approve(org, generation(org))).to be_present
+  end
+
   it 'limits a single outstanding batch to the immutable approved budget, including after a pause' do
     id = approve(org, generation(org))
     batch = { id: SecureRandom.uuid, reference: SecureRandom.uuid, attempt: 1, units: 7 }

@@ -52,6 +52,7 @@ RSpec.describe CreateEmbeddingGenerations, :ci_guard do
     RUBY
     output, status = Open3.capture2e({ 'RAILS_ENV' => 'test' }, 'bin/rails', 'runner', script, chdir: Rails.root.to_s)
     expect(status).to be_success, output
-    expect(output).to include("require_relative 'embedding_integrity_v1'", 'EmbeddingIntegrityV1.install(connection)')
+    # Inside Schema.define, where `connection` exists: the last lines before its end.
+    expect(output).to match(/^  require_relative 'embedding_integrity_v1'\n  EmbeddingIntegrityV1\.install\(connection\)\nend\n\z/)
   end
 end

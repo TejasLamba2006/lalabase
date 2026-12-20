@@ -52,6 +52,43 @@ RSpec.describe 'Embedding vectors', :ci_guard do
     rejects { insert_row(:embedding_vectors, **row, embedding: vector(1024)) }
   end
 
+  it 'refreshes a vector in place but never moves it to another source or generation of the organisation' do
+    generation_id = generation(org)
+    insert_row(:embedding_vectors, **attributes_for_vector(source, generation_id))
+    where = "WHERE generation_id = '#{generation_id}'"
+    db.execute("UPDATE embedding_vectors SET source_hash = '#{'b' * 64}', embedded_at = now() #{where}")
+    expect(db.select_value("SELECT source_hash FROM embedding_vectors #{where}")).to eq('b' * 64)
+    sibling = source_for(org, :project_capability)
+    rejects(ActiveRecord::InvalidForeignKey) do
+      db.execute("UPDATE embedding_vectors SET embeddable_id = '#{sibling.id}' #{where}")
+    end
+    rejects(ActiveRecord::InvalidForeignKey) do
+      db.execute("UPDATE embedding_vectors SET generation_id = '#{generation(org)}' #{where}")
+    end
+  end
+
+  it 'rejects an unsupported source type and a source hash that is no lowercase SHA-256' do
+    row = attributes_for_vector(source, generation(org))
+    rejects { insert_row(:embedding_vectors, **row, embeddable_type: 'Ticket') }
+    ['A' * 64, 'a' * 63, 'g' * 64].each do |source_hash|
+      rejects { insert_row(:embedding_vectors, **row, source_hash:) }
+    end
+  end
+
+  it 'keeps the source type check when the source trigger is gone (defense in depth)' do
+    row = attributes_for_vector(source, generation(org))
+    rejects do
+      db.execute('ALTER TABLE embedding_vectors DISABLE TRIGGER embedding_vector_source')
+      insert_row(:embedding_vectors, **row, embeddable_type: 'Ticket')
+    end
+  end
+
+  it 'goes with its organisation, while its generation can never be deleted from under it' do
+    keys = db.foreign_keys(:embedding_vectors).index_by(&:to_table)
+    expect(keys.fetch('organisations').on_delete).to eq(:cascade)
+    expect(keys.fetch('embedding_generations').on_delete).to be_nil
+  end
+
   %i[fragment code_symbol project_capability project_layer4_vision].each do |factory|
     it "accepts a local #{factory} and rejects a different organisation's source on insert and update" do
       row = attributes_for_vector(source_for(org, factory), generation(org))
