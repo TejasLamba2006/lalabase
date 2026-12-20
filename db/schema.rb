@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_17_100000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_20_120000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pgcrypto"
@@ -832,6 +832,21 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_17_100000) do
     t.check_constraint "notification_id IS NOT NULL OR source IS NOT NULL", name: "email_logs_notification_or_source"
   end
 
+  create_table "embedding_generations", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.uuid "organisation_id", null: false
+    t.text "embedding_provider", null: false
+    t.text "embedding_model", null: false
+    t.text "request_profile", null: false
+    t.integer "embedding_dims", null: false
+    t.jsonb "recipient", null: false
+    t.datetime "created_at", null: false
+    t.index ["organisation_id", "id", "embedding_dims"], name: "embedding_generation_dimensions", unique: true
+    t.index ["organisation_id", "id"], name: "embedding_generation_owner", unique: true
+    t.check_constraint "(embedding_provider = ANY (ARRAY['openai'::text, 'openai_compatible'::text])) AND (request_profile = ANY (ARRAY['v1:native'::text, 'v1:dimensions'::text])) OR embedding_provider = 'google'::text AND request_profile = 'v1:output_dimensionality'::text", name: "embedding_generation_profile"
+    t.check_constraint "(jsonb_typeof(recipient) = 'object'::text AND recipient ?& ARRAY['version'::text, 'kind'::text, 'account_id'::text, 'credential_id'::text, 'endpoint'::text, 'provider_organization_id'::text, 'region'::text, 'project_id'::text, 'location'::text] AND (recipient - ARRAY['version'::text, 'kind'::text, 'account_id'::text, 'credential_id'::text, 'endpoint'::text, 'provider_organization_id'::text, 'region'::text, 'project_id'::text, 'location'::text]) = '{}'::jsonb AND (recipient -> 'version'::text) = '1'::jsonb AND (recipient ->> 'account_id'::text) ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'::text AND jsonb_typeof(recipient -> 'endpoint'::text) = 'string'::text AND (recipient ->> 'endpoint'::text) ~ '^[0-9a-f]{64}$'::text AND ((recipient ->> 'kind'::text) = 'own'::text AND (recipient -> 'credential_id'::text) = 'null'::jsonb OR (recipient ->> 'kind'::text) = 'system'::text AND (recipient ->> 'credential_id'::text) ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'::text) AND ((recipient -> 'provider_organization_id'::text) = 'null'::jsonb OR jsonb_typeof(recipient -> 'provider_organization_id'::text) = 'string'::text AND (recipient ->> 'provider_organization_id'::text) ~ '^[^[:space:]]+$'::text) AND ((recipient -> 'region'::text) = 'null'::jsonb OR jsonb_typeof(recipient -> 'region'::text) = 'string'::text AND (recipient ->> 'region'::text) ~ '^[^[:space:]]+$'::text) AND\nCASE\n    WHEN embedding_provider = 'google'::text THEN (recipient ->> 'kind'::text) = 'system'::text AND (recipient -> 'provider_organization_id'::text) = 'null'::jsonb AND jsonb_typeof(recipient -> 'project_id'::text) = 'string'::text AND (recipient ->> 'project_id'::text) ~ '^[^[:space:]]+$'::text AND (recipient ->> 'location'::text) ~ '^[a-z]+-[a-z]+[0-9]+$'::text\n    ELSE (recipient -> 'project_id'::text) = 'null'::jsonb AND (recipient -> 'location'::text) = 'null'::jsonb\nEND) IS TRUE", name: "embedding_generation_recipient"
+    t.check_constraint "embedding_model ~ '[^[:space:]]'::text AND (embedding_dims = ANY (ARRAY[768, 1024, 1536, 3072]))", name: "embedding_generation_stamp"
+  end
+
   create_table "embedding_spaces", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
     t.uuid "organisation_id", null: false
     t.string "embedding_provider", null: false
@@ -846,6 +861,58 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_17_100000) do
     t.uuid "ai_credential_id"
     t.index ["ai_credential_id"], name: "index_embedding_spaces_on_ai_credential_id"
     t.index ["organisation_id", "embedding_provider", "embedding_model", "embedding_dims"], name: "idx_embedding_spaces_unique_triple", unique: true
+  end
+
+  create_table "embedding_transitions", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.uuid "organisation_id", null: false
+    t.uuid "target_generation_id", null: false
+    t.uuid "approved_by", null: false
+    t.uuid "from_activation_id"
+    t.uuid "restore_activation_id"
+    t.uuid "superseded_by_id"
+    t.text "kind", null: false
+    t.text "approver_kind", null: false
+    t.text "state", default: "approved", null: false
+    t.text "reason"
+    t.integer "attempt", default: 0, null: false
+    t.jsonb "approval", null: false
+    t.datetime "approved_at", null: false
+    t.datetime "finished_at"
+    t.bigint "limit_units", null: false
+    t.bigint "reserved_units", default: 0, null: false
+    t.jsonb "inflight_batch"
+    t.index ["organisation_id", "id"], name: "embedding_transition_owner", unique: true
+    t.index ["organisation_id", "target_generation_id"], name: "embedding_transitions_one_origin", unique: true, where: "(kind <> 'rollback'::text)"
+    t.index ["organisation_id"], name: "embedding_transitions_one_current", unique: true, where: "((state = 'completed'::text) AND (superseded_by_id IS NULL))"
+    t.index ["organisation_id"], name: "embedding_transitions_one_open", unique: true, where: "(state = ANY (ARRAY['approved'::text, 'building'::text, 'paused'::text, 'ready'::text]))"
+    t.check_constraint "(jsonb_typeof(approval) = 'object'::text AND approval ?& ARRAY['package_id'::text, 'scope'::text, 'unit'::text, 'estimated_units'::text, 'price_basis'::text, 'keep_source'::text] AND (approval - ARRAY['package_id'::text, 'scope'::text, 'unit'::text, 'estimated_units'::text, 'price_basis'::text, 'keep_source'::text]) = '{}'::jsonb AND ((approval -> 'package_id'::text) = 'null'::jsonb OR (approval ->> 'package_id'::text) ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'::text) AND ((approval ->> 'scope'::text) = ANY (ARRAY['full'::text, 'delta'::text, 'activate'::text])) AND ((approval ->> 'unit'::text) = ANY (ARRAY['credits'::text, 'micro_eur'::text])) AND (approval ->> 'price_basis'::text) ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'::text AND jsonb_typeof(approval -> 'keep_source'::text) = 'boolean'::text AND jsonb_typeof(approval -> 'estimated_units'::text) = 'number'::text AND (approval ->> 'estimated_units'::text) ~ '^[0-9]+$'::text AND ((approval ->> 'estimated_units'::text)::numeric) <= limit_units::numeric) IS TRUE", name: "embedding_transition_approval"
+    t.check_constraint "(kind = ANY (ARRAY['initial'::text, 'cutover'::text, 'selection'::text, 'operator'::text, 'rollback'::text])) AND (kind = ANY (ARRAY['initial'::text, 'cutover'::text])) = (from_activation_id IS NULL) AND (kind = 'rollback'::text) = (restore_activation_id IS NOT NULL) AND id IS DISTINCT FROM from_activation_id AND id IS DISTINCT FROM restore_activation_id AND id IS DISTINCT FROM superseded_by_id AND (approver_kind = ANY (ARRAY['user'::text, 'operator'::text]))", name: "embedding_transition_kind"
+    t.check_constraint "(state = ANY (ARRAY['approved'::text, 'building'::text, 'paused'::text, 'ready'::text, 'completed'::text, 'aborted'::text])) AND (state = ANY (ARRAY['completed'::text, 'aborted'::text])) = (finished_at IS NOT NULL) AND (state = ANY (ARRAY['paused'::text, 'aborted'::text])) = (reason IS NOT NULL) AND (reason IS NULL OR (reason = ANY (ARRAY['operator'::text, 'budget'::text, 'quota'::text, 'access'::text, 'source'::text, 'provider'::text, 'interrupted'::text]))) AND (superseded_by_id IS NULL OR state = 'completed'::text) AND attempt >= 0", name: "embedding_transition_state"
+    t.check_constraint "inflight_batch IS NULL OR ((state = ANY (ARRAY['building'::text, 'paused'::text, 'aborted'::text])) AND jsonb_typeof(inflight_batch) = 'object'::text AND inflight_batch ?& ARRAY['id'::text, 'attempt'::text, 'units'::text, 'reference'::text] AND (inflight_batch - ARRAY['id'::text, 'attempt'::text, 'units'::text, 'reference'::text]) = '{}'::jsonb AND (inflight_batch ->> 'id'::text) ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'::text AND (inflight_batch ->> 'reference'::text) ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'::text AND (inflight_batch -> 'attempt'::text) = to_jsonb(attempt) AND jsonb_typeof(inflight_batch -> 'units'::text) = 'number'::text AND (inflight_batch ->> 'units'::text) ~ '^[0-9]+$'::text AND ((inflight_batch ->> 'units'::text)::numeric) <= reserved_units::numeric) IS TRUE", name: "embedding_transition_batch"
+    t.check_constraint "reserved_units >= 0 AND reserved_units <= limit_units", name: "embedding_transition_limit"
+  end
+
+  create_table "embedding_vectors", primary_key: ["organisation_id", "generation_id", "embeddable_type", "embeddable_id"], force: :cascade do |t|
+    t.uuid "organisation_id", null: false
+    t.uuid "generation_id", null: false
+    t.uuid "embeddable_id", null: false
+    t.text "embeddable_type", null: false
+    t.text "source_hash", null: false
+    t.integer "embedding_dims", null: false
+    t.vector "embedding", null: false
+    t.datetime "embedded_at", null: false
+    t.index "((embedding)::halfvec(3072)) halfvec_cosine_ops", name: "embedding_vectors_code_symbol_3072_cosine", where: "((embeddable_type = 'CodeSymbol'::text) AND (embedding_dims = 3072))", using: :hnsw
+    t.index "((embedding)::halfvec(3072)) halfvec_l2_ops", name: "embedding_vectors_fragment_3072_l2", where: "((embeddable_type = 'Fragment'::text) AND (embedding_dims = 3072))", using: :hnsw
+    t.index "((embedding)::vector(1024)) vector_cosine_ops", name: "embedding_vectors_code_symbol_1024_cosine", where: "((embeddable_type = 'CodeSymbol'::text) AND (embedding_dims = 1024))", using: :hnsw
+    t.index "((embedding)::vector(1024)) vector_l2_ops", name: "embedding_vectors_fragment_1024_l2", where: "((embeddable_type = 'Fragment'::text) AND (embedding_dims = 1024))", using: :hnsw
+    t.index "((embedding)::vector(1536)) vector_cosine_ops", name: "embedding_vectors_code_symbol_1536_cosine", where: "((embeddable_type = 'CodeSymbol'::text) AND (embedding_dims = 1536))", using: :hnsw
+    t.index "((embedding)::vector(1536)) vector_l2_ops", name: "embedding_vectors_fragment_1536_l2", where: "((embeddable_type = 'Fragment'::text) AND (embedding_dims = 1536))", using: :hnsw
+    t.index "((embedding)::vector(768)) vector_cosine_ops", name: "embedding_vectors_code_symbol_768_cosine", where: "((embeddable_type = 'CodeSymbol'::text) AND (embedding_dims = 768))", using: :hnsw
+    t.index "((embedding)::vector(768)) vector_l2_ops", name: "embedding_vectors_fragment_768_l2", where: "((embeddable_type = 'Fragment'::text) AND (embedding_dims = 768))", using: :hnsw
+    t.index ["organisation_id", "embeddable_type", "embeddable_id"], name: "embedding_vectors_by_source"
+    t.check_constraint "embeddable_type = ANY (ARRAY['Fragment'::text, 'CodeSymbol'::text, 'ProjectCapability'::text, 'ProjectLayer4Vision'::text])", name: "embedding_vector_source_type"
+    t.check_constraint "source_hash ~ '^[0-9a-f]{64}$'::text", name: "embedding_vector_source_hash"
+    t.check_constraint "vector_dims(embedding) = embedding_dims", name: "embedding_vector_dimensions"
   end
 
   create_table "founder_signups", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
@@ -2482,8 +2549,16 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_17_100000) do
   add_foreign_key "email_logs", "email_logs", column: "resent_from_id"
   add_foreign_key "email_logs", "notifications"
   add_foreign_key "email_logs", "organisations"
+  add_foreign_key "embedding_generations", "organisations", on_delete: :cascade
   add_foreign_key "embedding_spaces", "ai_credentials", on_delete: :nullify
   add_foreign_key "embedding_spaces", "organisations", on_delete: :cascade
+  add_foreign_key "embedding_transitions", "embedding_generations", column: ["organisation_id", "target_generation_id"], primary_key: ["organisation_id", "id"]
+  add_foreign_key "embedding_transitions", "embedding_transitions", column: ["organisation_id", "from_activation_id"], primary_key: ["organisation_id", "id"]
+  add_foreign_key "embedding_transitions", "embedding_transitions", column: ["organisation_id", "restore_activation_id"], primary_key: ["organisation_id", "id"]
+  add_foreign_key "embedding_transitions", "embedding_transitions", column: ["organisation_id", "superseded_by_id"], primary_key: ["organisation_id", "id"]
+  add_foreign_key "embedding_transitions", "organisations", on_delete: :cascade
+  add_foreign_key "embedding_vectors", "embedding_generations", column: ["organisation_id", "generation_id", "embedding_dims"], primary_key: ["organisation_id", "id", "embedding_dims"]
+  add_foreign_key "embedding_vectors", "organisations", on_delete: :cascade
   add_foreign_key "founder_signups", "accounts"
   add_foreign_key "fragments", "organisations"
   add_foreign_key "glossary_extraction_runs", "organisations", on_delete: :cascade
@@ -2659,4 +2734,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_17_100000) do
   add_foreign_key "view_states", "organisations"
   add_foreign_key "view_states", "users"
   add_foreign_key "webhook_deliveries", "project_repositories", column: "repository_id", on_delete: :cascade
+  require_relative 'embedding_integrity_v1'
+  EmbeddingIntegrityV1.install(connection)
 end

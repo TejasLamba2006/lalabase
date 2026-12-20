@@ -1,0 +1,44 @@
+# frozen_string_literal: true
+
+require 'rails_helper'
+require Rails.root.join('db/migrate/20261220120000_create_embedding_generations')
+require_relative 'embedding_schema_helpers'
+
+# CI starts from schema.rb. Replay the upgrade in a separate namespace and
+# compare the database objects, including the triggers Rails cannot dump.
+RSpec.describe CreateEmbeddingGenerations, :ci_guard do
+  include EmbeddingSchemaHelpers
+
+  def definitions
+    db.select_values(<<~SQL).sort
+      SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid IN (#{tables})
+      UNION ALL SELECT pg_get_triggerdef(oid) FROM pg_trigger WHERE NOT tgisinternal AND tgrelid IN (#{tables})
+      UNION ALL SELECT pg_get_indexdef(indexrelid) FROM pg_index WHERE indrelid IN (#{tables})
+    SQL
+  end
+
+  def tables
+    "'embedding_generations'::regclass, 'embedding_vectors'::regclass, 'embedding_transitions'::regclass"
+  end
+
+  it 'installs the same constraints, indexes and triggers through both paths and protects migrated rows' do
+    loaded = definitions
+    namespace = "embedding_migration_#{SecureRandom.hex(6)}"
+    db.transaction(requires_new: true) do
+      db.execute("CREATE SCHEMA #{namespace}")
+      db.execute("SET LOCAL search_path TO #{namespace}, public")
+      db.execute('CREATE TABLE organisations (id uuid PRIMARY KEY)')
+      migration = described_class.new
+      migration.verbose = false
+      migration.migrate(:up)
+      expect(definitions.map { |definition| definition.gsub("#{namespace}.", 'public.') }).to eq(loaded)
+
+      owner = Organisation.new(id: SecureRandom.uuid)
+      insert_row(:organisations, id: owner.id)
+      generation(owner)
+      rejects { db.execute("UPDATE embedding_generations SET embedding_model = 'changed'") }
+      expect { migration.migrate(:down) }.to raise_error(ActiveRecord::IrreversibleMigration)
+      raise ActiveRecord::Rollback
+    end
+  end
+end
