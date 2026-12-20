@@ -41,4 +41,17 @@ RSpec.describe CreateEmbeddingGenerations, :ci_guard do
       raise ActiveRecord::Rollback
     end
   end
+
+  # The development page "Run pending migrations" dumps the schema inside the
+  # web server, which loads no rake tasks. A process of its own, because this
+  # one may have loaded them for another spec.
+  it 'keeps the trigger installer in a schema dumped outside rake' do
+    script = <<~RUBY
+      raise 'rake tasks loaded' if defined?(Rake::Task) && Rake::Task.tasks.any?
+      ActiveRecord::SchemaDumper.dump(ActiveRecord::Base.connection_pool, $stdout)
+    RUBY
+    output, status = Open3.capture2e({ 'RAILS_ENV' => 'test' }, 'bin/rails', 'runner', script, chdir: Rails.root.to_s)
+    expect(status).to be_success, output
+    expect(output).to include("require_relative 'embedding_integrity_v1'", 'EmbeddingIntegrityV1.install(connection)')
+  end
 end

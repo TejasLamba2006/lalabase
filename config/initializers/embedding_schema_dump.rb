@@ -2,8 +2,10 @@
 
 # Rails' Ruby schema dumper omits PostgreSQL triggers. Keep their versioned
 # installer inside Schema.define so schema:load and db:prepare both run it.
-require 'active_record/schema_dumper'
-
+#
+# An initializer, not a rake file: the development page "Run pending
+# migrations" dumps the schema inside the web server, which loads no rake
+# tasks, and wrote schema.rb without the installer.
 module EmbeddingSchemaDump
   private
 
@@ -18,4 +20,6 @@ module EmbeddingSchemaDump
   end
 end
 
-ActiveRecord::SchemaDumper.prepend(EmbeddingSchemaDump)
+ActiveSupport.on_load(:active_record) do
+  ActiveRecord::SchemaDumper.prepend(EmbeddingSchemaDump)
+end
