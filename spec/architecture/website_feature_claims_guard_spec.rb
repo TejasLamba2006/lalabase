@@ -285,14 +285,14 @@ RSpec.describe 'Mechanisms behind the claims on lalabase.com' do
         'that sentence is false and has to be rewritten there.'
     end
 
-    # The Ruby code of a file by line number, comments left out: a comment that names a
+    # The Ruby code of a source by line number, comments left out: a comment that names a
     # host connects nothing. The reader of rack_attack_params_guard_spec.rb, repeated
     # here on purpose: two users are no shared helper yet. A token of several lines
     # counts for the line it starts on. Bytes that are no UTF-8 are replaced first, so
     # such a file is read like every other.
-    def code_lines(file)
+    def code_lines(source)
       comments = %i[on_comment on_embdoc_beg on_embdoc on_embdoc_end]
-      Ripper.lex(Rails.root.join(file).read.scrub).reject { |(_, type, _)| comments.include?(type) }
+      Ripper.lex(source.scrub).reject { |(_, type, _)| comments.include?(type) }
             .group_by { |((line, _), _, _)| line }
             .transform_values { |tokens| tokens.map { |(_, _, text)| text }.join }
     end
@@ -311,7 +311,7 @@ RSpec.describe 'Mechanisms behind the claims on lalabase.com' do
       # ... and writes the provider itself. Every mention of a provider in its code is
       # that one literal: an assignment, a parameter or a constant would be another way in.
       door_file = 'app/controllers/organisations/project_repositories_controller.rb'
-      mentions = code_lines(door_file).select { |_, text| text.match?(/\bprovider\b/) }
+      mentions = code_lines(Rails.root.join(door_file).read).select { |_, text| text.match?(/\bprovider\b/) }
       beside = mentions.select { |_, text| text.gsub("provider: 'github'", '').match?(/\bprovider\b/) }
       expect(mentions).to be_present,
                           "#{door_file} writes no provider any more. Whatever writes it now is the door this " \
@@ -354,16 +354,16 @@ RSpec.describe 'Mechanisms behind the claims on lalabase.com' do
     # cloner, a client, a webhook door, a branch on the provider of a row), and that code
     # would name the host.
     it 'names GitLab in no code beside the list of the model' do
-      files = Rails.root.glob('{app,lib,config}/**/*.{rb,rake}').select { |file| file.read.scrub.match?(/gitlab/i) }
-                   .map { |file| file.relative_path_from(Rails.root).to_s }.sort
-      named = files.flat_map do |file|
-        located(file, code_lines(file).select { |_, text| text.match?(/gitlab/i) })
-      end
-      list = named.grep(%r{\Aapp/models/project_repository\.rb:\d+: PROVIDERS = })
+      outside = Rails.root.glob('{app,lib,config}/**/*.{rb,rake}').sort.flat_map do |file|
+        source = file.read.scrub
+        next [] unless source.match?(/gitlab/i)
 
-      expect(named - list).to be_empty, <<~MESSAGE
+        located(file.relative_path_from(Rails.root), code_lines(source).select { |_, text| text.match?(/gitlab/i) })
+      end.grep_v(%r{\Aapp/models/project_repository\.rb:\d+: PROVIDERS = })
+
+      expect(outside).to be_empty, <<~MESSAGE
         Code names GitLab outside ProjectRepository::PROVIDERS:
-        #{(named - list).join("\n")}
+        #{outside.join("\n")}
         A text that only mentions GitLab (the description of a tool, a hint) connects
         nothing: except its line in this example. For code that reaches GitLab:
         #{repository_sentence}
