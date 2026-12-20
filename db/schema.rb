@@ -881,6 +881,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_20_120000) do
     t.bigint "limit_units", null: false
     t.bigint "reserved_units", default: 0, null: false
     t.jsonb "inflight_batch"
+    t.index "organisation_id, COALESCE((from_activation_id)::text, 'initial'::text)", name: "embedding_transitions_one_successor", unique: true, where: "(state <> 'aborted'::text)"
     t.index ["organisation_id", "id"], name: "embedding_transition_owner", unique: true
     t.index ["organisation_id", "target_generation_id"], name: "embedding_transitions_one_origin", unique: true, where: "(kind <> 'rollback'::text)"
     t.index ["organisation_id"], name: "embedding_transitions_one_current", unique: true, where: "((state = 'completed'::text) AND (superseded_by_id IS NULL))"

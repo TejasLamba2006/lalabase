@@ -15,15 +15,9 @@ class CreateEmbeddingGenerations < ActiveRecord::Migration[8.1]
   end
 
   def down
-    # Application rollback leaves the additions in place once any generation exists.
-    if connection.select_value('SELECT EXISTS (SELECT FROM embedding_generations)')
-      raise ActiveRecord::IrreversibleMigration, 'Embedding history is in use'
-    end
-
-    drop_table :embedding_transitions
-    drop_table :embedding_vectors
-    drop_table :embedding_generations
-    EmbeddingIntegrityV1.uninstall(connection)
+    # Roll back the application with the unused tables in place. Even a check
+    # for empty tables could race a concurrent first writer.
+    raise ActiveRecord::IrreversibleMigration, 'Preserve embedding history'
   end
 
   private
@@ -132,6 +126,12 @@ class CreateEmbeddingGenerations < ActiveRecord::Migration[8.1]
                                 name: 'embedding_transitions_one_current'
       t.index %i[organisation_id target_generation_id], unique: true, where: "kind <> 'rollback'",
                                                         name: 'embedding_transitions_one_origin'
+      # An approval can observe the old state, wait on the open index and
+      # resume after completion. A predecessor (including the initial slot)
+      # stays claimed through completion, and is released only by an abort.
+      t.index "organisation_id, COALESCE(from_activation_id::text, 'initial')", unique: true,
+                                                                                where: "state <> 'aborted'",
+                                                                                name: 'embedding_transitions_one_successor'
       transition_checks(t)
     end
     add_foreign_key :embedding_transitions, :embedding_generations,

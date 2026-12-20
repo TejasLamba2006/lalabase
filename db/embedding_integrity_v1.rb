@@ -58,9 +58,8 @@ module EmbeddingIntegrityV1
         current_id uuid;
       BEGIN
         IF TG_OP = 'INSERT' THEN
-          PERFORM FROM organisations WHERE id = NEW.organisation_id FOR NO KEY UPDATE;
           SELECT id INTO current_id FROM embedding_transitions
-            WHERE organisation_id = NEW.organisation_id AND state = 'completed' AND superseded_by_id IS NULL FOR SHARE;
+            WHERE organisation_id = NEW.organisation_id AND state = 'completed' AND superseded_by_id IS NULL;
           IF NEW.state <> 'approved' OR NEW.attempt <> 0 OR NEW.reserved_units <> 0
             OR NEW.from_activation_id IS DISTINCT FROM current_id THEN
             RAISE EXCEPTION 'Expected approval against the current activation' USING ERRCODE = '23514';
@@ -79,6 +78,12 @@ module EmbeddingIntegrityV1
         -- index. A deferred constraint below verifies the other half at commit.
         IF OLD.state = 'completed' AND OLD.superseded_by_id IS NULL AND NEW.superseded_by_id IS NOT NULL
           AND to_jsonb(OLD) - 'superseded_by_id' = to_jsonb(NEW) - 'superseded_by_id' THEN
+          RETURN NEW;
+        END IF;
+        -- An interrupted call can settle after cancellation. Keep its charge
+        -- and the terminal outcome, clearing only the reconciliation marker.
+        IF OLD.state = 'aborted' AND OLD.inflight_batch IS NOT NULL AND NEW.inflight_batch IS NULL
+          AND to_jsonb(OLD) - 'inflight_batch' = to_jsonb(NEW) - 'inflight_batch' THEN
           RETURN NEW;
         END IF;
         IF OLD.state IN ('completed', 'aborted') OR to_jsonb(OLD) - mutable <> to_jsonb(NEW) - mutable THEN
@@ -132,15 +137,6 @@ module EmbeddingIntegrityV1
         DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
         WHEN (OLD.superseded_by_id IS NULL AND NEW.superseded_by_id IS NOT NULL)
         EXECUTE FUNCTION embedding_check_successor();
-    SQL
-  end
-
-  def self.uninstall(connection)
-    connection.execute <<~SQL
-      DROP FUNCTION embedding_preserve_history();
-      DROP FUNCTION embedding_check_source();
-      DROP FUNCTION embedding_check_transition();
-      DROP FUNCTION embedding_check_successor();
     SQL
   end
 end

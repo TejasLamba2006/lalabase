@@ -47,6 +47,18 @@ RSpec.describe 'Embedding transitions', :ci_guard, :real_transactions do
     db.select_values("SELECT id FROM embedding_transitions WHERE state = 'completed' AND superseded_by_id IS NULL")
   end
 
+  it 'enforces both partial unique indexes on the organisation alone' do
+    indexes = db.indexes(:embedding_transitions).index_by(&:name)
+    open_index = indexes.fetch('embedding_transitions_one_open')
+    current_index = indexes.fetch('embedding_transitions_one_current')
+    [open_index, current_index].each do |index|
+      expect(index.unique).to be(true)
+      expect(index.columns).to eq(%w[organisation_id])
+    end
+    expect(open_index.where.scan(/'([^']+)'/).flatten).to contain_exactly('approved', 'building', 'paused', 'ready')
+    expect(current_index.where.gsub(/::text|[()]/, '')).to eq("state = 'completed' AND superseded_by_id IS NULL")
+  end
+
   it 'retains a cutover, a selection, a manual switch and a new activation on rollback across both switches' do
     target = generation(org)
     first = activate(org, target, kind: 'cutover')
@@ -108,6 +120,19 @@ RSpec.describe 'Embedding transitions', :ci_guard, :real_transactions do
     expect(current).to eq([id])
   end
 
+  it 'can reconcile an interrupted batch after abort without reopening it or refunding its reservation' do
+    id = approve(org, generation(org))
+    batch = { id: SecureRandom.uuid, reference: SecureRandom.uuid, attempt: 1, units: 7 }
+    change(id, state: 'building', attempt: 1)
+    change(id, reserved_units: 7, inflight_batch: batch)
+    change(id, state: 'aborted', reason: 'operator', finished_at: Time.current)
+    rejects { change(id, inflight_batch: nil, reserved_units: 0) }
+    rejects { change(id, inflight_batch: nil, state: 'building', reason: nil, finished_at: nil) }
+    change(id, inflight_batch: nil)
+    rejects { change(id, inflight_batch: batch) }
+    expect(db.select_rows('SELECT state, reserved_units, inflight_batch FROM embedding_transitions')).to eq([['aborted', 7, nil]])
+  end
+
   it 'rejects cross-tenant references, stale predecessors and rollbacks without a matching past activation' do
     foreign_target = generation(other)
     foreign = activate(other, foreign_target)
@@ -147,6 +172,22 @@ RSpec.describe 'Embedding transitions', :ci_guard, :real_transactions do
       expect(waiting_for_lock?(pid)).to be(true)
     end
     expect(values_of(thread).sole).to be_a(ActiveRecord::RecordNotUnique)
+  ensure
+    stop([thread], [pid], nil)
+  end
+
+  it 'cannot queue a second initial build while the first activation is committing' do
+    id = approve(org, generation(org))
+    ready(id)
+    target = generation(org)
+    thread = pid = nil
+    db.transaction do
+      complete_switch(id)
+      thread, pid = in_thread(:contender, answering: ActiveRecord::RecordNotUnique) { approve(org, target) }
+      expect(waiting_for_lock?(pid)).to be(true)
+    end
+    expect(values_of(thread).sole).to be_a(ActiveRecord::RecordNotUnique)
+    expect(db.select_values('SELECT id FROM embedding_transitions')).to eq([id])
   ensure
     stop([thread], [pid], nil)
   end
