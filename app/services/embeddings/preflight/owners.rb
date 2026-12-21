@@ -14,6 +14,7 @@ module Embeddings
 
       def each
         check_document_heads
+        check_page_counts
         ContentTypes.entries.each do |type|
           relation(type).find_each(batch_size: Sources::BATCH_SIZE) do |owner|
             link = assignment(owner)
@@ -33,6 +34,21 @@ module Embeddings
       def check_document_heads
         missing = Document.where(organisation_id: @organisation.id).where.not(valid_head).count
         @findings[:document_head_missing] = missing if missing.positive?
+      end
+
+      # Each successful sync counts every page, including unchanged ones.
+      # Compare from the set so losing even the last page remains visible.
+      # Without a matching run, NULL skips the comparison.
+      def check_page_counts
+        expected = DocumentationSyncRun.where(organisation_id: @organisation.id, status: 'ready')
+                                       .where('documentation_sync_runs.documentation_set_id = documentation_sets.id')
+                                       .where('documentation_sync_runs.commit_sha = documentation_sets.last_synced_commit')
+                                       .recent.limit(1).select(:pages_synced)
+        active = DocumentationPage.present_pages.where(organisation_id: @organisation.id)
+                                  .where('documentation_pages.documentation_set_id = documentation_sets.id').select('COUNT(*)')
+        mismatches = DocumentationSet.where(organisation_id: @organisation.id).where.not(last_synced_commit: [nil, ''])
+                                     .where('(?) <> (?)', expected, active).count
+        @findings[:page_count_mismatch] = mismatches if mismatches.positive?
       end
 
       # Left joins retain owners missing a required parent. Associations apply
@@ -98,7 +114,6 @@ module Embeddings
         end
         return %i[unknown invalid_parent] unless valid_parent?(owner)
         return %i[excluded old_version] if owner.is_a?(DocumentVersion) && owner.current_version_id != owner.id
-        return %i[unknown missing_markdown] if owner.is_a?(DocumentationPage) && owner.markdown_body.nil?
         return Files.check(owner, link, @findings) if owner.has_attribute?(:file_links)
         return %i[excluded not_released] unless owner.opted_in
 
@@ -125,8 +140,16 @@ module Embeddings
         %i[excluded not_released] unless Assistant::AnalysisSources.publishable?(context:, meeting:)
       end
 
+      def markdown_problem(page)
+        return %i[unknown missing_markdown] if page.markdown_body.nil?
+
+        %i[unknown markdown_unverified] unless Documentation::GitBlob.sha(page.markdown_body) == page.git_blob_sha
+      end
+
       def text_problem(owner)
         case owner
+        when DocumentationPage
+          return markdown_problem(owner)
         when MeetingAnalysis
           return analysis_problem(owner)
         when Note, Post, Ticket

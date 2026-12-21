@@ -42,6 +42,8 @@ de:
       invalid_parent: Die Zuordnung zu Projekt oder übergeordnetem Inhalt ist nicht belegt.
       orphan_fragment: Dem Fragment fehlt ein zugehöriger Inhalt dieser Organisation.
       unknown_owner: Die Art des übergeordneten Inhalts ist unbekannt.
+      page_count_mismatch: Die Anzahl aktiver Dokumentationsseiten weicht vom letzten erfolgreichen Abgleich dieser Revision ab.
+      markdown_unverified: Der lokale Markdown-Text stimmt nicht mit der gespeicherten Prüfsumme überein.
       missing_markdown: Der lokale Markdown-Text fehlt.
       embedded_reference: Eingebettete Verweise wurden nicht aufgelöst.
       missing_rich_text: Der ursprüngliche formatierte Text fehlt.

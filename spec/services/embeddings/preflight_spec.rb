@@ -390,6 +390,36 @@ RSpec.describe Embeddings::Preflight, :ci_guard, :chat_wire, :real_transactions 
     expect(result.dig('explanations', 'missing_fragments')).to include('fragment')
   end
 
+  context 'with a successful documentation sync' do
+    let(:revision) { 'a' * 40 }
+    let(:docs) { create(:documentation_set, project:, last_synced_at: Time.current, last_synced_commit: revision, sync_status: 'ready') }
+
+    before do
+      select_target
+      create(:documentation_sync_run, documentation_set: docs, commit_sha: revision, pages_synced: 1)
+    end
+
+    it 'keeps the ceiling open when the last page and all traces of its contents have disappeared' do
+      result = observe { run_task(org.id) }
+      expect(result.dig('findings', 'page_count_mismatch')).to eq(1)
+      expect(result['explanations']).to have_key('page_count_mismatch')
+      expect(result['uncertainties']).to include('incomplete_sources')
+      expect(result.dig('estimate', 'pricing', 'basis')).to eq('no_ready_inputs')
+      expect(result.dig('estimate', 'overall_upper').values).to all(be_nil)
+    end
+
+    it 'does not price fragments that match corrupted Markdown' do
+      page = create(:documentation_page, documentation_set: docs, markdown_body: '# Changed', git_blob_sha: Documentation::GitBlob.sha('# Original'))
+      create(:fragment, organisation: org, fragmentable: page, plain_text_content: 'Changed', version_token: SecureRandom.uuid)
+
+      result = observe { run_task(org.id) }
+      expect(result.dig('inputs', 'Fragment', 'unknown', 'markdown_unverified')).to eq(1)
+      expect(result['explanations']).to have_key('markdown_unverified')
+      expect(result.dig('estimate', 'total', 'records')).to eq(0)
+      expect(result.dig('estimate', 'overall_upper').values).to all(be_nil)
+    end
+  end
+
   [false, true].each do |incremental|
     it "detects lost symbols with no surviving vectors after a #{incremental ? 'partial' : 'full'} index" do
       select_target

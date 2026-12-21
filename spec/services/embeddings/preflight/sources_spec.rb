@@ -17,6 +17,10 @@ RSpec.describe Embeddings::Preflight::Sources, :ci_guard, :aggregate_failures do
     create(:fragment, organisation:, fragmentable: owner, plain_text_content: text, version_token: token)
   end
 
+  def synced_page(documentation_set, markdown_body)
+    create(:documentation_page, documentation_set:, markdown_body:, git_blob_sha: Documentation::GitBlob.sha(markdown_body))
+  end
+
   it 'starts at every registered owner, even when processed and never fragmented' do
     create(:note, organisation:, project:, embeddings_creation_flag: true)
     title = fragment(ticket, 'Title only')
@@ -42,7 +46,7 @@ RSpec.describe Embeddings::Preflight::Sources, :ci_guard, :aggregate_failures do
     document = create(:document, organisation:, project:)
     version = create(:document_version, organisation:, document:, plain_text_version: 'dummy content')
     document.update!(current_version: version)
-    page = create(:documentation_page, documentation_set: create(:documentation_set, project:), markdown_body: '# Heading')
+    page = synced_page(create(:documentation_set, project:), '# Heading')
     file = create(:ticket_document, organisation:, ticket:, plain_text_version: 'test file content')
     attachment = create(:post_document, organisation:, post:, plain_text_version: 'test file content')
 
@@ -108,7 +112,7 @@ RSpec.describe Embeddings::Preflight::Sources, :ci_guard, :aggregate_failures do
     pages = create(:documentation_set, project:)
     removed = create(:documentation_page, documentation_set: pages, removed_at: Time.current)
     create(:documentation_page, documentation_set: pages, markdown_body: nil)
-    create(:documentation_page, documentation_set: pages, markdown_body: '')
+    synced_page(pages, '')
     old_note = fragment(note, 'Before')
     old_meeting = fragment(meeting, 'Old')
     fragment(removed, 'Removed')
@@ -116,6 +120,66 @@ RSpec.describe Embeddings::Preflight::Sources, :ci_guard, :aggregate_failures do
     expect(verdicts).to include(old_note.id => %i[repair stale_plain_text], old_meeting.id => %i[repair stale_plain_text])
     expect(sources.owners['DocumentationPage']).to eq(excluded: { removed: 1 }, unknown: { missing_markdown: 1 }, empty: { no_text: 1 })
     expect(rows.size).to eq(3)
+  end
+
+  describe 'documentation mirrors' do
+    let(:revision) { 'a' * 40 }
+    let(:pages) { create(:documentation_set, project:, sync_status: 'ready', last_synced_commit: revision, last_synced_at: Time.current) }
+
+    it 'checks active pages against the stored blob even when the fragments match the damaged Markdown' do
+      cleared = synced_page(pages, '# Original')
+      cleared.update_column(:markdown_body, '')
+      edited = synced_page(pages, '# Original')
+      edited.update_column(:markdown_body, '# Edited')
+      stale = fragment(edited, 'Edited')
+      verified = fragment(synced_page(pages, "# Café\n"), 'Café')
+      synced_page(pages, '')
+
+      expect(verdicts).to eq(stale.id => %i[unknown markdown_unverified], verified.id => %i[ready current])
+      expect(rows.find { |row| row.id == stale.id }.source_hash).to be_nil
+      expect(sources.owners['DocumentationPage']).to eq(unknown: { markdown_unverified: 2 }, ready: { current: 1 }, empty: { no_text: 1 })
+    end
+
+    it 'finds the loss of the last page even after a later sync attempt failed' do
+      create(:documentation_sync_run, documentation_set: pages, commit_sha: revision, pages_synced: 1, created_at: 1.day.ago)
+      synced_page(pages, '# Lost').delete
+      pages.update!(sync_status: 'failed')
+      create(:documentation_sync_run, documentation_set: pages, status: 'failed', error_class: 'repo_unreachable')
+
+      expect(rows).to be_empty
+      expect(sources.owners['DocumentationPage']).to be_empty
+      expect(sources.findings[:page_count_mismatch]).to eq(1)
+    end
+
+    it 'compares sets separately and counts only active pages from the selected organisation' do
+      create(:documentation_sync_run, documentation_set: pages, commit_sha: revision, pages_synced: 1)
+      create(:documentation_page, documentation_set: pages, removed_at: Time.current)
+      extra = create(:documentation_set, project:, sync_status: 'ready', last_synced_commit: revision)
+      create(:documentation_sync_run, documentation_set: extra, commit_sha: revision, pages_synced: 0)
+      synced_page(extra, '')
+      other = create(:organisation)
+      ActsAsTenant.with_tenant(other) do
+        foreign = create(:documentation_set, project: create(:project, organisation: other), last_synced_commit: revision)
+        create(:documentation_sync_run, documentation_set: foreign, commit_sha: revision, pages_synced: 1)
+        synced_page(foreign, '').update_column(:documentation_set_id, pages.id)
+      end
+
+      expect(rows).to be_empty
+      expect(sources.owners['DocumentationPage']).to eq(excluded: { removed: 1 }, empty: { no_text: 1 })
+      expect(sources.findings[:page_count_mismatch]).to eq(2)
+    end
+
+    it 'uses only the most recent successful sync for the recorded revision' do
+      create(:documentation_sync_run, documentation_set: pages, commit_sha: revision, pages_synced: 2, created_at: 2.days.ago)
+      create(:documentation_sync_run, documentation_set: pages, commit_sha: revision, pages_synced: 1, pages_removed: 1, created_at: 1.day.ago)
+      synced_page(pages, '')
+      create(:documentation_page, documentation_set: pages, removed_at: Time.current)
+      other = create(:documentation_set, project:, sync_status: 'ready', last_synced_commit: revision)
+      create(:documentation_sync_run, documentation_set: other, commit_sha: 'b' * 40, pages_synced: 1)
+
+      expect(rows).to be_empty
+      expect(sources.findings[:page_count_mismatch]).to eq(0)
+    end
   end
 
   it 'does not resolve signed attachment references when checking a rich-text body' do
@@ -286,7 +350,7 @@ RSpec.describe Embeddings::Preflight::Sources, :ci_guard, :aggregate_failures do
     document.update!(current_version: version)
     create(:ticket_document, organisation:, ticket:, create_embeddings: false)
     create(:post_document, organisation:, post:, create_embeddings: false)
-    create(:documentation_page, documentation_set: create(:documentation_set, project:))
+    synced_page(create(:documentation_set, project:), '# Test Page')
 
     expect(rows).to be_empty
     expect(sources.owners.values).to all(be_present)
