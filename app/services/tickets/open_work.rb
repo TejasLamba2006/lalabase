@@ -47,12 +47,19 @@ module Tickets
     def counts_by_project
       return {} if project_ids.empty?
 
-      closed = TicketAttributeDefinition.closed_status_values_by_project(project_ids)
-      done = status_scope(closed) { |tickets, values| tickets.with_status_values(values) }
+      done = {}
+      parked = {}
+      TicketAttributeDefinition.status_functions_by_project(project_ids).each do |id, statuses|
+        inactive = statuses.select { |_value, functions| functions.intersect?(INACTIVE_SYSTEM_FUNCTIONS) }
+        done[id], parked[id] = inactive.keys.partition do |value|
+          inactive.fetch(value).intersect?(TicketAttributeDefinition::CLOSED_SYSTEM_FUNCTIONS)
+        end
+      end
+
       group = Arel::Nodes::Case.new
-                               .when(open.where_clause.ast).then('open')
-                               .when(done.where_clause.ast).then('done')
-                               .else('parked')
+                               .when(matching_statuses(done)).then('done')
+                               .when(matching_statuses(parked)).then('parked')
+                               .else('open')
       readable.group(:project_id, :work_state)
               .pluck(:project_id, group.as('work_state'), Ticket.arel_table[:id].count)
               .to_h { |id, state, count| [[id, state], count] }
@@ -87,6 +94,10 @@ module Tickets
 
     def readable
       @readable ||= TicketPolicy::Scope.new(user, Ticket.where(project_id: project_ids)).resolve
+    end
+
+    def matching_statuses(by_project)
+      status_scope(by_project) { |tickets, values| tickets.with_status_values(values) }.where_clause.ast
     end
 
     # Projects with the same inactive values share a single SQL condition.

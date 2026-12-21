@@ -54,6 +54,22 @@ RSpec.describe 'Plugin ticket counts', :ci_guard do
     end
   end
 
+  it 'uses one status definition even if an open status is being changed to closed' do
+    item = Prosopite.pause do
+      ActsAsTenant.with_tenant(organisation) do
+        project = add_project({ 'Review' => [] }, ['Review'])
+        make_token_owner_a_member(user, organisation, projects: [project])
+        project
+      end
+    end
+    before_change = { item.id => { 'review' => [] } }
+    after_change = { item.id => { 'review' => ['is_closed'] } }
+    allow(TicketAttributeDefinition).to receive(:status_functions_by_project).with([item.id]).and_return(before_change, after_change)
+
+    expect_counts(summaries.fetch(item.id), readable: 1, open: 1, parked: 0, done: 0)
+    expect(TicketAttributeDefinition).to have_received(:status_functions_by_project).once
+  end
+
   it 'counts a status with both functions once as done, even across case variants' do
     item = Prosopite.pause do
       ActsAsTenant.with_tenant(organisation) do
