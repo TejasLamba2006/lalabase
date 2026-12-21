@@ -20,6 +20,11 @@ starts (`db:prepare lalabase:data_backfills`). Without Docker, run
 
 ### Added
 
+- Run `bin/rails "embeddings:preflight[ORGANISATION_ID]"` to check local search inputs,
+  coverage and the estimated cost of a new index for one organisation. The report
+  shows gaps even when AI is off. It sends no content and starts no work.
+  Use `LOCALE=en` for English explanations.
+
 - Messages can carry files. The reply field and the form that starts a conversation take
   several files at once, by the "+" at the left edge of the text field, by dropping them on
   the form or by pasting a picture; a message may consist of files alone. A chosen picture

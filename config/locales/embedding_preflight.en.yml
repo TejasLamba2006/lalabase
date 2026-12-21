@@ -1,0 +1,71 @@
+en:
+  embedding_preflight:
+    usage: 'Specify one existing organisation. Use bin/rails "embeddings:preflight[ORGANISATION_ID]" with LOCALE=en or LOCALE=de.'
+    error: The local check failed. No rebuild started.
+    status:
+      ready: Ready for review. This report grants no approval.
+      clarify: Clarification needed. This report grants no approval.
+      prohibited: No permitted operation. The local inventory is still shown.
+    reasons:
+      ai_disabled: AI is disabled for this organisation.
+      no_embedding_access: No embedding access is selected.
+      invalid_embedding_access: The selected embedding access is invalid or inactive.
+      account_unbound: The selected access has no proven provider account binding.
+      endpoint_unverified: No verified canonical endpoint fingerprint is available.
+      adapter_model_mismatch: The adapter currently uses another model.
+      legacy_conflict: The current access conflicts with a stored space.
+      legacy_switch_unknown: The old switch state cannot be verified.
+      quota_exhausted: The quota is exhausted.
+      quota_shortfall: The estimate exceeds the remaining quota.
+      price_unavailable: There is no verified price for this target.
+      external_price: The operator of the private access pays the provider separately.
+      input_limit_risk: An input or batch may exceed a model limit.
+      input_limits_unknown: The input limits are unknown.
+      unbounded_follow_up: Retries and subsequent changes have no proven spending limit.
+      incomplete_sources: Source completeness or eligibility is uncertain. Estimates only cover ready inputs.
+      document_head_missing: A current document version cannot be verified.
+      source_loss: Stored vectors have missing or unverifiable inputs. Check originals and backups.
+      retired_pointer: The active pointer refers to a retired space.
+      invalid_pointer: The active pointer cannot be resolved in this organisation.
+      missing_pointer: Legacy data exists without an active pointer.
+      open_transition: An approved transition is still open.
+      unsettled_request: A previous request remains unsettled.
+      empty_scope: No verified input is ready. Check exclusions and gaps before interpreting zero cost.
+      current: The current local input is complete and eligible for indexing.
+      opted_out: The owner has opted out of indexing.
+      analysis_sources_unverified: The publication scope of the analysis sources cannot be verified.
+      not_released: The required permission is missing.
+      removed: The documentation page was removed.
+      private_post_file: The file belongs to a private comment.
+      old_version: The document has a newer version.
+      code_disabled: Code indexing is disabled for this organisation.
+      invalid_parent: Project or parent ownership cannot be verified.
+      orphan_fragment: The fragment has no owner in this organisation.
+      unknown_owner: The fragment owner type is unknown.
+      page_count_mismatch: The active page count differs from the last successful documentation sync for this revision.
+      page_count_unverified: The active page count differs from the last successful sync. The two revisions cannot be confirmed as identical.
+      markdown_unverified: The local Markdown does not match the stored checksum.
+      missing_markdown: Local Markdown is missing.
+      embedded_reference: Embedded references were left unresolved.
+      missing_rich_text: The original rich text is missing.
+      missing_file: The file link is missing or ambiguous.
+      file_text_unverified: The extracted text cannot be verified against the file.
+      file_storage_unverified: File storage was not contacted.
+      symbol_count_unverified: Index history cannot establish the total symbol count for this revision. The estimate includes verified signatures.
+      symbol_count_mismatch: The local symbol count contradicts the recorded index run at this revision.
+      vision_missing: An indexed project vision is missing. Editorial changes may require recovery from backup.
+      revision_unverified: The local repository index lacks evidence of a complete revision.
+      missing_fragments: At least one expected fragment is missing.
+      stale_fragments: Stored fragments differ from the current text.
+      mixed_versions: Fragments belong to different versions.
+      invalid_version: A fragment lacks a version identifier.
+      empty_fragment: The stored or expected split contains an empty fragment.
+      splitter_loss: The current splitter drops part of the text.
+      stale_plain_text: Stored plain text differs from the current content.
+      unavailable: A supported file has no extracted text.
+      missing_signature: A code signature is missing. Recovery may require the original revision.
+      missing_project_text: Project text is missing. Editorial changes may require recovery from backup.
+      edited_project_text: The local project text has been edited.
+      no_text: The source has no usable text.
+      unsupported: The file type is unsupported.
+      empty_file: Extraction found no text.

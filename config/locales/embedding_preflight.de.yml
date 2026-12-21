@@ -1,0 +1,71 @@
+de:
+  embedding_preflight:
+    usage: 'Eine vorhandene Organisation angeben. Aufruf mit bin/rails "embeddings:preflight[ORGANISATION_ID]" und LOCALE=de oder LOCALE=en.'
+    error: Die lokale Prüfung ist fehlgeschlagen. Es wurde kein Neuaufbau gestartet.
+    status:
+      ready: Bereit für die Prüfung. Dieser Bericht erteilt keine Freigabe.
+      clarify: Klärung nötig. Dieser Bericht erteilt keine Freigabe.
+      prohibited: Kein zulässiger Auftrag. Der lokale Bestand wird trotzdem angezeigt.
+    reasons:
+      ai_disabled: KI ist für diese Organisation ausgeschaltet.
+      no_embedding_access: Es ist kein Zugang für Embeddings ausgewählt.
+      invalid_embedding_access: Der ausgewählte Zugang ist ungültig oder inaktiv.
+      account_unbound: Die Bindung an ein Anbieterkonto ist nicht belegt.
+      endpoint_unverified: Für die kanonische Zieladresse fehlt ein belegter Prüfwert.
+      adapter_model_mismatch: Der Adapter verwendet derzeit ein anderes Modell.
+      legacy_conflict: Der aktuelle Zugang widerspricht einem gespeicherten Suchraum.
+      legacy_switch_unknown: Der bisherige Wechselstatus ist ungeklärt.
+      quota_exhausted: Das Kontingent ist ausgeschöpft.
+      quota_shortfall: Die Schätzung übersteigt das verbleibende Kontingent.
+      price_unavailable: Für dieses Ziel fehlt ein belegter Preis.
+      external_price: Wer den eigenen Zugang betreibt, zahlt den Anbieter gesondert.
+      input_limit_risk: Ein Text oder ein Stapel könnte eine Eingabegrenze überschreiten.
+      input_limits_unknown: Die Eingabegrenzen sind unbekannt.
+      unbounded_follow_up: Für Wiederholungen und spätere Änderungen ist keine Kostengrenze belegt.
+      incomplete_sources: Die Vollständigkeit oder Verwendbarkeit der Quellen ist ungeklärt. Die Schätzung umfasst nur bereite Eingaben.
+      document_head_missing: Eine aktuelle Dokumentversion ist nicht belegbar.
+      source_loss: Gespeicherten Vektoren fehlen prüfbare Eingaben. Originale und Sicherungen prüfen.
+      retired_pointer: Der aktive Zeiger verweist auf einen stillgelegten Raum.
+      invalid_pointer: Der aktive Zeiger lässt sich in dieser Organisation nicht auflösen.
+      missing_pointer: Altbestand ohne aktiven Zeiger vorhanden.
+      open_transition: Ein genehmigter Wechsel ist noch offen.
+      unsettled_request: Eine frühere Anfrage ist noch nicht geklärt.
+      empty_scope: Keine geprüfte Eingabe ist bereit. Vor der Bewertung der Nullkosten Ausschlüsse und Lücken prüfen.
+      current: Die aktuelle lokale Eingabe ist vollständig und für den Index zugelassen.
+      opted_out: Die Quelle ist für die Indexierung gesperrt.
+      analysis_sources_unverified: Die Freigabe der Analysequellen lässt sich nicht prüfen.
+      not_released: Die erforderliche Freigabe fehlt.
+      removed: Die Dokumentationsseite wurde entfernt.
+      private_post_file: Die Datei gehört zu einem privaten Kommentar.
+      old_version: Das Dokument hat eine neuere Fassung.
+      code_disabled: Die Organisation hat keine Freigabe für die Codeindexierung.
+      invalid_parent: Die Zuordnung zu Projekt oder übergeordnetem Inhalt ist nicht belegt.
+      orphan_fragment: Dem Fragment fehlt ein zugehöriger Inhalt dieser Organisation.
+      unknown_owner: Die Art des übergeordneten Inhalts ist unbekannt.
+      page_count_mismatch: Die Anzahl aktiver Dokumentationsseiten weicht vom letzten erfolgreichen Abgleich dieser Revision ab.
+      page_count_unverified: Die Zahl aktiver Seiten weicht vom letzten erfolgreichen Abgleich ab. Eine gemeinsame Revision ist nicht belegt.
+      markdown_unverified: Der lokale Markdown-Text stimmt nicht mit der gespeicherten Prüfsumme überein.
+      missing_markdown: Der lokale Markdown-Text fehlt.
+      embedded_reference: Eingebettete Verweise wurden nicht aufgelöst.
+      missing_rich_text: Der ursprüngliche formatierte Text fehlt.
+      missing_file: Der Dateibezug fehlt oder ist nicht eindeutig.
+      file_text_unverified: Die Zugehörigkeit des Klartexts zur Datei ist nicht belegt.
+      file_storage_unverified: Der Speicherort der Datei wurde nicht abgefragt.
+      symbol_count_unverified: Die Indexläufe belegen keine vollständige Symbolzahl für den aktuellen Stand. Geprüfte Signaturen fließen in die Teilschätzung ein.
+      symbol_count_mismatch: Die lokale Symbolzahl widerspricht dem protokollierten Indexlauf für diesen Stand.
+      vision_missing: Eine indexierte Projektvision fehlt. Redaktionelle Änderungen erfordern gegebenenfalls eine Sicherung.
+      revision_unverified: Der lokale Repository-Index belegt keinen vollständigen Stand.
+      missing_fragments: Mindestens ein erwartetes Fragment fehlt.
+      stale_fragments: Die Fragmente stimmen nicht mit dem aktuellen Text überein.
+      mixed_versions: Die Fragmente gehören zu mehreren Fassungen.
+      invalid_version: Einem Fragment fehlt die Versionskennung.
+      empty_fragment: Die vorhandene oder erwartete Aufteilung enthält ein leeres Fragment.
+      splitter_loss: Die heutige Aufteilung lässt Teile des Texts aus.
+      stale_plain_text: Der gespeicherte Klartext weicht vom aktuellen Inhalt ab.
+      unavailable: Der Klartext einer unterstützten Datei fehlt.
+      missing_signature: Eine Codesignatur fehlt. Für die Wiederherstellung kann die ursprüngliche Revision nötig sein.
+      missing_project_text: Ein Projekttext fehlt. Redaktionelle Änderungen lassen sich nur aus einer Sicherung wiederherstellen.
+      edited_project_text: Der lokale Projekttext wurde redaktionell bearbeitet.
+      no_text: Der Inhalt hat keinen verwendbaren Text.
+      unsupported: Die Dateiform wird nicht unterstützt.
+      empty_file: Bei der Extraktion wurde kein Text gefunden.
