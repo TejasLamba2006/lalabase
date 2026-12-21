@@ -47,8 +47,10 @@ module Api
         # before, with its `only`: so every declaration names all the actions
         # declared so far, and the callback stands where the last one put it.
         # Named with `only: actions`, the second declaration took the key handling
-        # away from `read` while idempotent_actions still listed it. Guard:
-        # spec/requests/api/v1/conversations_spec.rb ("with its key").
+        # away from `read` while idempotent_actions still listed it. Guards:
+        # spec/requests/api/v1/conversations_spec.rb ("with its key") and
+        # spec/architecture/api_v1_writes_idempotent_guard_spec.rb, which reads
+        # the callback chain, not idempotent_actions.
         def idempotent(*actions)
           self.idempotent_actions = (idempotent_actions + actions).uniq.freeze
           around_action :with_idempotency_key, only: idempotent_actions

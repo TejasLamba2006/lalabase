@@ -441,7 +441,7 @@ module McpContract
           tick
           say(:offer_answer, @offer, from: @anna, body: "Danke.\nIch lese es heute.", seen_up_to: posts_of(@offer).last.id)
           tick
-          document = say(:offer_document, @offer, from: @ben, body: 'Hier ist es.', files: [conversation_file])
+          document = say(:offer_document, @offer, from: @ben, body: 'Hier ist es.', files: [fixture_file(:ticket)])
           named(:offer_document_file, in_org { document.conversation_post_files.first })
           tick
           say(:offer_question, @offer, from: @ben, body: 'Passt dir Donnerstag für die Durchsicht?')
@@ -521,11 +521,6 @@ module McpContract
 
     def posts_of(conversation)
       in_org { ConversationPost.where(conversation_id: conversation.id).in_order.to_a }
-    end
-
-    def conversation_file
-      filename, content_type = ATTACHMENT_FIXTURES.fetch(:ticket)
-      { io: Rails.root.join('spec/fixtures/files', filename).open('rb'), filename: filename, content_type: content_type }
     end
 
     # Anna's inbox row about a conversation, which the notifier wrote.
@@ -1458,10 +1453,15 @@ module McpContract
     end
 
     def attach_fixture(document, attachment, kind)
-      filename, content_type = ATTACHMENT_FIXTURES.fetch(kind)
-      document.public_send(attachment).attach(io: Rails.root.join('spec/fixtures/files', filename).open('rb'),
-                                              filename: filename, content_type: content_type, identify: false)
+      document.public_send(attachment).attach(**fixture_file(kind), identify: false)
       document.save!
+    end
+
+    # A file of spec/fixtures/files as an attachment and the writers of a
+    # conversation take it. => { io:, filename:, content_type: }
+    def fixture_file(kind)
+      filename, content_type = ATTACHMENT_FIXTURES.fetch(kind)
+      { io: Rails.root.join('spec/fixtures/files', filename).open('rb'), filename: filename, content_type: content_type }
     end
 
     SIGNED_PART = '<signed-key>'
