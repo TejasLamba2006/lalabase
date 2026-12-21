@@ -47,7 +47,7 @@ RSpec.describe 'Plugin reader queries', :ci_guard do
 
     Prosopite.pause do
       ActsAsTenant.with_tenant(large) do
-        large.projects.each { |item| create(:ticket, project: item) }
+        large.projects.each { |item| create(:ticket, project: item, content: 'Example ticket') }
       end
     end
     expect(measure(large, projects: 50, tickets: 50)).to eq(one)

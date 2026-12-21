@@ -104,7 +104,7 @@ RSpec.describe 'Plugin project reader', :ci_guard do
       setup_role_permission(role, :tickets, :read)
       item = project
       grant_project_access(user, item, :notes, 'read_only')
-      create(:ticket, project: item)
+      create(:ticket, project: item, content: 'Example ticket')
       [item, project]
     end
     by_id = projects.index_by(&:id)
@@ -129,7 +129,7 @@ RSpec.describe 'Plugin project reader', :ci_guard do
       setup_in(org) do
         member(org, role: create(:admin_role, organisation: org))
         item = project(org, name: 'Example')
-        (index + 1).times { create(:ticket, project: item, title: 'Same title') }
+        (index + 1).times { create(:ticket, project: item, content: 'Example ticket', title: 'Same title') }
         item
       end
     end

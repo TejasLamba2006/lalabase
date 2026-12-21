@@ -16,7 +16,7 @@ RSpec.describe 'Plugin ticket counts', :ci_guard do
                                            options: { 'allowed_values' => values })
     end
     statuses.each do |status|
-      create(:ticket, project: item, custom_attributes: status ? { 'status' => status } : {})
+      create(:ticket, project: item, content: 'Example ticket', custom_attributes: status ? { 'status' => status } : {})
     end
     item
   end
