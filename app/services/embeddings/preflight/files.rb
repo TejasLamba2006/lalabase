@@ -31,6 +31,7 @@ module Embeddings
         status = ExtractPlainTextProcessingService.text_status(raw, mime)
         return empty_file(owner, findings, :unsupported) if status == 'unsupported'
         return %i[repair unavailable] if status == 'unavailable'
+        return %i[unknown file_text_unverified] if status == 'empty' && owner.plain_text_word_count&.positive?
 
         # A plain-text file preserves bytes, including whitespace. There is
         # no local extraction-to-blob digest for PDF, DOCX or RTF.

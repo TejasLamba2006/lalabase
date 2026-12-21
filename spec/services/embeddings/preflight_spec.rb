@@ -390,6 +390,43 @@ RSpec.describe Embeddings::Preflight, :ci_guard, :chat_wire, :real_transactions 
     expect(result.dig('explanations', 'missing_fragments')).to include('fragment')
   end
 
+  context 'with an empty PDF extraction' do
+    def report_for_pdf(word_count:)
+      select_target
+      document = create(:document, organisation: org, project:)
+      file = { io: StringIO.new('%PDF-1.4 synthetic'), filename: 'example.pdf', content_type: 'application/pdf', identify: false }
+      version = create(:document_version, organisation: org, document:, document_version_file: file,
+                                          plain_text_version: '', plain_text_word_count: word_count)
+      document.update!(current_version: version)
+
+      observe { run_task(org.id) }
+    end
+
+    it 'keeps the zero ceiling when the extractor counted no words' do
+      result = report_for_pdf(word_count: 0)
+      expect(result.dig('owners', 'DocumentVersion')).to eq('empty' => { 'empty_file' => 1 })
+      expect(result['uncertainties']).not_to include('incomplete_sources')
+      expect(result.dig('estimate', 'pricing', 'basis')).to eq('empty')
+      expect(result.dig('estimate', 'overall_upper')).to eq('credits' => 0, 'micro_eur' => 0, 'quota_credits' => 0)
+    end
+
+    it 'leaves the ceiling open when the extractor recorded words but the text is gone' do
+      result = report_for_pdf(word_count: 4)
+      expect(result.dig('owners', 'DocumentVersion')).to eq('unknown' => { 'file_text_unverified' => 1 })
+      expect(result['uncertainties']).to include('incomplete_sources')
+      expect(result.dig('estimate', 'pricing', 'basis')).to eq('no_ready_inputs')
+      expect(result.dig('estimate', 'overall_upper')).to eq('credits' => nil, 'micro_eur' => nil, 'quota_credits' => nil)
+    end
+
+    it 'still estimates other verified inputs when the word count contradicts the text' do
+      fragment
+      result = report_for_pdf(word_count: 4)
+      expect(result['uncertainties']).to include('incomplete_sources')
+      expect(result.dig('estimate', 'total', 'records')).to eq(1)
+      expect(result.dig('estimate', 'pricing', 'basis')).to eq('credential')
+    end
+  end
+
   context 'with a successful documentation sync' do
     let(:revision) { 'a' * 40 }
     let(:docs) { create(:documentation_set, project:, last_synced_at: Time.current, last_synced_commit: revision, sync_status: 'ready') }
