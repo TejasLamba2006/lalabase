@@ -125,7 +125,12 @@ module Api
       # token reads.
       # 1.30.0 adds multipart files[] to conversations.create and
       # conversations.post (conversations.upload) and posts.create (posts.upload).
-      API_VERSION = '1.30.0'
+      # 1.30.1 holds conversations.read to its Idempotency-Key, as every other
+      # write: a request that comes again with its key gets the stored first
+      # answer, and a key that comes again with another post is refused (422
+      # idempotency_key_reused). Since 1.20.0 the key was ignored there; the mark
+      # itself was safe to send again all along. No name, field or meaning changes.
+      API_VERSION = '1.30.1'
 
       # name => [verb, path as the router spells it]
       ENDPOINTS = {

@@ -1,9 +1,9 @@
 {
   "header": {
     "regenerate": "RAILS_ENV=test bin/rails mcp:contract",
-    "core_commit": "10afc162e62a24634bfdbaaaf432e7005ffbd555",
+    "core_commit": "1763715b3028cbd0614814c6aa42d5a6a2d8d41f",
     "core_dirty": true,
-    "contract_sha256": "fe4ba67e1b121c9027928d45cdccdfa53d83e7cbbceac2635eba00ec90184dee"
+    "contract_sha256": "da11dc0be45e2230fe44223c63a9671d9825499fc170dd1cebe999cdf346af3f"
   },
   "contract": {
     "mcp": {
@@ -5427,7 +5427,7 @@
                     "all_projects": true
                   }
                 ],
-                "api_version": "1.30.0",
+                "api_version": "1.30.1",
                 "capabilities": [
                   "all_people.list",
                   "all_people.show",
@@ -5532,7 +5532,7 @@
                     "all_projects": true
                   }
                 ],
-                "api_version": "1.30.0",
+                "api_version": "1.30.1",
                 "capabilities": [
                   "all_people.list",
                   "all_people.show",

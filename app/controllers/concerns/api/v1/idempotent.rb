@@ -41,9 +41,17 @@ module Api
       end
 
       class_methods do
+        # A controller may declare more than once (the conversations: `read`, then
+        # `create` behind the around_action that must wrap it). Rails keeps ONE
+        # callback per method name and lets the last declaration replace the one
+        # before, with its `only`: so every declaration names all the actions
+        # declared so far, and the callback stands where the last one put it.
+        # Named with `only: actions`, the second declaration took the key handling
+        # away from `read` while idempotent_actions still listed it. Guard:
+        # spec/requests/api/v1/conversations_spec.rb ("with its key").
         def idempotent(*actions)
           self.idempotent_actions = (idempotent_actions + actions).uniq.freeze
-          around_action :with_idempotency_key, only: actions
+          around_action :with_idempotency_key, only: idempotent_actions
         end
       end
 
