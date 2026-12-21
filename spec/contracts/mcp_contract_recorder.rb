@@ -15,7 +15,9 @@ require 'action_dispatch/testing/integration'
 # Synthetic data only: fixed ids (IDS), frozen time, fixed token prefixes, no
 # token in the file. An id the database generates (a new comment) is replaced by
 # a numbered placeholder in order of appearance, so the file is the same on
-# every run.
+# every run. A generated id a later request addresses (a conversation and its
+# posts, made by the writers of the web) is written as the fixed id of its name
+# instead (Recorder#named).
 #
 # Two users of this file, one rule: spec/contracts/mcp_contract_spec.rb COMPARES
 # (and never writes), `RAILS_ENV=test bin/rails mcp:contract` WRITES (and never
@@ -114,6 +116,12 @@ module McpContract
       kickoff_meeting: 101, review_meeting: 102, hidden_meeting: 103, internal_meeting: 104, foreign_meeting: 105,
       gone_meeting: 106, gone_user: 107, long_meeting: 108,
       lalabase_term: 111, nordlicht_term: 112, proposed_term: 113,
+      offer_conversation: 121, handover_conversation: 122, plan_conversation: 123, round_conversation: 124,
+      gone_writer: 125,
+      offer_opening: 131, offer_answer: 132, offer_document: 133, offer_question: 134,
+      handover_opening: 135, handover_answer: 136, handover_removal: 137, plan_opening: 138,
+      offer_document_file: 139, offer_row: 141, handover_row: 142, round_row: 143,
+      round_opening: 151, round_addition: 152, round_answer: 153,
       missing: 999
     }.transform_values { |n| format('00000000-0000-4000-8000-%012d', n) }.freeze
 
@@ -377,8 +385,164 @@ module McpContract
         # timestamps there, nothing else.
         'get_meeting' => get_meeting_calls,
         # MCP 0.18 (K4c), appended last: reads of the glossary world, made right before them.
-        'get_glossary' => get_glossary_calls
+        'get_glossary' => get_glossary_calls,
+        # Terminal client N5, appended last: the inbox with rows about a conversation
+        # (conversation_world, made right before it).
+        'conversation_notifications' => conversation_notification_calls
       }
+    end
+
+    # The rows the inbox holds about a conversation name its event and nothing of
+    # the conversation: no title, no ticket, no project.
+    def conversation_notification_calls
+      conversation_world
+      { 'ok' => tool_call(:read, 'list_notifications') }
+    end
+
+    # The conversations the answers read (terminal client RN): what Anna reads in
+    # Nordlicht, written by the writers of the web, as a browser would. Made once,
+    # right before the first of them. The clock stands days before START while they
+    # are written and is back where it stood after it, so nothing recorded later
+    # moves; inside, a minute lies between two posts.
+    #
+    # * the offer: Ben started it with a project as its label, Anna answered and
+    #   had read his first message by then, Ben wrote twice since, once with a
+    #   file. Two messages unread.
+    # * the handover: Anna started it, Ben answered, Anna removed him. She is alone
+    #   in it, and its last post is a system entry.
+    # * the plan: Anna started it without a title; her message is the only one.
+    # * the round: Anna started it and added Greta, who answered. Greta's account
+    #   is gone since: her message has no author, and the people name her no more.
+    #
+    # Nobody else reads them: Dora, a member, takes part in none, and Anna's token
+    # limited to the website reaches no conversation at all (a conversation belongs
+    # to no project).
+    def conversation_world
+      @conversation_world ||= begin
+        people_world
+        at(START - 6.days) { @round = round_with_a_gone_writer }
+        at(START - 5.days) do
+          @plan = start_conversation(:plan_conversation, :plan_opening, from: @anna, to: @ben, title: nil,
+                                                                        body: 'Wann passt dir der Termin?')
+        end
+        at(START - 4.days) do
+          @handover = start_conversation(:handover_conversation, :handover_opening, from: @anna, to: @ben, title: 'Übergabe',
+                                                                                    body: 'Ich übernehme ab Montag.')
+          tick
+          say(:handover_answer, @handover, from: @ben, body: 'Danke, dann bin ich raus.')
+          tick
+          named(:handover_removal, acted(Actors::RemoveConversationParticipant.call(conversation: @handover, person: @ben,
+                                                                                    current_user: @anna)))
+        end
+        at(START - 3.days) do
+          @offer = start_conversation(:offer_conversation, :offer_opening, from: @ben, to: @anna, title: 'Angebot Relaunch',
+                                                                           body: 'Guten Morgen Anna, das Angebot ist fertig.',
+                                                                           project: @website)
+          tick
+          say(:offer_answer, @offer, from: @anna, body: "Danke.\nIch lese es heute.", seen_up_to: posts_of(@offer).last.id)
+          tick
+          document = say(:offer_document, @offer, from: @ben, body: 'Hier ist es.', files: [conversation_file])
+          named(:offer_document_file, in_org { document.conversation_post_files.first })
+          tick
+          say(:offer_question, @offer, from: @ben, body: 'Passt dir Donnerstag für die Durchsicht?')
+        end
+        # Each from its own line (Prosopite).
+        named(:offer_row, inbox_row_about(@offer))
+        named(:handover_row, inbox_row_about(@handover))
+        named(:round_row, inbox_row_about(@round))
+        true
+      end
+    end
+
+    # Greta shares the internal project with Anna, so Anna may add her. Her account
+    # goes the way the creator of a meeting went (meeting_world): the rows stay,
+    # the user is no user any more.
+    def round_with_a_gone_writer
+      greta = in_org do
+        create(:user, id: id(:gone_writer), email: 'greta@example.com', first_name: 'Greta', last_name: 'Gewesen').tap do |user|
+          create(:membership, user: user, organisation: @organisation, role: Role.find(id(:role)), active: true)
+          create(:project_permission, user: user, project: @internal, tickets_access: :read_only)
+        end
+      end
+      round = start_conversation(:round_conversation, :round_opening, from: @anna, to: @ben, title: 'Runde',
+                                                                      body: 'Wer kommt am Freitag?')
+      tick
+      named(:round_addition, in_org do
+        acted(Actors::AddConversationParticipant.call(conversation: Conversation.find(round.id), person: greta,
+                                                      current_user: @anna))
+      end)
+      tick
+      say(:round_answer, round, from: greta, body: 'Ich bin dabei.')
+      greta.soft_delete!
+      round
+    end
+
+    # The clock stands at `time` while the block runs and is back where it stood
+    # after it, so no answer recorded later carries another time.
+    def at(time)
+      now = Time.current
+      travel_to(time)
+      yield
+    ensure
+      travel_to(now)
+    end
+
+    # A conversation `from` starts with `to`, with its first message.
+    #
+    # The two participant rows are written in one statement, at one instant, and the
+    # people of a conversation come in the order of their rows (created_at, then
+    # the row's random id). The starter's row is set a second back, so that order
+    # has no tie and the file is the same on every run.
+    def start_conversation(name, opening, from:, to:, title:, body:, project: nil)
+      conversation = acted(Actors::StartConversation.call(
+                             organisation: @organisation, current_user: from,
+                             params: { title: title, body: body, recipient_ids: [to.id], project_id: project&.id }
+                           ))
+      in_org do
+        ConversationParticipant.where(conversation_id: conversation.id, user_id: from.id)
+                               .update_all(created_at: Time.current - 1.second)
+      end
+      named(opening, posts_of(conversation).first)
+      named(name, conversation)
+    end
+
+    # A further message, written as the web writes it. => the post
+    def say(name, conversation, from:, body:, seen_up_to: nil, files: [])
+      post = in_org do
+        acted(Actors::PostToConversation.call(conversation: Conversation.find(conversation.id), params: { body: body },
+                                              current_user: from, seen_up_to: seen_up_to, files: files))
+      end
+      named(name, post)
+    end
+
+    def acted(result)
+      result.success? ? result.resource : raise("the conversation world was refused: #{result.errors.inspect}")
+    end
+
+    def posts_of(conversation)
+      in_org { ConversationPost.where(conversation_id: conversation.id).in_order.to_a }
+    end
+
+    def conversation_file
+      filename, content_type = ATTACHMENT_FIXTURES.fetch(:ticket)
+      { io: Rails.root.join('spec/fixtures/files', filename).open('rb'), filename: filename, content_type: content_type }
+    end
+
+    # Anna's inbox row about a conversation, which the notifier wrote.
+    def inbox_row_about(conversation)
+      in_org do
+        Notification.find_by!(recipient_id: @anna.id, notifiable_type: Notification::CONVERSATION_TYPE,
+                              notifiable_id: conversation.id)
+      end
+    end
+
+    # Writes the id the database gave `record` as the fixed id of `name`, wherever
+    # the contract shows it: in an address, in a parameter, in an answer. For a
+    # record a later request addresses, so a client's test can ask for it by an
+    # id that is one. => the record
+    def named(name, record)
+      (@named ||= {})[record.id] = id(name)
+      record
     end
 
     # Spelled out, not a loop: each request from its own line (Prosopite).
@@ -750,8 +914,178 @@ module McpContract
         'GET /api/v1/projects/:project_id/meetings' => rest_meeting_list_calls,
         'GET /api/v1/meetings/:id' => rest_meeting_show_calls,
         # K4c, appended last: reads only, over the glossary world of the MCP section.
-        'GET /api/v1/organisations/:organisation_id/terms' => rest_terms_calls
+        'GET /api/v1/organisations/:organisation_id/terms' => rest_terms_calls,
+        # Terminal client RN (API 1.18 and 1.20), appended last: the conversations of
+        # conversation_world. The three reads first, then the writes, which move the
+        # read mark and add posts and conversations.
+        'GET /api/v1/conversations' => rest_conversation_list_calls,
+        'GET /api/v1/conversations/:id' => rest_conversation_show_calls,
+        'GET /api/v1/conversations/:conversation_id/posts' => rest_conversation_posts_calls,
+        'POST /api/v1/conversations/:id/read' => rest_conversation_read_calls,
+        'POST /api/v1/conversations/:conversation_id/posts' => rest_conversation_post_calls,
+        'GET /api/v1/organisations/:organisation_id/conversation_recipients' => rest_conversation_recipients_calls,
+        'POST /api/v1/organisations/:organisation_id/conversations' => rest_conversation_start_calls
       }
+    end
+
+    # Each request from its own line (Prosopite), here and in the six methods below.
+    def rest_conversation_list_calls
+      conversation_world
+      path = '/api/v1/conversations'
+      {
+        'ok' => rest_get(:read, path),
+        'ok_organisation' => rest_get(:read, "#{path}?organisation_ids[]=#{id(:organisation)}"),
+        'ok_page' => rest_get(:read, "#{path}?page=2&per_page=2"),
+        # Dora is a member and takes part in none.
+        'empty' => rest_get(:dora, path),
+        # Limited to the website: the token reaches no organisation with every project.
+        'empty_reach' => rest_get(:limited, path),
+        'invalid_input_organisation_ids' => rest_get(:read, "#{path}?organisation_ids=#{id(:organisation)}"),
+        'invalid_input_per_page' => rest_get(:read, "#{path}?per_page=101"),
+        # Anna is no member there: outside the token, like a missing organisation.
+        'not_found_organisation' => rest_get(:read, "#{path}?organisation_ids[]=#{id(:other_organisation)}"),
+        'unauthorized' => rest_get(nil, path)
+      }
+    end
+
+    def rest_conversation_show_calls
+      conversation_world
+      path = ->(conversation) { "/api/v1/conversations/#{conversation.id}" }
+      {
+        'ok' => rest_get(:read, path.call(@offer)),
+        'ok_untitled' => rest_get(:read, path.call(@plan)),
+        # The author of its last message has no account any more.
+        'ok_author_gone' => rest_get(:read, path.call(@round)),
+        # Nobody else reads it: a hint, the write decides.
+        'ok_alone' => rest_get(:read, path.call(@handover)),
+        'not_found' => rest_get(:read, "/api/v1/conversations/#{id(:missing)}"),
+        # All of these answer exactly like the missing one.
+        'not_found_malformed' => rest_get(:read, '/api/v1/conversations/oops'),
+        'not_found_foreign' => rest_get(:dora, path.call(@offer)),
+        'not_found_reach' => rest_get(:limited, path.call(@offer)),
+        'unauthorized' => rest_get(nil, path.call(@offer))
+      }
+    end
+
+    # The offer holds four posts, at the positions 1 to 4.
+    def rest_conversation_posts_calls
+      conversation_world
+      offer = "/api/v1/conversations/#{@offer.id}/posts"
+      {
+        'ok' => rest_get(:read, offer),
+        'ok_page' => rest_get(:read, "#{offer}?per_page=2"),
+        'ok_before' => rest_get(:read, "#{offer}?before=3&per_page=1"),
+        'ok_after' => rest_get(:read, "#{offer}?after=2"),
+        'ok_after_nothing' => rest_get(:read, "#{offer}?after=4"),
+        # Its last post is a system entry: a key, no text.
+        'ok_system_entry' => rest_get(:read, "/api/v1/conversations/#{@handover.id}/posts"),
+        # Somebody was added, and wrote; her account is gone, the post has no author.
+        'ok_author_gone' => rest_get(:read, "/api/v1/conversations/#{@round.id}/posts"),
+        'invalid_input_both_cursors' => rest_get(:read, "#{offer}?before=3&after=1"),
+        'invalid_input_cursor' => rest_get(:read, "#{offer}?after=oops"),
+        'invalid_input_per_page' => rest_get(:read, "#{offer}?per_page=101"),
+        'not_found' => rest_get(:read, "/api/v1/conversations/#{id(:missing)}/posts"),
+        'not_found_foreign' => rest_get(:dora, offer),
+        'not_found_reach' => rest_get(:limited, offer),
+        'unauthorized' => rest_get(nil, offer)
+      }
+    end
+
+    # Anna has read the offer up to its first post. The mark moves to the third,
+    # stays there for the first, and the key moves it to the fourth.
+    def rest_conversation_read_calls
+      conversation_world
+      path = "/api/v1/conversations/#{@offer.id}/read"
+      opening, _answer, document, question = posts_of(@offer)
+      once = { up_to: question.id }
+      key = 'contract-rest-conversation-read-1'
+      {
+        'ok' => rest_send(:post, :write, path, params: { up_to: document.id }),
+        'ok_older_post' => rest_send(:post, :write, path, params: { up_to: opening.id }),
+        'refused_invalid_post' => rest_send(:post, :write, path, params: { up_to: id(:missing) }),
+        'refused_no_post' => rest_send(:post, :write, path, params: {}),
+        'not_found' => rest_send(:post, :write, "/api/v1/conversations/#{id(:missing)}/read", params: once),
+        'read_only' => rest_send(:post, :read, path, params: once),
+        'idempotency_first' => rest_send(:post, :write, path, params: once, key: key),
+        'idempotency_replay' => rest_send(:post, :write, path, params: once, key: key),
+        'idempotency_mismatch' => rest_send(:post, :write, path, params: { up_to: document.id }, key: key)
+      }
+    end
+
+    def rest_conversation_post_calls
+      conversation_world
+      path = ->(conversation) { "/api/v1/conversations/#{conversation.id}/posts" }
+      offer = path.call(@offer)
+      once = { body: 'Per REST, einmal.' }
+      key = 'contract-rest-conversation-post-1'
+      {
+        'ok' => rest_send(:post, :write, offer, params: { body: "Donnerstag passt.\n\nBis dann <Anna> &" }),
+        # The newest post the client showed: the author has read up to it.
+        'ok_seen_up_to' => rest_send(:post, :write, offer, params: { body: 'Um zehn?', seen_up_to: posts_of(@offer).last.id }),
+        'refused_blank_body' => rest_send(:post, :write, offer, params: { body: " \n" }),
+        'refused_no_body' => rest_send(:post, :write, offer, params: {}),
+        # Nobody else reads the handover.
+        'refused_alone' => rest_send(:post, :write, path.call(@handover), params: { body: 'Hallo?' }),
+        'not_found' => rest_send(:post, :write, "/api/v1/conversations/#{id(:missing)}/posts", params: once),
+        'read_only' => rest_send(:post, :read, offer, params: once),
+        'idempotency_first' => rest_send(:post, :write, offer, params: once, key: key),
+        'idempotency_replay' => rest_send(:post, :write, offer, params: once, key: key),
+        'idempotency_mismatch' => rest_send(:post, :write, offer, params: { body: 'Anderer Text' }, key: key)
+      }
+    end
+
+    # Whom Anna may write to in Nordlicht: Ben. Dora is a member Anna does not see.
+    def rest_conversation_recipients_calls
+      conversation_world
+      path = "/api/v1/organisations/#{id(:organisation)}/conversation_recipients"
+      {
+        'ok' => rest_get(:read, path),
+        'ok_query' => rest_get(:read, "#{path}?q=berg"),
+        'empty' => rest_get(:read, "#{path}?q=niemand"),
+        'invalid_input_per_page' => rest_get(:read, "#{path}?per_page=101"),
+        # Anna is no member there: outside the token, like a missing organisation.
+        'not_found' => rest_get(:read, "/api/v1/organisations/#{id(:other_organisation)}/conversation_recipients"),
+        'not_found_malformed' => rest_get(:read, '/api/v1/organisations/oops/conversation_recipients'),
+        'not_found_reach' => rest_get(:limited, path),
+        'unauthorized' => rest_get(nil, path)
+      }
+    end
+
+    def rest_conversation_start_calls
+      conversation_world
+      path = "/api/v1/organisations/#{id(:organisation)}/conversations"
+      to_ben = { recipient_ids: [id(:ben)], body: 'Hast du kurz Zeit?' }
+      once = { recipient_ids: [id(:ben)], title: 'Einmal', body: 'Per REST, einmal.' }
+      key = 'contract-rest-conversation-start-1'
+      {
+        'ok' => people_by_id(rest_send(:post, :write, path, params: to_ben.merge(title: 'Rückfrage', project_id: id(:website)))),
+        'ok_bare' => people_by_id(rest_send(:post, :write, path, params: to_ben)),
+        # Nobody besides the owner.
+        'refused_no_recipients' => rest_send(:post, :write, path, params: to_ben.merge(recipient_ids: [id(:anna)])),
+        # Dora is a member Anna does not see: like an id of nobody.
+        'refused_invalid_recipient' => rest_send(:post, :write, path, params: to_ben.merge(recipient_ids: [id(:dora)])),
+        'refused_invalid_project' => rest_send(:post, :write, path, params: to_ben.merge(project_id: id(:foreign_project))),
+        'refused_blank_body' => rest_send(:post, :write, path, params: to_ben.merge(body: ' ')),
+        'invalid_input_title' => rest_send(:post, :write, path,
+                                           params: to_ben.merge(title: 'x' * (Conversation::MAX_TITLE_LENGTH + 1))),
+        'not_found' => rest_send(:post, :write, "/api/v1/organisations/#{id(:other_organisation)}/conversations", params: to_ben),
+        'read_only' => rest_send(:post, :read, path, params: to_ben),
+        'idempotency_first' => people_by_id(rest_send(:post, :write, path, params: once, key: key)),
+        'idempotency_replay' => people_by_id(rest_send(:post, :write, path, params: once, key: key)),
+        'idempotency_mismatch' => rest_send(:post, :write, path, params: once.merge(body: 'Anderer Text'), key: key)
+      }
+    end
+
+    # The people of a conversation come in the order of their participant rows
+    # (created_at, then the row's random id), and a start writes the rows of the
+    # starter and the recipients in one statement: the starter stands first on one
+    # run and last on the next. No rule a client may read, so the answer to a start
+    # is written with its people by their id. (conversation_world sets the
+    # starter's row a second back instead, for the answers that read its
+    # conversations later.)
+    def people_by_id(answer)
+      answer.dig('response', 'body', 'data', 'people')&.sort_by! { |person| person.fetch('id') }
+      answer
     end
 
     def rest_terms_calls
@@ -1191,6 +1525,7 @@ module McpContract
 
     def placeholder(uuid, seen)
       return uuid if IDS.value?(uuid)
+      return @named.fetch(uuid) if @named&.key?(uuid)
 
       seen[uuid] ||= "<generated-id-#{seen.size + 1}>"
     end
