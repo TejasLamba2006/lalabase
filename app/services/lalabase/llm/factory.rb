@@ -748,6 +748,87 @@ module Lalabase
       end
       private_class_method :configured_descriptor
 
+      # Internal generation selection deliberately ignores the legacy pointer,
+      # held triples and adapter defaults. Never return the live descriptor.
+      def generation_target(organisation, package:, authority:, retained: nil)
+        access = generation_descriptor(organisation, package, retained:)
+        ::Embeddings::Lifecycle::Target.from_access(organisation, package, access, authority)
+      end
+
+      # Validate the model actually being used. An invalid proposal cannot
+      # invalidate a retained stamp or supply an alternate access.
+      def generation_descriptor(org, package, retained:)
+        if package
+          settings = package.embedding_credential&.additional_config
+          raise MissingCredentialError unless settings.nil? || settings.is_a?(Hash)
+
+          access = system_descriptor(package.embedding_credential, retained&.model || package.embedding_model,
+                                     retained&.dims || package.embedding_dims)
+        else
+          access = own_embedding_access(org)
+          if retained
+            access.model = retained.model
+            access.dims = retained.dims
+          end
+        end
+        validate_embedding!(access)
+        access
+      rescue MissingCredentialError, ActiveRecord::Encryption::Errors::Decryption, TypeError
+        raise ::Embeddings::Lifecycle::Refused.new(:invalid_access), cause: nil
+      end
+      private_class_method :generation_descriptor
+
+      # Only the pre-send guard can request another construction. An
+      # ambiguous HTTP result never goes back through the retry path.
+      class RotatedBeforeSend < StandardError; end
+      private_constant :RotatedBeforeSend
+
+      def embed_generation(lifecycle, route:, input:)
+        result = begin
+          generation_request(generation_client(lifecycle, route), route, input)
+        rescue RotatedBeforeSend
+          generation_request(generation_client(lifecycle, route), route, input)
+        end
+        raise ::Embeddings::Lifecycle::Refused, :stale unless lifecycle.current?(route)
+
+        result
+      rescue ::Embeddings::Lifecycle::Refused
+        raise
+      rescue StandardError
+        raise ::Embeddings::Lifecycle::Refused.new(:transport_error), cause: nil
+      end
+
+      def generation_request(provider, route, input)
+        return provider.embed_batch_with_usage(texts: input, model: route.target.model) if input.is_a?(Array)
+
+        result = provider.embed_with_usage(text: input, model: route.target.model)
+        { embeddings: [result.fetch(:embedding)], total_tokens: result.fetch(:total_tokens) }
+      end
+      private_class_method :generation_request
+
+      def generation_client(lifecycle, route)
+        raise ::Embeddings::Lifecycle::Refused, :unauthorized unless lifecycle.instance_of?(::Embeddings::Lifecycle)
+
+        provider = nil
+        lifecycle.with_transport_access(route) do |org, package|
+          access = generation_descriptor(org, package, retained: route.target)
+          flag = OpenAiCompatibleProvider::SEND_DIMENSIONS_KEY
+          access.additional_config = { flag => route.target.profile == 'v1:dimensions' }
+          guard = lambda do
+            lifecycle.with_transport_access(route) do |current, selection|
+              fresh = generation_descriptor(current, selection, retained: route.target)
+              raise RotatedBeforeSend unless access.api_key == fresh.api_key
+            end
+          end
+          provider = build_provider(access, org, guard, :generation)
+        end
+        # The compatible adapter normally builds its SDK client lazily, after
+        # its guard. Finish construction before the final access check.
+        provider.send(:client)
+        provider
+      end
+      private_class_method :generation_client
+
       def own_embedding_access(organisation)
         name = AiCredential.normalize_provider(organisation.embedding_provider)
         raise MissingCredentialError.new(reason: :not_configured) unless name

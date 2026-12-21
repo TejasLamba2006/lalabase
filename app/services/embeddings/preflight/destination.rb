@@ -22,6 +22,19 @@ module Embeddings
         { provider: known ? provider : nil, model: safe ? model : nil, dims: dims, profile: profile }
       end
 
+      def self.profile_for(provider:, name:, explicit_dims:, config:)
+        return 'v1:output_dimensionality' if provider == AiCredential::PROVIDER_GOOGLE
+
+        unsupported = Lalabase::Llm::OpenAiProvider::EMBEDDING_DIMS_UNSUPPORTED_MODEL_MARKERS
+        return 'v1:native' unless explicit_dims && unsupported.none? { |key| name.include?(key) }
+
+        if provider == AiCredential::PROVIDER_OPENAI_COMPATIBLE
+          flag = config[Lalabase::Llm::OpenAiCompatibleProvider::SEND_DIMENSIONS_KEY]
+          return 'v1:native' unless ActiveModel::Type::Boolean.new.cast(flag)
+        end
+        'v1:dimensions'
+      end
+
       def initialize(organisation:)
         @org = organisation
         @blockers = []
@@ -111,16 +124,8 @@ module Embeddings
 
       def request_profile(name)
         return unless name.present? && dims && provider && @access != :invalid
-        return 'v1:output_dimensionality' if provider == AiCredential::PROVIDER_GOOGLE
 
-        unsupported = Lalabase::Llm::OpenAiProvider::EMBEDDING_DIMS_UNSUPPORTED_MODEL_MARKERS
-        return 'v1:native' unless @explicit_dims && unsupported.none? { |key| name.include?(key) }
-
-        if provider == AiCredential::PROVIDER_OPENAI_COMPATIBLE
-          flag = @config[Lalabase::Llm::OpenAiCompatibleProvider::SEND_DIMENSIONS_KEY]
-          return 'v1:native' unless ActiveModel::Type::Boolean.new.cast(flag)
-        end
-        'v1:dimensions'
+        self.class.profile_for(provider:, name:, explicit_dims: @explicit_dims, config: @config)
       end
 
       def summary
