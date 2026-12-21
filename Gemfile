@@ -109,16 +109,16 @@ end
 # tenant_mismatch. Dependabot ignores it from 2 on.
 gem 'acts_as_tenant', '~> 1.0'  # Multi-tenancy support for Rails
 gem 'annotaterb'
-gem 'anthropic', '~> 2.20'      # Anthropic Claude API wrapper (official)
-gem 'googleauth', '~> 1.17'     # Service-account OAuth2 token mint for Vertex AI (pure Ruby, no google-cloud SDK)
-gem 'mcp', '~> 1.13'            # Official Model Context Protocol SDK (MCP server, Claude Code -> Lalabase)
+gem 'anthropic', '~> 2.23'      # Anthropic Claude API wrapper (official)
+gem 'googleauth', '~> 1.18'     # Service-account OAuth2 token mint for Vertex AI (pure Ruby, no google-cloud SDK)
+gem 'mcp', '~> 1.14'            # Official Model Context Protocol SDK (MCP server, Claude Code -> Lalabase)
 gem 'parser', '~> 3.3'          # Ruby AST parser (M6 — Layer-1 code symbol extraction)
 gem 'pry-rails'                 # Enhanced Rails console with Pry
 gem 'ruby-openai', '~> 8.3'     # OpenAI API wrapper
 # Lalabase::Llm::PublicEndpointAdapter takes over Net::HTTP#timeouted_connect, which
 # 0.6.0 does not have; the adapter refuses to load without it. Ruby 4.0.7 ships 0.9.1;
 # the adapter spec is green on 0.10. A newer line is fine once it is green there too.
-gem 'net-http', '~> 0.11.0'
+gem 'net-http', '~> 0.11.1'
 gem 'ruby_tree_sitter', '~> 2.1' # TypeScript/JS AST parser (M10 — Layer-1). Precompiled multi-platform runtime; grammar (.so/.dylib) built from vendored C sources.
 
 # Text extraction
