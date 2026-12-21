@@ -15,9 +15,7 @@ module Embeddings
       def initialize(organisation:, target:)
         @target = target
         @pricing = Pricing.new(organisation:, target:)
-        @volumes = OrganisationReindexer::TARGETS.to_h do |spec|
-          [spec.fetch(:model), Volume.new(batch_size:, batch_screen:, input_screen:)]
-        end
+        @volumes = Coverage::TYPES.index_with { Volume.new(batch_size:, batch_screen:, input_screen:) }
       end
 
       def add(entry)

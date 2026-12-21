@@ -71,6 +71,7 @@ module Embeddings
           Fragment.arel_table[:fragmentable_type].eq(type.model_name).and(owner.arel.exists)
         end
         Fragment.where(organisation_id: @organisation.id).where.not(known.reduce(&:or))
+                .select(:id, :organisation_id, :fragmentable_type)
       end
 
       def entry(row, text, assignment, status, reason)

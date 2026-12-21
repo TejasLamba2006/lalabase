@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 # Read only attachment metadata. A blob row cannot prove that the file still exists.
-# Entry point: check
+# Entry point: with_metadata, check
 module Embeddings
   module Preflight
     module Files

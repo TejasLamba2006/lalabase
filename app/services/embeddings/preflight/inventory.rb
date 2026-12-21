@@ -2,7 +2,7 @@
 
 # The legacy key is a triple within a tenant. The new key is a generation
 # within a tenant, even for two identical model and recipient snapshots.
-# Entry point: report
+# Entry point: compare, report
 module Embeddings
   module Preflight
     class Inventory

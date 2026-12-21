@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 # Compare the two sets in one snapshot, keeping only counters per space and type.
-# Entry point: compare
+# Entry point: physical, compare, report
 module Embeddings
   module Preflight
     class Coverage

@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 # Check the local project text and recorded index state without opening a repository.
-# Entry point: check
+# Entry point: relation, check
 module Embeddings
   module Preflight
     class ProjectSources

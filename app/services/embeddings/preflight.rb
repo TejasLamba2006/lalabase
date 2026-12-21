@@ -6,10 +6,8 @@ module Embeddings
     class InvalidOrganisation < StandardError; end
     class Unavailable < StandardError; end
 
-    UUID = /\A[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\z/i
-
     def self.call(organisation_id:)
-      raise InvalidOrganisation unless organisation_id.is_a?(String) && UUID.match?(organisation_id)
+      raise InvalidOrganisation unless organisation_id.is_a?(String) && Lalabase::Uuid::CANONICAL.match?(organisation_id)
 
       Rails.logger.silence do
         ApplicationRecord.uncached do
@@ -82,7 +80,7 @@ module Embeddings
         kinds = @inputs.values + @sources.owners.values
         incomplete = kinds.any? { |counts| counts[:repair].present? || counts[:unknown].present? }
         reasons << :incomplete_sources if incomplete || @sources.findings.keys.intersect?(INCOMPLETE_FINDINGS)
-        reasons << :document_head_missing if @sources.findings[:document_head_missing].to_i.positive?
+        reasons << :document_head_missing if @sources.findings.key?(:document_head_missing)
         reasons
       end
 
