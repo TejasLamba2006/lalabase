@@ -45,6 +45,12 @@ gem 'json', '~> 2.21'
 # The locked Linux binary excludes Ruby 4; compile the compatible source gem.
 gem 'ffi', require: false, force_ruby_platform: true
 
+# Hold prism on 2.1: Ruby's error_highlight finds the failing call by the number a syntax
+# node has in Ruby's own parser. 2.2 and later number the nodes otherwise than Ruby 4.0
+# does, so error messages and the error page quote a wrong line, or none
+# (prism_matches_ruby_spec). A newer line comes with a Ruby that numbers them alike.
+gem 'prism', '~> 2.1.0', require: false
+
 # Miscellaneous
 gem 'csv' # CSV exports; no longer a default gem in Ruby 3.4
 gem 'ostruct' # Admin activity presenters; no longer a default gem in Ruby 4.0

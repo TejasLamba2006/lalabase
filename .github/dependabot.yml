@@ -45,6 +45,10 @@ updates:
       # gets its own change with a look at its script and at the editor in the browser.
       - dependency-name: lexxy
         versions: ["> 0.9.18"]
+      # prism is held on 2.1 (see the Gemfile): 2.2 and later number the syntax nodes
+      # otherwise than Ruby 4.0 does, and errors then quote a wrong source line.
+      - dependency-name: prism
+        versions: [">= 2.2"]
       # whatlanguage 3 is a new major of the language detection; its own change.
       - dependency-name: whatlanguage
         update-types: ["version-update:semver-major"]
