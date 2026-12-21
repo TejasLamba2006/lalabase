@@ -4,8 +4,6 @@
 module Embeddings
   module Preflight
     module FragmentCheck
-      IGNORED = ' .!?'
-
       def self.call(owner:)
         text = owner.plain_text_version
         parts = owner.fragments
@@ -17,10 +15,10 @@ module Embeddings
         actual = parts.map(&:plain_text_content)
         return %i[repair empty_fragment] if expected.any?(&:blank?) || actual.any?(&:blank?)
 
-        # The splitter inserts spaces between sentences and keeps only the first
-        # mark of a run such as "..." or "?!". Compare every other character so
-        # an unpunctuated tail cannot disappear unnoticed.
-        return %i[repair splitter_loss] unless expected.join.delete(IGNORED) == splitter.clean_text.delete(IGNORED)
+        # The splitter drops marks outside a sentence ("...", "?!") and whatever
+        # follows the last mark. Compare letters and digits so a tail of words
+        # cannot disappear unnoticed, while a closing quote or bracket does not count.
+        return %i[repair splitter_loss] unless words(expected.join) == words(splitter.clean_text)
         return %i[repair missing_fragments] if parts.empty?
 
         versions = parts.map(&:version_token).uniq
@@ -31,6 +29,11 @@ module Embeddings
 
         %i[ready current]
       end
+
+      def self.words(text)
+        text.gsub(/[^[:alnum:]]/, '')
+      end
+      private_class_method :words
     end
   end
 end

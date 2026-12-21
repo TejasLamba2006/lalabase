@@ -268,10 +268,11 @@ RSpec.describe Embeddings::Preflight::Sources, :ci_guard, :aggregate_failures do
                                                       invalid_version: 1, splitter_loss: 1, empty_fragment: 1 })
   end
 
-  it 'accepts current fragments when the splitter only folds repeated sentence punctuation' do
-    text = 'Wir prüfen das... Ergebnis folgt?! Ja!!'
+  it 'accepts current fragments when the splitter drops only punctuation, quotes or brackets' do
+    text = '...Er sagte „Ja.“ Wir prüfen das... Ergebnis folgt?! (Siehe oben.)'
     meeting = create(:meeting, organisation:, project:, notes: text, create_embeddings: true)
-    TextProcessingService.new(text).split_text_into_fragments.each { |part| fragment(meeting, part, token: 'same') }
+    parts = TextProcessingService.new(meeting.reload.plain_text_version).split_text_into_fragments
+    parts.each { |part| fragment(meeting, part, token: 'same') }
 
     expect(rows.map(&:status)).to eq([:ready])
     expect(sources.owners['Meeting']).to eq(ready: { current: 1 })
