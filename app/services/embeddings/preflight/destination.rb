@@ -89,8 +89,9 @@ module Embeddings
         state = { not_configured: :missing, conflict: :conflict }.fetch(e.reason, :invalid)
         [state, nil]
       rescue TypeError, NoMethodError => e
-        # Historical additional_config can predate validation of the JSON shape.
-        raise if e.is_a?(NoMethodError) && e.name != :dig
+        # Malformed additional_config can fail during endpoint lookup
+        # (dig) or when the factory compares a stored space (values_at).
+        raise if e.is_a?(NoMethodError) && %i[dig values_at].exclude?(e.name)
 
         [:invalid, nil]
       end

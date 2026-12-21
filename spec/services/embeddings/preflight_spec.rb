@@ -256,6 +256,49 @@ RSpec.describe Embeddings::Preflight, :ci_guard, :chat_wire, :real_transactions 
     expect(first.dig('estimate', 'pricing')).to include('credits' => 1, 'micro_eur' => '0.12')
   end
 
+  context 'with a matching compatible space and malformed settings' do
+    let(:selected) { create(:ai_credential, :embedding_only, region: 'eu') }
+    let(:held) { selected }
+
+    before do
+      package = create(:ai_package, jurisdiction: 'self_hosted', embedding_credential: selected,
+                                    embedding_model: 'next-vector', embedding_dims: 768)
+      org.update!(ai_enabled: true, ai_package: package, ai_quota_credits_override: 10, ai_quota_buffer_override: 0)
+      endpoint = { provider: 'openai_compatible', api_base: 'https://private.example.com/v1' }
+      selected.update_columns(**endpoint, additional_config: {})
+      held.update_columns(**endpoint, additional_config: 'invalid-json-object')
+      create(:embedding_space, organisation: org, ai_credential_id: held.id, embedding_provider: endpoint[:provider],
+                               embedding_model: package.embedding_model, embedding_dims: package.embedding_dims)
+      fragment
+    end
+
+    def local_report
+      observe { run_task(org.id) }
+    rescue SystemExit => e
+      raise "Expected a report, but the task exited with status #{e.status}"
+    end
+
+    it 'keeps the local count and blocks the malformed selected access' do
+      result = local_report
+      expect(result.dig('estimate', 'total', 'records')).to eq(1)
+      expect(result.dig('destination', 'access')).to eq('invalid')
+      expect(result['blockers']).to include('invalid_embedding_access')
+      expect(result['status']).to eq('prohibited')
+    end
+
+    context 'when only the historical credential is malformed' do
+      let(:held) { create(:ai_credential, :embedding_only, region: 'eu') }
+
+      it 'keeps the local count and reports a conflict without prohibiting the current access' do
+        result = local_report
+        expect(result.dig('estimate', 'total', 'records')).to eq(1)
+        expect(result['blockers']).to be_empty
+        expect(result['uncertainties']).to include('legacy_conflict')
+        expect(result['status']).to eq('clarify')
+      end
+    end
+  end
+
   it 'shows no work and no minimum charge when disabled with no data' do
     report = observe { run_task(org.id) }
     expect(report['status']).to eq('prohibited')
