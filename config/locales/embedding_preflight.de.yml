@@ -43,6 +43,7 @@ de:
       orphan_fragment: Dem Fragment fehlt ein zugehöriger Inhalt dieser Organisation.
       unknown_owner: Die Art des übergeordneten Inhalts ist unbekannt.
       page_count_mismatch: Die Anzahl aktiver Dokumentationsseiten weicht vom letzten erfolgreichen Abgleich dieser Revision ab.
+      page_count_unverified: Die Zahl aktiver Seiten weicht vom letzten erfolgreichen Abgleich ab. Eine gemeinsame Revision ist nicht belegt.
       markdown_unverified: Der lokale Markdown-Text stimmt nicht mit der gespeicherten Prüfsumme überein.
       missing_markdown: Der lokale Markdown-Text fehlt.
       embedded_reference: Eingebettete Verweise wurden nicht aufgelöst.

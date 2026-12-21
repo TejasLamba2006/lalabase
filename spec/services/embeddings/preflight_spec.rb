@@ -408,6 +408,23 @@ RSpec.describe Embeddings::Preflight, :ci_guard, :chat_wire, :real_transactions 
       expect(result.dig('estimate', 'overall_upper').values).to all(be_nil)
     end
 
+    context 'when the sync could not capture a commit' do
+      let(:revision) { nil }
+
+      it 'keeps the ceiling open after losing the last page without claiming matching revisions' do
+        org.update!(code_indexing_enabled: false)
+        create(:documentation_page, documentation_set: docs, markdown_body: '# Original', git_blob_sha: Documentation::GitBlob.sha('# Original')).delete
+
+        result = observe { run_task(org.id) }
+        expect(result['uncertainties']).to include('incomplete_sources')
+        expect(result['findings']).to include('page_count_unverified' => 1)
+        expect(result['findings']).not_to have_key('page_count_mismatch')
+        expect(result['explanations']).to have_key('page_count_unverified')
+        expect(result.dig('estimate', 'pricing', 'basis')).to eq('no_ready_inputs')
+        expect(result.dig('estimate', 'overall_upper')).to eq('credits' => nil, 'micro_eur' => nil, 'quota_credits' => nil)
+      end
+    end
+
     it 'does not price fragments that match corrupted Markdown' do
       page = create(:documentation_page, documentation_set: docs, markdown_body: '# Changed', git_blob_sha: Documentation::GitBlob.sha('# Original'))
       create(:fragment, organisation: org, fragmentable: page, plain_text_content: 'Changed', version_token: SecureRandom.uuid)

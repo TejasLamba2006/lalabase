@@ -78,7 +78,7 @@ module Embeddings
         reasons = @target.uncertainties + @inventory.uncertainties + @estimate.uncertainties
         kinds = @inputs.values + @sources.owners.values
         incomplete = kinds.any? { |counts| counts[:repair].present? || counts[:unknown].present? }
-        missing = @sources.findings.keys.intersect?(%i[page_count_mismatch revision_unverified symbol_count_mismatch vision_missing])
+        missing = @sources.findings.keys.intersect?(%i[page_count_mismatch page_count_unverified revision_unverified symbol_count_mismatch vision_missing])
         reasons << :incomplete_sources if incomplete || missing
         reasons << :document_head_missing if @sources.findings[:document_head_missing].to_i.positive?
         reasons

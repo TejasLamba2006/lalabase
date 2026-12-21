@@ -149,6 +149,50 @@ RSpec.describe Embeddings::Preflight::Sources, :ci_guard, :aggregate_failures do
       expect(rows).to be_empty
       expect(sources.owners['DocumentationPage']).to be_empty
       expect(sources.findings[:page_count_mismatch]).to eq(1)
+      expect(sources.findings[:page_count_unverified]).to eq(0)
+    end
+
+    it 'keeps a verified page when the latest successful count disagrees and that run lacks a commit' do
+      organisation.update!(code_indexing_enabled: false)
+      create(:documentation_sync_run, documentation_set: pages, commit_sha: revision, pages_synced: 1, created_at: 2.days.ago)
+      create(:documentation_sync_run, documentation_set: pages, commit_sha: nil, pages_synced: 2, created_at: 1.day.ago)
+      pages.update!(sync_status: 'failed')
+      create(:documentation_sync_run, documentation_set: pages, status: 'failed', error_class: 'repo_unreachable')
+      verified = fragment(synced_page(pages, '# Current'), 'Current')
+
+      expect(verdicts).to eq(verified.id => %i[ready current])
+      expect(sources.findings).to eq(page_count_unverified: 1)
+    end
+
+    it 'keeps opposite count discrepancies separate when the set or both sides lack a commit' do
+      pages.update!(last_synced_commit: nil)
+      create(:documentation_sync_run, documentation_set: pages, commit_sha: revision, pages_synced: 1)
+      create(:documentation_page, documentation_set: pages, removed_at: Time.current)
+      extra = create(:documentation_set, project:, sync_status: 'ready', last_synced_at: Time.current)
+      create(:documentation_sync_run, documentation_set: extra, commit_sha: nil, pages_synced: 0)
+      synced_page(extra, '')
+      other = create(:organisation)
+      ActsAsTenant.with_tenant(other) do
+        foreign = create(:documentation_set, project: create(:project, organisation: other), sync_status: 'ready')
+        create(:documentation_sync_run, documentation_set: foreign, commit_sha: nil, pages_synced: 1)
+      end
+
+      expect(rows).to be_empty
+      expect(sources.findings[:page_count_unverified]).to eq(2)
+      expect(sources.findings[:page_count_mismatch]).to eq(0)
+    end
+
+    it 'accepts never-synced sets and empty imports with or without a commit after an earlier discrepancy' do
+      create(:documentation_set, project:)
+      create(:documentation_sync_run, documentation_set: pages, commit_sha: nil, pages_synced: 1, created_at: 1.day.ago)
+      create(:documentation_sync_run, documentation_set: pages, commit_sha: revision, pages_synced: 0)
+      empty = create(:documentation_set, project:, sync_status: 'ready', last_synced_at: Time.current)
+      create(:documentation_sync_run, documentation_set: empty, commit_sha: revision, pages_synced: 1, created_at: 1.day.ago)
+      create(:documentation_sync_run, documentation_set: empty, commit_sha: nil, pages_synced: 0)
+
+      expect(rows).to be_empty
+      expect(sources.findings[:page_count_unverified]).to eq(0)
+      expect(sources.findings[:page_count_mismatch]).to eq(0)
     end
 
     it 'compares sets separately and counts only active pages from the selected organisation' do
@@ -167,6 +211,15 @@ RSpec.describe Embeddings::Preflight::Sources, :ci_guard, :aggregate_failures do
       expect(rows).to be_empty
       expect(sources.owners['DocumentationPage']).to eq(excluded: { removed: 1 }, empty: { no_text: 1 })
       expect(sources.findings[:page_count_mismatch]).to eq(2)
+    end
+
+    it 'does not carry an older revision’s page count past a successful empty sync' do
+      create(:documentation_sync_run, documentation_set: pages, commit_sha: 'b' * 40, pages_synced: 1, created_at: 1.day.ago)
+      create(:documentation_sync_run, documentation_set: pages, commit_sha: revision, pages_synced: 0)
+
+      expect(rows).to be_empty
+      expect(sources.findings[:page_count_unverified]).to eq(0)
+      expect(sources.findings[:page_count_mismatch]).to eq(0)
     end
 
     it 'uses only the most recent successful sync for the recorded revision' do

@@ -36,19 +36,22 @@ module Embeddings
         @findings[:document_head_missing] = missing if missing.positive?
       end
 
-      # Each successful sync counts every page, including unchanged ones.
-      # Compare from the set so losing even the last page remains visible.
-      # Without a matching run, NULL skips the comparison.
+      # Each successful sync counts every page, even if HEAD capture failed.
+      # Never substitute an older run or treat two absent revisions as equal.
       def check_page_counts
-        expected = DocumentationSyncRun.where(organisation_id: @organisation.id, status: 'ready')
-                                       .where('documentation_sync_runs.documentation_set_id = documentation_sets.id')
-                                       .where('documentation_sync_runs.commit_sha = documentation_sets.last_synced_commit')
-                                       .recent.limit(1).select(:pages_synced)
+        latest = DocumentationSyncRun.where(organisation_id: @organisation.id, status: 'ready')
+                                     .where('documentation_sync_runs.documentation_set_id = documentation_sets.id')
+                                     .recent.limit(1).select(:commit_sha, :pages_synced)
         active = DocumentationPage.present_pages.where(organisation_id: @organisation.id)
                                   .where('documentation_pages.documentation_set_id = documentation_sets.id').select('COUNT(*)')
-        mismatches = DocumentationSet.where(organisation_id: @organisation.id).where.not(last_synced_commit: [nil, ''])
-                                     .where('(?) <> (?)', expected, active).count
-        @findings[:page_count_mismatch] = mismatches if mismatches.positive?
+        discrepancies = DocumentationSet.where(organisation_id: @organisation.id)
+                                        .joins("JOIN LATERAL (#{latest.to_sql}) synced ON TRUE")
+                                        .where('synced.pages_synced <> (?)', active)
+                                        .select(:id, :last_synced_commit, 'synced.commit_sha AS run_revision')
+        discrepancies.find_each(batch_size: Sources::BATCH_SIZE) do |set|
+          same_revision = set.run_revision.present? && set.run_revision == set.last_synced_commit
+          @findings[same_revision ? :page_count_mismatch : :page_count_unverified] += 1
+        end
       end
 
       # Left joins retain owners missing a required parent. Associations apply

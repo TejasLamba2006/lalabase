@@ -43,6 +43,7 @@ en:
       orphan_fragment: The fragment has no owner in this organisation.
       unknown_owner: The fragment owner type is unknown.
       page_count_mismatch: The active page count differs from the last successful documentation sync for this revision.
+      page_count_unverified: The active page count differs from the last successful sync. The two revisions cannot be confirmed as identical.
       markdown_unverified: The local Markdown does not match the stored checksum.
       missing_markdown: Local Markdown is missing.
       embedded_reference: Embedded references were left unresolved.
