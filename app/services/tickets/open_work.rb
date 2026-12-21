@@ -41,6 +41,23 @@ module Tickets
                 end
     end
 
+    # Count the three groups in one statement so a concurrent status change
+    # cannot count a ticket twice. Case variants can combine closed and backlog
+    # on the same value. Among inactive tickets, closed takes precedence.
+    def counts_by_project
+      return {} if project_ids.empty?
+
+      closed = TicketAttributeDefinition.closed_status_values_by_project(project_ids)
+      done = status_scope(closed) { |tickets, values| tickets.with_status_values(values) }
+      group = Arel::Nodes::Case.new
+                               .when(open.where_clause.ast).then('open')
+                               .when(done.where_clause.ast).then('done')
+                               .else('parked')
+      readable.group(:project_id, :work_state)
+              .pluck(:project_id, group.as('work_state'), Ticket.arel_table[:id].count)
+              .to_h { |id, state, count| [[id, state], count] }
+    end
+
     # Open tickets the user may read and is assigned to.
     def assigned
       open.assigned_to(user)
