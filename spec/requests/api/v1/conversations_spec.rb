@@ -527,6 +527,40 @@ RSpec.describe 'API V1 conversations', :ci_guard, type: :request do
       expect(read_mark(offer)).to eq(3)
     end
 
+    # The example above holds without any key handling: the mark is safe to send
+    # again by itself. These two tell the stored answer from a second run. The
+    # controller declares `idempotent` twice (read, then create), and the second
+    # declaration once took the key handling away from the first.
+    it 'answers a request that comes again with its key the stored first answer, not the counts of the moment' do
+      token = token_for
+      Prosopite.pause do
+        read(offer.id, third_post.id, token, 'Idempotency-Key' => 'read-key-0002')
+        first_answer = response.parsed_body
+        expect(first_answer['data']).to include('unread' => 0, 'unread_conversations' => 1)
+
+        write(offer, body: 'Vierte.')
+        read(offer.id, third_post.id, token, 'Idempotency-Key' => 'read-key-0002')
+        expect(response).to have_http_status(:ok)
+        expect(response.parsed_body).to eq(first_answer)
+
+        # The counterpart: without the key the same request counts the new message.
+        read(offer.id, third_post.id, token)
+        expect(data).to include('unread' => 1, 'unread_conversations' => 2)
+      end
+    end
+
+    it 'refuses a key that comes again with another post, and moves nothing' do
+      token = token_for
+      Prosopite.pause do
+        read(offer.id, second.id, token, 'Idempotency-Key' => 'read-key-0003')
+        read(offer.id, third_post.id, token, 'Idempotency-Key' => 'read-key-0003')
+      end
+
+      expect(response).to have_http_status(:unprocessable_content)
+      expect(response.parsed_body).to include('error' => 'idempotency_key_reused', 'code' => 'invalid_input')
+      expect(read_mark(offer)).to eq(2)
+    end
+
     it 'refuses a post that is not one of this conversation, and writes nothing' do
       foreign_post = posts_of(plan).first
 
@@ -790,9 +824,8 @@ RSpec.describe 'API V1 conversations', :ci_guard, type: :request do
       end
     end
 
-    it 'names both writes as idempotent' do
-      expect(Api::V1::ConversationsController.idempotent_actions).to include(:read)
-      expect(Api::V1::ConversationPostsController.idempotent_actions).to include(:create)
-    end
+    # Whether both writes run the key handling is asked of the callback chain by
+    # spec/architecture/api_v1_writes_idempotent_guard_spec.rb: idempotent_actions
+    # named `read` all the while the second declaration had taken it away.
   end
 end

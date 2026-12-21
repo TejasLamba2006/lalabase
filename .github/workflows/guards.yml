@@ -471,6 +471,7 @@ jobs:
           spec/requests/api/v1/write_endpoints_spec.rb
           spec/requests/api/v1/error_codes_spec.rb
           spec/requests/api/v1/idempotency_spec.rb
+          spec/controllers/concerns/api/v1/idempotent_spec.rb
           spec/requests/api/v1/capabilities_spec.rb
           spec/requests/api/v1/time_session_booking_spec.rb
           spec/requests/api/v1/malformed_list_params_spec.rb

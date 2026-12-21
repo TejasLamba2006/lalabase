@@ -34,16 +34,27 @@ module Api
       INVALID_KEY = 'invalid_idempotency_key'
 
       included do
-        # The actions this controller declared, read by
-        # spec/architecture/api_v1_writes_idempotent_guard_spec.rb: every write
-        # route must be here, as /api/v1/me promises.
+        # The actions this controller declared, across its declarations: the
+        # `only` of the one callback (below). A list, not proof: whether a write
+        # route runs the key handling, as /api/v1/me promises, is asked of the
+        # callback chain by spec/architecture/api_v1_writes_idempotent_guard_spec.rb.
         class_attribute :idempotent_actions, instance_writer: false, default: [].freeze
       end
 
       class_methods do
+        # A controller may declare more than once (the conversations: `read`, then
+        # `create` behind the around_action that must wrap it). Rails keeps ONE
+        # callback per method name and lets the last declaration replace the one
+        # before, with its `only`: so every declaration names all the actions
+        # declared so far, and the callback stands where the last one put it.
+        # Named with `only: actions`, the second declaration took the key handling
+        # away from `read` while idempotent_actions still listed it. Guards:
+        # spec/requests/api/v1/conversations_spec.rb ("with its key") and
+        # spec/architecture/api_v1_writes_idempotent_guard_spec.rb, which reads
+        # the callback chain, not idempotent_actions.
         def idempotent(*actions)
           self.idempotent_actions = (idempotent_actions + actions).uniq.freeze
-          around_action :with_idempotency_key, only: actions
+          around_action :with_idempotency_key, only: idempotent_actions
         end
       end
 

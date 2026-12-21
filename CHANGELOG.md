@@ -227,6 +227,11 @@ starts (`db:prepare lalabase:data_backfills`). Without Docker, run
   endpoints of other providers included. Requests to Anthropic no longer take an address or
   headers from `ANTHROPIC_BASE_URL` and `ANTHROPIC_CUSTOM_HEADERS`, and a redirect to another
   host is refused before the request would be sent there.
+- The token API ignored the `Idempotency-Key` of `POST /api/v1/conversations/:id/read` since
+  version 1.20.0: a request sent again with its key answered the counts of that moment, and a
+  key reused with another message was not refused. The read mark itself was never wrong. A
+  repeated request gets the stored first answer now and a reused key is refused, as on every
+  other write. API version 1.30.1.
 
 ### Upgrade notes
 

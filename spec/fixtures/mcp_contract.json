@@ -1,9 +1,9 @@
 {
   "header": {
     "regenerate": "RAILS_ENV=test bin/rails mcp:contract",
-    "core_commit": "10afc162e62a24634bfdbaaaf432e7005ffbd555",
+    "core_commit": "f3d7325144d97ce9785c357812c329addff50fdb",
     "core_dirty": true,
-    "contract_sha256": "fe4ba67e1b121c9027928d45cdccdfa53d83e7cbbceac2635eba00ec90184dee"
+    "contract_sha256": "4dab5be6bcd3c54d43bc8660975dbfbead0b71ec5e08c07eaab7605a1bde4c6b"
   },
   "contract": {
     "mcp": {
@@ -5390,6 +5390,39 @@
               }
             }
           }
+        },
+        "conversation_notifications": {
+          "ok": {
+            "token": "read",
+            "request": {
+              "jsonrpc": "2.0",
+              "id": 1,
+              "method": "tools/call",
+              "params": {
+                "name": "list_notifications",
+                "arguments": {}
+              }
+            },
+            "response": {
+              "status": 200,
+              "body": {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "result": {
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "{\n  \"data\": [\n    {\n      \"id\": \"00000000-0000-4000-8000-000000000141\",\n      \"event_type\": \"conversation_posted\",\n      \"state\": \"queued\",\n      \"priority\": \"normal\",\n      \"read\": false,\n      \"read_at\": null,\n      \"group_count\": 2,\n      \"message\": \"2 neue Nachrichten, zuletzt von Ben Berger\",\n      \"line\": {\n        \"text\": \"Ben Berger hat dir geschrieben\",\n        \"detail\": null,\n        \"quiet\": false\n      },\n      \"actor\": {\n        \"id\": \"00000000-0000-4000-8000-000000000012\",\n        \"name\": \"Ben Berger\"\n      },\n      \"organisation\": {\n        \"id\": \"00000000-0000-4000-8000-000000000001\",\n        \"name\": \"Nordlicht GmbH\"\n      },\n      \"project\": null,\n      \"ticket\": null,\n      \"notifiable\": {\n        \"type\": \"Conversation\",\n        \"id\": \"00000000-0000-4000-8000-000000000121\",\n        \"title\": null\n      },\n      \"payload\": {\n        \"post_ids\": [\n          \"00000000-0000-4000-8000-000000000133\",\n          \"00000000-0000-4000-8000-000000000134\"\n        ],\n        \"actor_ids\": [\n          \"00000000-0000-4000-8000-000000000012\"\n        ],\n        \"last_post_id\": \"00000000-0000-4000-8000-000000000134\",\n        \"first_post_id\": \"00000000-0000-4000-8000-000000000133\"\n      },\n      \"first_event_at\": \"2026-01-02T09:02:00Z\",\n      \"last_event_at\": \"2026-01-02T09:03:00Z\",\n      \"arrived_at\": \"2026-01-02T09:03:00Z\",\n      \"created_at\": \"2026-01-02T09:00:00Z\"\n    },\n    {\n      \"id\": \"00000000-0000-4000-8000-000000000142\",\n      \"event_type\": \"conversation_posted\",\n      \"state\": \"queued\",\n      \"priority\": \"normal\",\n      \"read\": false,\n      \"read_at\": null,\n      \"group_count\": 1,\n      \"message\": \"Ben Berger hat dir geschrieben\",\n      \"line\": {\n        \"text\": \"Ben Berger hat dir geschrieben\",\n        \"detail\": null,\n        \"quiet\": false\n      },\n      \"actor\": {\n        \"id\": \"00000000-0000-4000-8000-000000000012\",\n        \"name\": \"Ben Berger\"\n      },\n      \"organisation\": {\n        \"id\": \"00000000-0000-4000-8000-000000000001\",\n        \"name\": \"Nordlicht GmbH\"\n      },\n      \"project\": null,\n      \"ticket\": null,\n      \"notifiable\": {\n        \"type\": \"Conversation\",\n        \"id\": \"00000000-0000-4000-8000-000000000122\",\n        \"title\": null\n      },\n      \"payload\": {\n        \"post_ids\": [\n          \"00000000-0000-4000-8000-000000000136\"\n        ],\n        \"actor_ids\": [\n          \"00000000-0000-4000-8000-000000000012\"\n        ],\n        \"last_post_id\": \"00000000-0000-4000-8000-000000000136\",\n        \"first_post_id\": \"00000000-0000-4000-8000-000000000136\"\n      },\n      \"first_event_at\": \"2026-01-01T09:01:00Z\",\n      \"last_event_at\": \"2026-01-01T09:01:00Z\",\n      \"arrived_at\": \"2026-01-01T09:01:00Z\",\n      \"created_at\": \"2026-01-01T09:01:00Z\"\n    },\n    {\n      \"id\": \"00000000-0000-4000-8000-000000000143\",\n      \"event_type\": \"conversation_posted\",\n      \"state\": \"queued\",\n      \"priority\": \"normal\",\n      \"read\": false,\n      \"read_at\": null,\n      \"group_count\": 1,\n      \"message\": \"System hat dir geschrieben\",\n      \"line\": {\n        \"text\": \"hat dir geschrieben\",\n        \"detail\": null,\n        \"quiet\": false\n      },\n      \"actor\": {\n        \"id\": \"00000000-0000-4000-8000-000000000125\",\n        \"name\": null\n      },\n      \"organisation\": {\n        \"id\": \"00000000-0000-4000-8000-000000000001\",\n        \"name\": \"Nordlicht GmbH\"\n      },\n      \"project\": null,\n      \"ticket\": null,\n      \"notifiable\": {\n        \"type\": \"Conversation\",\n        \"id\": \"00000000-0000-4000-8000-000000000124\",\n        \"title\": null\n      },\n      \"payload\": {\n        \"post_ids\": [\n          \"00000000-0000-4000-8000-000000000153\"\n        ],\n        \"actor_ids\": [\n          \"00000000-0000-4000-8000-000000000125\"\n        ],\n        \"last_post_id\": \"00000000-0000-4000-8000-000000000153\",\n        \"first_post_id\": \"00000000-0000-4000-8000-000000000153\"\n      },\n      \"first_event_at\": \"2025-12-30T09:02:00Z\",\n      \"last_event_at\": \"2025-12-30T09:02:00Z\",\n      \"arrived_at\": \"2025-12-30T09:02:00Z\",\n      \"created_at\": \"2025-12-30T09:02:00Z\"\n    }\n  ],\n  \"meta\": {\n    \"page\": 1,\n    \"per_page\": 25,\n    \"total\": 3,\n    \"unread_total\": 3,\n    \"since\": null,\n    \"arrived_since\": null,\n    \"by_organisation\": [\n      {\n        \"id\": \"00000000-0000-4000-8000-000000000001\",\n        \"name\": \"Nordlicht GmbH\",\n        \"unread\": 3\n      }\n    ]\n  }\n}"
+                    }
+                  ],
+                  "isError": false,
+                  "_meta": {
+                    "lalabase/kind": "ok"
+                  }
+                }
+              }
+            }
+          }
         }
       }
     },
@@ -5427,7 +5460,7 @@
                     "all_projects": true
                   }
                 ],
-                "api_version": "1.30.0",
+                "api_version": "1.30.1",
                 "capabilities": [
                   "all_people.list",
                   "all_people.show",
@@ -5532,7 +5565,7 @@
                     "all_projects": true
                   }
                 ],
-                "api_version": "1.30.0",
+                "api_version": "1.30.1",
                 "capabilities": [
                   "all_people.list",
                   "all_people.show",
@@ -9403,6 +9436,2171 @@
             "body": {
               "error": "unauthorized",
               "code": "unauthorized"
+            }
+          }
+        }
+      },
+      "GET /api/v1/conversations": {
+        "ok": {
+          "token": "read",
+          "request": {
+            "path": "/api/v1/conversations"
+          },
+          "response": {
+            "status": 200,
+            "body": {
+              "data": [
+                {
+                  "id": "00000000-0000-4000-8000-000000000121",
+                  "title": "Angebot Relaunch",
+                  "organisation": {
+                    "id": "00000000-0000-4000-8000-000000000001",
+                    "name": "Nordlicht GmbH"
+                  },
+                  "people": [
+                    {
+                      "id": "00000000-0000-4000-8000-000000000012",
+                      "name": "Ben Berger",
+                      "picture": null
+                    },
+                    {
+                      "id": "00000000-0000-4000-8000-000000000011",
+                      "name": "Anna Albers",
+                      "picture": null
+                    }
+                  ],
+                  "last_post_at": "2026-01-02T09:03:00Z",
+                  "last_message": {
+                    "text": "Passt dir Donnerstag für die Durchsicht?",
+                    "author": {
+                      "id": "00000000-0000-4000-8000-000000000012",
+                      "name": "Ben Berger",
+                      "picture": null
+                    },
+                    "own": false,
+                    "files_count": 0
+                  },
+                  "unread": 2
+                },
+                {
+                  "id": "00000000-0000-4000-8000-000000000122",
+                  "title": "Übergabe",
+                  "organisation": {
+                    "id": "00000000-0000-4000-8000-000000000001",
+                    "name": "Nordlicht GmbH"
+                  },
+                  "people": [
+                    {
+                      "id": "00000000-0000-4000-8000-000000000011",
+                      "name": "Anna Albers",
+                      "picture": null
+                    }
+                  ],
+                  "last_post_at": "2026-01-01T09:02:00Z",
+                  "last_message": {
+                    "text": "Danke, dann bin ich raus.",
+                    "author": {
+                      "id": "00000000-0000-4000-8000-000000000012",
+                      "name": "Ben Berger",
+                      "picture": null
+                    },
+                    "own": false,
+                    "files_count": 0
+                  },
+                  "unread": 1
+                },
+                {
+                  "id": "00000000-0000-4000-8000-000000000123",
+                  "title": null,
+                  "organisation": {
+                    "id": "00000000-0000-4000-8000-000000000001",
+                    "name": "Nordlicht GmbH"
+                  },
+                  "people": [
+                    {
+                      "id": "00000000-0000-4000-8000-000000000011",
+                      "name": "Anna Albers",
+                      "picture": null
+                    },
+                    {
+                      "id": "00000000-0000-4000-8000-000000000012",
+                      "name": "Ben Berger",
+                      "picture": null
+                    }
+                  ],
+                  "last_post_at": "2025-12-31T09:00:00Z",
+                  "last_message": {
+                    "text": "Wann passt dir der Termin?",
+                    "author": {
+                      "id": "00000000-0000-4000-8000-000000000011",
+                      "name": "Anna Albers",
+                      "picture": null
+                    },
+                    "own": true,
+                    "files_count": 0
+                  },
+                  "unread": 0
+                },
+                {
+                  "id": "00000000-0000-4000-8000-000000000124",
+                  "title": "Runde",
+                  "organisation": {
+                    "id": "00000000-0000-4000-8000-000000000001",
+                    "name": "Nordlicht GmbH"
+                  },
+                  "people": [
+                    {
+                      "id": "00000000-0000-4000-8000-000000000011",
+                      "name": "Anna Albers",
+                      "picture": null
+                    },
+                    {
+                      "id": "00000000-0000-4000-8000-000000000012",
+                      "name": "Ben Berger",
+                      "picture": null
+                    }
+                  ],
+                  "last_post_at": "2025-12-30T09:02:00Z",
+                  "last_message": {
+                    "text": "Ich bin dabei.",
+                    "author": null,
+                    "own": false,
+                    "files_count": 0
+                  },
+                  "unread": 1
+                }
+              ],
+              "meta": {
+                "page": 1,
+                "per_page": 25,
+                "total": 4,
+                "unread_conversations": 3,
+                "by_organisation": [
+                  {
+                    "id": "00000000-0000-4000-8000-000000000001",
+                    "name": "Nordlicht GmbH",
+                    "unread_conversations": 3
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "ok_organisation": {
+          "token": "read",
+          "request": {
+            "path": "/api/v1/conversations?organisation_ids[]=00000000-0000-4000-8000-000000000001"
+          },
+          "response": {
+            "status": 200,
+            "body": {
+              "data": [
+                {
+                  "id": "00000000-0000-4000-8000-000000000121",
+                  "title": "Angebot Relaunch",
+                  "organisation": {
+                    "id": "00000000-0000-4000-8000-000000000001",
+                    "name": "Nordlicht GmbH"
+                  },
+                  "people": [
+                    {
+                      "id": "00000000-0000-4000-8000-000000000012",
+                      "name": "Ben Berger",
+                      "picture": null
+                    },
+                    {
+                      "id": "00000000-0000-4000-8000-000000000011",
+                      "name": "Anna Albers",
+                      "picture": null
+                    }
+                  ],
+                  "last_post_at": "2026-01-02T09:03:00Z",
+                  "last_message": {
+                    "text": "Passt dir Donnerstag für die Durchsicht?",
+                    "author": {
+                      "id": "00000000-0000-4000-8000-000000000012",
+                      "name": "Ben Berger",
+                      "picture": null
+                    },
+                    "own": false,
+                    "files_count": 0
+                  },
+                  "unread": 2
+                },
+                {
+                  "id": "00000000-0000-4000-8000-000000000122",
+                  "title": "Übergabe",
+                  "organisation": {
+                    "id": "00000000-0000-4000-8000-000000000001",
+                    "name": "Nordlicht GmbH"
+                  },
+                  "people": [
+                    {
+                      "id": "00000000-0000-4000-8000-000000000011",
+                      "name": "Anna Albers",
+                      "picture": null
+                    }
+                  ],
+                  "last_post_at": "2026-01-01T09:02:00Z",
+                  "last_message": {
+                    "text": "Danke, dann bin ich raus.",
+                    "author": {
+                      "id": "00000000-0000-4000-8000-000000000012",
+                      "name": "Ben Berger",
+                      "picture": null
+                    },
+                    "own": false,
+                    "files_count": 0
+                  },
+                  "unread": 1
+                },
+                {
+                  "id": "00000000-0000-4000-8000-000000000123",
+                  "title": null,
+                  "organisation": {
+                    "id": "00000000-0000-4000-8000-000000000001",
+                    "name": "Nordlicht GmbH"
+                  },
+                  "people": [
+                    {
+                      "id": "00000000-0000-4000-8000-000000000011",
+                      "name": "Anna Albers",
+                      "picture": null
+                    },
+                    {
+                      "id": "00000000-0000-4000-8000-000000000012",
+                      "name": "Ben Berger",
+                      "picture": null
+                    }
+                  ],
+                  "last_post_at": "2025-12-31T09:00:00Z",
+                  "last_message": {
+                    "text": "Wann passt dir der Termin?",
+                    "author": {
+                      "id": "00000000-0000-4000-8000-000000000011",
+                      "name": "Anna Albers",
+                      "picture": null
+                    },
+                    "own": true,
+                    "files_count": 0
+                  },
+                  "unread": 0
+                },
+                {
+                  "id": "00000000-0000-4000-8000-000000000124",
+                  "title": "Runde",
+                  "organisation": {
+                    "id": "00000000-0000-4000-8000-000000000001",
+                    "name": "Nordlicht GmbH"
+                  },
+                  "people": [
+                    {
+                      "id": "00000000-0000-4000-8000-000000000011",
+                      "name": "Anna Albers",
+                      "picture": null
+                    },
+                    {
+                      "id": "00000000-0000-4000-8000-000000000012",
+                      "name": "Ben Berger",
+                      "picture": null
+                    }
+                  ],
+                  "last_post_at": "2025-12-30T09:02:00Z",
+                  "last_message": {
+                    "text": "Ich bin dabei.",
+                    "author": null,
+                    "own": false,
+                    "files_count": 0
+                  },
+                  "unread": 1
+                }
+              ],
+              "meta": {
+                "page": 1,
+                "per_page": 25,
+                "total": 4,
+                "unread_conversations": 3,
+                "by_organisation": [
+                  {
+                    "id": "00000000-0000-4000-8000-000000000001",
+                    "name": "Nordlicht GmbH",
+                    "unread_conversations": 3
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "ok_page": {
+          "token": "read",
+          "request": {
+            "path": "/api/v1/conversations?page=2&per_page=2"
+          },
+          "response": {
+            "status": 200,
+            "body": {
+              "data": [
+                {
+                  "id": "00000000-0000-4000-8000-000000000123",
+                  "title": null,
+                  "organisation": {
+                    "id": "00000000-0000-4000-8000-000000000001",
+                    "name": "Nordlicht GmbH"
+                  },
+                  "people": [
+                    {
+                      "id": "00000000-0000-4000-8000-000000000011",
+                      "name": "Anna Albers",
+                      "picture": null
+                    },
+                    {
+                      "id": "00000000-0000-4000-8000-000000000012",
+                      "name": "Ben Berger",
+                      "picture": null
+                    }
+                  ],
+                  "last_post_at": "2025-12-31T09:00:00Z",
+                  "last_message": {
+                    "text": "Wann passt dir der Termin?",
+                    "author": {
+                      "id": "00000000-0000-4000-8000-000000000011",
+                      "name": "Anna Albers",
+                      "picture": null
+                    },
+                    "own": true,
+                    "files_count": 0
+                  },
+                  "unread": 0
+                },
+                {
+                  "id": "00000000-0000-4000-8000-000000000124",
+                  "title": "Runde",
+                  "organisation": {
+                    "id": "00000000-0000-4000-8000-000000000001",
+                    "name": "Nordlicht GmbH"
+                  },
+                  "people": [
+                    {
+                      "id": "00000000-0000-4000-8000-000000000011",
+                      "name": "Anna Albers",
+                      "picture": null
+                    },
+                    {
+                      "id": "00000000-0000-4000-8000-000000000012",
+                      "name": "Ben Berger",
+                      "picture": null
+                    }
+                  ],
+                  "last_post_at": "2025-12-30T09:02:00Z",
+                  "last_message": {
+                    "text": "Ich bin dabei.",
+                    "author": null,
+                    "own": false,
+                    "files_count": 0
+                  },
+                  "unread": 1
+                }
+              ],
+              "meta": {
+                "page": 2,
+                "per_page": 2,
+                "total": 4,
+                "unread_conversations": 3,
+                "by_organisation": [
+                  {
+                    "id": "00000000-0000-4000-8000-000000000001",
+                    "name": "Nordlicht GmbH",
+                    "unread_conversations": 3
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "empty": {
+          "token": "dora",
+          "request": {
+            "path": "/api/v1/conversations"
+          },
+          "response": {
+            "status": 200,
+            "body": {
+              "data": [],
+              "meta": {
+                "page": 1,
+                "per_page": 25,
+                "total": 0,
+                "unread_conversations": 0,
+                "by_organisation": [
+                  {
+                    "id": "00000000-0000-4000-8000-000000000001",
+                    "name": "Nordlicht GmbH",
+                    "unread_conversations": 0
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "empty_reach": {
+          "token": "limited",
+          "request": {
+            "path": "/api/v1/conversations"
+          },
+          "response": {
+            "status": 200,
+            "body": {
+              "data": [],
+              "meta": {
+                "page": 1,
+                "per_page": 25,
+                "total": 0,
+                "unread_conversations": 0,
+                "by_organisation": []
+              }
+            }
+          }
+        },
+        "invalid_input_organisation_ids": {
+          "token": "read",
+          "request": {
+            "path": "/api/v1/conversations?organisation_ids=00000000-0000-4000-8000-000000000001"
+          },
+          "response": {
+            "status": 400,
+            "body": {
+              "error": "bad_request",
+              "code": "invalid_input",
+              "message": "ungültiger Wert für organisation_ids (erwartet ist eine Liste, organisation_ids[])"
+            }
+          }
+        },
+        "invalid_input_per_page": {
+          "token": "read",
+          "request": {
+            "path": "/api/v1/conversations?per_page=101"
+          },
+          "response": {
+            "status": 400,
+            "body": {
+              "error": "bad_request",
+              "code": "invalid_input",
+              "message": "ungültiger Wert für per_page \"101\" (erwartet ist eine ganze Zahl von 1 bis 100)"
+            }
+          }
+        },
+        "not_found_organisation": {
+          "token": "read",
+          "request": {
+            "path": "/api/v1/conversations?organisation_ids[]=00000000-0000-4000-8000-000000000002"
+          },
+          "response": {
+            "status": 404,
+            "body": {
+              "error": "not_found",
+              "code": "not_found"
+            }
+          }
+        },
+        "unauthorized": {
+          "token": "invalid",
+          "request": {
+            "path": "/api/v1/conversations"
+          },
+          "response": {
+            "status": 401,
+            "body": {
+              "error": "unauthorized",
+              "code": "unauthorized"
+            }
+          }
+        }
+      },
+      "GET /api/v1/conversations/:id": {
+        "ok": {
+          "token": "read",
+          "request": {
+            "path": "/api/v1/conversations/00000000-0000-4000-8000-000000000121"
+          },
+          "response": {
+            "status": 200,
+            "body": {
+              "data": {
+                "id": "00000000-0000-4000-8000-000000000121",
+                "title": "Angebot Relaunch",
+                "organisation": {
+                  "id": "00000000-0000-4000-8000-000000000001",
+                  "name": "Nordlicht GmbH"
+                },
+                "people": [
+                  {
+                    "id": "00000000-0000-4000-8000-000000000012",
+                    "name": "Ben Berger",
+                    "picture": null
+                  },
+                  {
+                    "id": "00000000-0000-4000-8000-000000000011",
+                    "name": "Anna Albers",
+                    "picture": null
+                  }
+                ],
+                "last_post_at": "2026-01-02T09:03:00Z",
+                "last_message": {
+                  "text": "Passt dir Donnerstag für die Durchsicht?",
+                  "author": {
+                    "id": "00000000-0000-4000-8000-000000000012",
+                    "name": "Ben Berger",
+                    "picture": null
+                  },
+                  "own": false,
+                  "files_count": 0
+                },
+                "unread": 2,
+                "project": {
+                  "id": "00000000-0000-4000-8000-000000000031",
+                  "name": "Website-Relaunch"
+                },
+                "read_position": 1,
+                "last_post_position": 4,
+                "state": "open"
+              }
+            }
+          }
+        },
+        "ok_untitled": {
+          "token": "read",
+          "request": {
+            "path": "/api/v1/conversations/00000000-0000-4000-8000-000000000123"
+          },
+          "response": {
+            "status": 200,
+            "body": {
+              "data": {
+                "id": "00000000-0000-4000-8000-000000000123",
+                "title": null,
+                "organisation": {
+                  "id": "00000000-0000-4000-8000-000000000001",
+                  "name": "Nordlicht GmbH"
+                },
+                "people": [
+                  {
+                    "id": "00000000-0000-4000-8000-000000000011",
+                    "name": "Anna Albers",
+                    "picture": null
+                  },
+                  {
+                    "id": "00000000-0000-4000-8000-000000000012",
+                    "name": "Ben Berger",
+                    "picture": null
+                  }
+                ],
+                "last_post_at": "2025-12-31T09:00:00Z",
+                "last_message": {
+                  "text": "Wann passt dir der Termin?",
+                  "author": {
+                    "id": "00000000-0000-4000-8000-000000000011",
+                    "name": "Anna Albers",
+                    "picture": null
+                  },
+                  "own": true,
+                  "files_count": 0
+                },
+                "unread": 0,
+                "project": null,
+                "read_position": 0,
+                "last_post_position": 1,
+                "state": "open"
+              }
+            }
+          }
+        },
+        "ok_author_gone": {
+          "token": "read",
+          "request": {
+            "path": "/api/v1/conversations/00000000-0000-4000-8000-000000000124"
+          },
+          "response": {
+            "status": 200,
+            "body": {
+              "data": {
+                "id": "00000000-0000-4000-8000-000000000124",
+                "title": "Runde",
+                "organisation": {
+                  "id": "00000000-0000-4000-8000-000000000001",
+                  "name": "Nordlicht GmbH"
+                },
+                "people": [
+                  {
+                    "id": "00000000-0000-4000-8000-000000000011",
+                    "name": "Anna Albers",
+                    "picture": null
+                  },
+                  {
+                    "id": "00000000-0000-4000-8000-000000000012",
+                    "name": "Ben Berger",
+                    "picture": null
+                  }
+                ],
+                "last_post_at": "2025-12-30T09:02:00Z",
+                "last_message": {
+                  "text": "Ich bin dabei.",
+                  "author": null,
+                  "own": false,
+                  "files_count": 0
+                },
+                "unread": 1,
+                "project": null,
+                "read_position": 0,
+                "last_post_position": 3,
+                "state": "open"
+              }
+            }
+          }
+        },
+        "ok_alone": {
+          "token": "read",
+          "request": {
+            "path": "/api/v1/conversations/00000000-0000-4000-8000-000000000122"
+          },
+          "response": {
+            "status": 200,
+            "body": {
+              "data": {
+                "id": "00000000-0000-4000-8000-000000000122",
+                "title": "Übergabe",
+                "organisation": {
+                  "id": "00000000-0000-4000-8000-000000000001",
+                  "name": "Nordlicht GmbH"
+                },
+                "people": [
+                  {
+                    "id": "00000000-0000-4000-8000-000000000011",
+                    "name": "Anna Albers",
+                    "picture": null
+                  }
+                ],
+                "last_post_at": "2026-01-01T09:02:00Z",
+                "last_message": {
+                  "text": "Danke, dann bin ich raus.",
+                  "author": {
+                    "id": "00000000-0000-4000-8000-000000000012",
+                    "name": "Ben Berger",
+                    "picture": null
+                  },
+                  "own": false,
+                  "files_count": 0
+                },
+                "unread": 1,
+                "project": null,
+                "read_position": 0,
+                "last_post_position": 3,
+                "state": "alone"
+              }
+            }
+          }
+        },
+        "not_found": {
+          "token": "read",
+          "request": {
+            "path": "/api/v1/conversations/00000000-0000-4000-8000-000000000999"
+          },
+          "response": {
+            "status": 404,
+            "body": {
+              "error": "not_found",
+              "code": "not_found"
+            }
+          }
+        },
+        "not_found_malformed": {
+          "token": "read",
+          "request": {
+            "path": "/api/v1/conversations/oops"
+          },
+          "response": {
+            "status": 404,
+            "body": {
+              "error": "not_found",
+              "code": "not_found"
+            }
+          }
+        },
+        "not_found_foreign": {
+          "token": "dora",
+          "request": {
+            "path": "/api/v1/conversations/00000000-0000-4000-8000-000000000121"
+          },
+          "response": {
+            "status": 404,
+            "body": {
+              "error": "not_found",
+              "code": "not_found"
+            }
+          }
+        },
+        "not_found_reach": {
+          "token": "limited",
+          "request": {
+            "path": "/api/v1/conversations/00000000-0000-4000-8000-000000000121"
+          },
+          "response": {
+            "status": 404,
+            "body": {
+              "error": "not_found",
+              "code": "not_found"
+            }
+          }
+        },
+        "unauthorized": {
+          "token": "invalid",
+          "request": {
+            "path": "/api/v1/conversations/00000000-0000-4000-8000-000000000121"
+          },
+          "response": {
+            "status": 401,
+            "body": {
+              "error": "unauthorized",
+              "code": "unauthorized"
+            }
+          }
+        }
+      },
+      "GET /api/v1/conversations/:conversation_id/posts": {
+        "ok": {
+          "token": "read",
+          "request": {
+            "path": "/api/v1/conversations/00000000-0000-4000-8000-000000000121/posts"
+          },
+          "response": {
+            "status": 200,
+            "body": {
+              "data": [
+                {
+                  "id": "00000000-0000-4000-8000-000000000131",
+                  "position": 1,
+                  "kind": "message",
+                  "system_event": null,
+                  "author": {
+                    "id": "00000000-0000-4000-8000-000000000012",
+                    "name": "Ben Berger",
+                    "picture": null
+                  },
+                  "created_at": "2026-01-02T09:00:00Z",
+                  "text": "Guten Morgen Anna, das Angebot ist fertig.",
+                  "origin": "web",
+                  "files": [],
+                  "withdrawn_files": 0
+                },
+                {
+                  "id": "00000000-0000-4000-8000-000000000132",
+                  "position": 2,
+                  "kind": "message",
+                  "system_event": null,
+                  "author": {
+                    "id": "00000000-0000-4000-8000-000000000011",
+                    "name": "Anna Albers",
+                    "picture": null
+                  },
+                  "created_at": "2026-01-02T09:01:00Z",
+                  "text": "Danke.\nIch lese es heute.",
+                  "origin": "web",
+                  "files": [],
+                  "withdrawn_files": 0
+                },
+                {
+                  "id": "00000000-0000-4000-8000-000000000133",
+                  "position": 3,
+                  "kind": "message",
+                  "system_event": null,
+                  "author": {
+                    "id": "00000000-0000-4000-8000-000000000012",
+                    "name": "Ben Berger",
+                    "picture": null
+                  },
+                  "created_at": "2026-01-02T09:02:00Z",
+                  "text": "Hier ist es.",
+                  "origin": "web",
+                  "files": [
+                    {
+                      "id": "00000000-0000-4000-8000-000000000139",
+                      "filename": "test_document.pdf",
+                      "content_type": "application/pdf",
+                      "byte_size": 452,
+                      "preview": false
+                    }
+                  ],
+                  "withdrawn_files": 0
+                },
+                {
+                  "id": "00000000-0000-4000-8000-000000000134",
+                  "position": 4,
+                  "kind": "message",
+                  "system_event": null,
+                  "author": {
+                    "id": "00000000-0000-4000-8000-000000000012",
+                    "name": "Ben Berger",
+                    "picture": null
+                  },
+                  "created_at": "2026-01-02T09:03:00Z",
+                  "text": "Passt dir Donnerstag für die Durchsicht?",
+                  "origin": "web",
+                  "files": [],
+                  "withdrawn_files": 0
+                }
+              ],
+              "meta": {
+                "older": false,
+                "newer": false
+              }
+            }
+          }
+        },
+        "ok_page": {
+          "token": "read",
+          "request": {
+            "path": "/api/v1/conversations/00000000-0000-4000-8000-000000000121/posts?per_page=2"
+          },
+          "response": {
+            "status": 200,
+            "body": {
+              "data": [
+                {
+                  "id": "00000000-0000-4000-8000-000000000133",
+                  "position": 3,
+                  "kind": "message",
+                  "system_event": null,
+                  "author": {
+                    "id": "00000000-0000-4000-8000-000000000012",
+                    "name": "Ben Berger",
+                    "picture": null
+                  },
+                  "created_at": "2026-01-02T09:02:00Z",
+                  "text": "Hier ist es.",
+                  "origin": "web",
+                  "files": [
+                    {
+                      "id": "00000000-0000-4000-8000-000000000139",
+                      "filename": "test_document.pdf",
+                      "content_type": "application/pdf",
+                      "byte_size": 452,
+                      "preview": false
+                    }
+                  ],
+                  "withdrawn_files": 0
+                },
+                {
+                  "id": "00000000-0000-4000-8000-000000000134",
+                  "position": 4,
+                  "kind": "message",
+                  "system_event": null,
+                  "author": {
+                    "id": "00000000-0000-4000-8000-000000000012",
+                    "name": "Ben Berger",
+                    "picture": null
+                  },
+                  "created_at": "2026-01-02T09:03:00Z",
+                  "text": "Passt dir Donnerstag für die Durchsicht?",
+                  "origin": "web",
+                  "files": [],
+                  "withdrawn_files": 0
+                }
+              ],
+              "meta": {
+                "older": true,
+                "newer": false
+              }
+            }
+          }
+        },
+        "ok_before": {
+          "token": "read",
+          "request": {
+            "path": "/api/v1/conversations/00000000-0000-4000-8000-000000000121/posts?before=3&per_page=1"
+          },
+          "response": {
+            "status": 200,
+            "body": {
+              "data": [
+                {
+                  "id": "00000000-0000-4000-8000-000000000132",
+                  "position": 2,
+                  "kind": "message",
+                  "system_event": null,
+                  "author": {
+                    "id": "00000000-0000-4000-8000-000000000011",
+                    "name": "Anna Albers",
+                    "picture": null
+                  },
+                  "created_at": "2026-01-02T09:01:00Z",
+                  "text": "Danke.\nIch lese es heute.",
+                  "origin": "web",
+                  "files": [],
+                  "withdrawn_files": 0
+                }
+              ],
+              "meta": {
+                "older": true,
+                "newer": true
+              }
+            }
+          }
+        },
+        "ok_after": {
+          "token": "read",
+          "request": {
+            "path": "/api/v1/conversations/00000000-0000-4000-8000-000000000121/posts?after=2"
+          },
+          "response": {
+            "status": 200,
+            "body": {
+              "data": [
+                {
+                  "id": "00000000-0000-4000-8000-000000000133",
+                  "position": 3,
+                  "kind": "message",
+                  "system_event": null,
+                  "author": {
+                    "id": "00000000-0000-4000-8000-000000000012",
+                    "name": "Ben Berger",
+                    "picture": null
+                  },
+                  "created_at": "2026-01-02T09:02:00Z",
+                  "text": "Hier ist es.",
+                  "origin": "web",
+                  "files": [
+                    {
+                      "id": "00000000-0000-4000-8000-000000000139",
+                      "filename": "test_document.pdf",
+                      "content_type": "application/pdf",
+                      "byte_size": 452,
+                      "preview": false
+                    }
+                  ],
+                  "withdrawn_files": 0
+                },
+                {
+                  "id": "00000000-0000-4000-8000-000000000134",
+                  "position": 4,
+                  "kind": "message",
+                  "system_event": null,
+                  "author": {
+                    "id": "00000000-0000-4000-8000-000000000012",
+                    "name": "Ben Berger",
+                    "picture": null
+                  },
+                  "created_at": "2026-01-02T09:03:00Z",
+                  "text": "Passt dir Donnerstag für die Durchsicht?",
+                  "origin": "web",
+                  "files": [],
+                  "withdrawn_files": 0
+                }
+              ],
+              "meta": {
+                "older": null,
+                "newer": false
+              }
+            }
+          }
+        },
+        "ok_after_nothing": {
+          "token": "read",
+          "request": {
+            "path": "/api/v1/conversations/00000000-0000-4000-8000-000000000121/posts?after=4"
+          },
+          "response": {
+            "status": 200,
+            "body": {
+              "data": [],
+              "meta": {
+                "older": null,
+                "newer": false
+              }
+            }
+          }
+        },
+        "ok_system_entry": {
+          "token": "read",
+          "request": {
+            "path": "/api/v1/conversations/00000000-0000-4000-8000-000000000122/posts"
+          },
+          "response": {
+            "status": 200,
+            "body": {
+              "data": [
+                {
+                  "id": "00000000-0000-4000-8000-000000000135",
+                  "position": 1,
+                  "kind": "message",
+                  "system_event": null,
+                  "author": {
+                    "id": "00000000-0000-4000-8000-000000000011",
+                    "name": "Anna Albers",
+                    "picture": null
+                  },
+                  "created_at": "2026-01-01T09:00:00Z",
+                  "text": "Ich übernehme ab Montag.",
+                  "origin": "web",
+                  "files": [],
+                  "withdrawn_files": 0
+                },
+                {
+                  "id": "00000000-0000-4000-8000-000000000136",
+                  "position": 2,
+                  "kind": "message",
+                  "system_event": null,
+                  "author": {
+                    "id": "00000000-0000-4000-8000-000000000012",
+                    "name": "Ben Berger",
+                    "picture": null
+                  },
+                  "created_at": "2026-01-01T09:01:00Z",
+                  "text": "Danke, dann bin ich raus.",
+                  "origin": "web",
+                  "files": [],
+                  "withdrawn_files": 0
+                },
+                {
+                  "id": "00000000-0000-4000-8000-000000000137",
+                  "position": 3,
+                  "kind": "system",
+                  "system_event": "participant_removed",
+                  "author": {
+                    "id": "00000000-0000-4000-8000-000000000011",
+                    "name": "Anna Albers",
+                    "picture": null
+                  },
+                  "created_at": "2026-01-01T09:02:00Z",
+                  "text": null,
+                  "origin": "web",
+                  "files": [],
+                  "withdrawn_files": 0
+                }
+              ],
+              "meta": {
+                "older": false,
+                "newer": false
+              }
+            }
+          }
+        },
+        "ok_author_gone": {
+          "token": "read",
+          "request": {
+            "path": "/api/v1/conversations/00000000-0000-4000-8000-000000000124/posts"
+          },
+          "response": {
+            "status": 200,
+            "body": {
+              "data": [
+                {
+                  "id": "00000000-0000-4000-8000-000000000151",
+                  "position": 1,
+                  "kind": "message",
+                  "system_event": null,
+                  "author": {
+                    "id": "00000000-0000-4000-8000-000000000011",
+                    "name": "Anna Albers",
+                    "picture": null
+                  },
+                  "created_at": "2025-12-30T09:00:00Z",
+                  "text": "Wer kommt am Freitag?",
+                  "origin": "web",
+                  "files": [],
+                  "withdrawn_files": 0
+                },
+                {
+                  "id": "00000000-0000-4000-8000-000000000152",
+                  "position": 2,
+                  "kind": "system",
+                  "system_event": "participant_added",
+                  "author": {
+                    "id": "00000000-0000-4000-8000-000000000011",
+                    "name": "Anna Albers",
+                    "picture": null
+                  },
+                  "created_at": "2025-12-30T09:01:00Z",
+                  "text": null,
+                  "origin": "web",
+                  "files": [],
+                  "withdrawn_files": 0
+                },
+                {
+                  "id": "00000000-0000-4000-8000-000000000153",
+                  "position": 3,
+                  "kind": "message",
+                  "system_event": null,
+                  "author": null,
+                  "created_at": "2025-12-30T09:02:00Z",
+                  "text": "Ich bin dabei.",
+                  "origin": "web",
+                  "files": [],
+                  "withdrawn_files": 0
+                }
+              ],
+              "meta": {
+                "older": false,
+                "newer": false
+              }
+            }
+          }
+        },
+        "invalid_input_both_cursors": {
+          "token": "read",
+          "request": {
+            "path": "/api/v1/conversations/00000000-0000-4000-8000-000000000121/posts?before=3&after=1"
+          },
+          "response": {
+            "status": 400,
+            "body": {
+              "error": "bad_request",
+              "code": "invalid_input",
+              "message": "before and after exclude each other"
+            }
+          }
+        },
+        "invalid_input_cursor": {
+          "token": "read",
+          "request": {
+            "path": "/api/v1/conversations/00000000-0000-4000-8000-000000000121/posts?after=oops"
+          },
+          "response": {
+            "status": 400,
+            "body": {
+              "error": "bad_request",
+              "code": "invalid_input",
+              "message": "a cursor is the position of a post"
+            }
+          }
+        },
+        "invalid_input_per_page": {
+          "token": "read",
+          "request": {
+            "path": "/api/v1/conversations/00000000-0000-4000-8000-000000000121/posts?per_page=101"
+          },
+          "response": {
+            "status": 400,
+            "body": {
+              "error": "bad_request",
+              "code": "invalid_input",
+              "message": "ungültiger Wert für per_page \"101\" (erwartet ist eine ganze Zahl von 1 bis 100)"
+            }
+          }
+        },
+        "not_found": {
+          "token": "read",
+          "request": {
+            "path": "/api/v1/conversations/00000000-0000-4000-8000-000000000999/posts"
+          },
+          "response": {
+            "status": 404,
+            "body": {
+              "error": "not_found",
+              "code": "not_found"
+            }
+          }
+        },
+        "not_found_foreign": {
+          "token": "dora",
+          "request": {
+            "path": "/api/v1/conversations/00000000-0000-4000-8000-000000000121/posts"
+          },
+          "response": {
+            "status": 404,
+            "body": {
+              "error": "not_found",
+              "code": "not_found"
+            }
+          }
+        },
+        "not_found_reach": {
+          "token": "limited",
+          "request": {
+            "path": "/api/v1/conversations/00000000-0000-4000-8000-000000000121/posts"
+          },
+          "response": {
+            "status": 404,
+            "body": {
+              "error": "not_found",
+              "code": "not_found"
+            }
+          }
+        },
+        "unauthorized": {
+          "token": "invalid",
+          "request": {
+            "path": "/api/v1/conversations/00000000-0000-4000-8000-000000000121/posts"
+          },
+          "response": {
+            "status": 401,
+            "body": {
+              "error": "unauthorized",
+              "code": "unauthorized"
+            }
+          }
+        }
+      },
+      "POST /api/v1/conversations/:id/read": {
+        "ok": {
+          "token": "write",
+          "request": {
+            "method": "POST",
+            "path": "/api/v1/conversations/00000000-0000-4000-8000-000000000121/read",
+            "params": {
+              "up_to": "00000000-0000-4000-8000-000000000133"
+            }
+          },
+          "response": {
+            "status": 200,
+            "body": {
+              "data": {
+                "id": "00000000-0000-4000-8000-000000000121",
+                "read_position": 3,
+                "unread": 1,
+                "unread_conversations": 3
+              }
+            }
+          }
+        },
+        "ok_older_post": {
+          "token": "write",
+          "request": {
+            "method": "POST",
+            "path": "/api/v1/conversations/00000000-0000-4000-8000-000000000121/read",
+            "params": {
+              "up_to": "00000000-0000-4000-8000-000000000131"
+            }
+          },
+          "response": {
+            "status": 200,
+            "body": {
+              "data": {
+                "id": "00000000-0000-4000-8000-000000000121",
+                "read_position": 3,
+                "unread": 1,
+                "unread_conversations": 3
+              }
+            }
+          }
+        },
+        "refused_invalid_post": {
+          "token": "write",
+          "request": {
+            "method": "POST",
+            "path": "/api/v1/conversations/00000000-0000-4000-8000-000000000121/read",
+            "params": {
+              "up_to": "00000000-0000-4000-8000-000000000999"
+            }
+          },
+          "response": {
+            "status": 422,
+            "body": {
+              "error": "invalid_post",
+              "code": "refused",
+              "reason": "invalid_post",
+              "errors": [
+                "Diese Nachricht gehört nicht zu der Unterhaltung."
+              ]
+            }
+          }
+        },
+        "refused_no_post": {
+          "token": "write",
+          "request": {
+            "method": "POST",
+            "path": "/api/v1/conversations/00000000-0000-4000-8000-000000000121/read",
+            "params": {}
+          },
+          "response": {
+            "status": 422,
+            "body": {
+              "error": "invalid_post",
+              "code": "refused",
+              "reason": "invalid_post",
+              "errors": [
+                "Diese Nachricht gehört nicht zu der Unterhaltung."
+              ]
+            }
+          }
+        },
+        "not_found": {
+          "token": "write",
+          "request": {
+            "method": "POST",
+            "path": "/api/v1/conversations/00000000-0000-4000-8000-000000000999/read",
+            "params": {
+              "up_to": "00000000-0000-4000-8000-000000000134"
+            }
+          },
+          "response": {
+            "status": 404,
+            "body": {
+              "error": "not_found",
+              "code": "not_found"
+            }
+          }
+        },
+        "read_only": {
+          "token": "read",
+          "request": {
+            "method": "POST",
+            "path": "/api/v1/conversations/00000000-0000-4000-8000-000000000121/read",
+            "params": {
+              "up_to": "00000000-0000-4000-8000-000000000134"
+            }
+          },
+          "response": {
+            "status": 403,
+            "body": {
+              "error": "forbidden",
+              "code": "read_only"
+            }
+          }
+        },
+        "idempotency_first": {
+          "token": "write",
+          "request": {
+            "method": "POST",
+            "path": "/api/v1/conversations/00000000-0000-4000-8000-000000000121/read",
+            "params": {
+              "up_to": "00000000-0000-4000-8000-000000000134"
+            },
+            "idempotency_key": "contract-rest-conversation-read-1"
+          },
+          "response": {
+            "status": 200,
+            "body": {
+              "data": {
+                "id": "00000000-0000-4000-8000-000000000121",
+                "read_position": 4,
+                "unread": 0,
+                "unread_conversations": 2
+              }
+            }
+          }
+        },
+        "idempotency_replay": {
+          "token": "write",
+          "request": {
+            "method": "POST",
+            "path": "/api/v1/conversations/00000000-0000-4000-8000-000000000121/read",
+            "params": {
+              "up_to": "00000000-0000-4000-8000-000000000134"
+            },
+            "idempotency_key": "contract-rest-conversation-read-1"
+          },
+          "response": {
+            "status": 200,
+            "body": {
+              "data": {
+                "id": "00000000-0000-4000-8000-000000000121",
+                "read_position": 4,
+                "unread": 0,
+                "unread_conversations": 2
+              }
+            }
+          }
+        },
+        "idempotency_mismatch": {
+          "token": "write",
+          "request": {
+            "method": "POST",
+            "path": "/api/v1/conversations/00000000-0000-4000-8000-000000000121/read",
+            "params": {
+              "up_to": "00000000-0000-4000-8000-000000000133"
+            },
+            "idempotency_key": "contract-rest-conversation-read-1"
+          },
+          "response": {
+            "status": 422,
+            "body": {
+              "error": "idempotency_key_reused",
+              "code": "invalid_input",
+              "message": "idempotency_key already used with different parameters"
+            }
+          }
+        }
+      },
+      "POST /api/v1/conversations/:conversation_id/posts": {
+        "ok": {
+          "token": "write",
+          "request": {
+            "method": "POST",
+            "path": "/api/v1/conversations/00000000-0000-4000-8000-000000000121/posts",
+            "params": {
+              "body": "Donnerstag passt.\n\nBis dann <Anna> &"
+            }
+          },
+          "response": {
+            "status": 201,
+            "body": {
+              "data": {
+                "id": "<generated-id-18>",
+                "position": 5,
+                "kind": "message",
+                "system_event": null,
+                "author": {
+                  "id": "00000000-0000-4000-8000-000000000011",
+                  "name": "Anna Albers",
+                  "picture": null
+                },
+                "created_at": "2026-01-05T09:36:00Z",
+                "text": "Donnerstag passt.\n\nBis dann <Anna> &",
+                "origin": "token",
+                "files": [],
+                "withdrawn_files": 0
+              }
+            }
+          }
+        },
+        "ok_seen_up_to": {
+          "token": "write",
+          "request": {
+            "method": "POST",
+            "path": "/api/v1/conversations/00000000-0000-4000-8000-000000000121/posts",
+            "params": {
+              "body": "Um zehn?",
+              "seen_up_to": "<generated-id-18>"
+            }
+          },
+          "response": {
+            "status": 201,
+            "body": {
+              "data": {
+                "id": "<generated-id-19>",
+                "position": 6,
+                "kind": "message",
+                "system_event": null,
+                "author": {
+                  "id": "00000000-0000-4000-8000-000000000011",
+                  "name": "Anna Albers",
+                  "picture": null
+                },
+                "created_at": "2026-01-05T09:36:00Z",
+                "text": "Um zehn?",
+                "origin": "token",
+                "files": [],
+                "withdrawn_files": 0
+              }
+            }
+          }
+        },
+        "refused_blank_body": {
+          "token": "write",
+          "request": {
+            "method": "POST",
+            "path": "/api/v1/conversations/00000000-0000-4000-8000-000000000121/posts",
+            "params": {
+              "body": " \n"
+            }
+          },
+          "response": {
+            "status": 422,
+            "body": {
+              "error": "blank_body",
+              "code": "refused",
+              "reason": "blank_body",
+              "errors": [
+                "Bitte schreibe eine Nachricht."
+              ]
+            }
+          }
+        },
+        "refused_no_body": {
+          "token": "write",
+          "request": {
+            "method": "POST",
+            "path": "/api/v1/conversations/00000000-0000-4000-8000-000000000121/posts",
+            "params": {}
+          },
+          "response": {
+            "status": 422,
+            "body": {
+              "error": "blank_body",
+              "code": "refused",
+              "reason": "blank_body",
+              "errors": [
+                "Bitte schreibe eine Nachricht."
+              ]
+            }
+          }
+        },
+        "refused_alone": {
+          "token": "write",
+          "request": {
+            "method": "POST",
+            "path": "/api/v1/conversations/00000000-0000-4000-8000-000000000122/posts",
+            "params": {
+              "body": "Hallo?"
+            }
+          },
+          "response": {
+            "status": 422,
+            "body": {
+              "error": "alone",
+              "code": "refused",
+              "reason": "alone",
+              "errors": [
+                "In dieser Unterhaltung ist sonst niemand mehr."
+              ]
+            }
+          }
+        },
+        "not_found": {
+          "token": "write",
+          "request": {
+            "method": "POST",
+            "path": "/api/v1/conversations/00000000-0000-4000-8000-000000000999/posts",
+            "params": {
+              "body": "Per REST, einmal."
+            }
+          },
+          "response": {
+            "status": 404,
+            "body": {
+              "error": "not_found",
+              "code": "not_found"
+            }
+          }
+        },
+        "read_only": {
+          "token": "read",
+          "request": {
+            "method": "POST",
+            "path": "/api/v1/conversations/00000000-0000-4000-8000-000000000121/posts",
+            "params": {
+              "body": "Per REST, einmal."
+            }
+          },
+          "response": {
+            "status": 403,
+            "body": {
+              "error": "forbidden",
+              "code": "read_only"
+            }
+          }
+        },
+        "idempotency_first": {
+          "token": "write",
+          "request": {
+            "method": "POST",
+            "path": "/api/v1/conversations/00000000-0000-4000-8000-000000000121/posts",
+            "params": {
+              "body": "Per REST, einmal."
+            },
+            "idempotency_key": "contract-rest-conversation-post-1"
+          },
+          "response": {
+            "status": 201,
+            "body": {
+              "data": {
+                "id": "<generated-id-20>",
+                "position": 7,
+                "kind": "message",
+                "system_event": null,
+                "author": {
+                  "id": "00000000-0000-4000-8000-000000000011",
+                  "name": "Anna Albers",
+                  "picture": null
+                },
+                "created_at": "2026-01-05T09:36:00Z",
+                "text": "Per REST, einmal.",
+                "origin": "token",
+                "files": [],
+                "withdrawn_files": 0
+              }
+            }
+          }
+        },
+        "idempotency_replay": {
+          "token": "write",
+          "request": {
+            "method": "POST",
+            "path": "/api/v1/conversations/00000000-0000-4000-8000-000000000121/posts",
+            "params": {
+              "body": "Per REST, einmal."
+            },
+            "idempotency_key": "contract-rest-conversation-post-1"
+          },
+          "response": {
+            "status": 201,
+            "body": {
+              "data": {
+                "id": "<generated-id-20>",
+                "position": 7,
+                "kind": "message",
+                "system_event": null,
+                "author": {
+                  "id": "00000000-0000-4000-8000-000000000011",
+                  "name": "Anna Albers",
+                  "picture": null
+                },
+                "created_at": "2026-01-05T09:36:00Z",
+                "text": "Per REST, einmal.",
+                "origin": "token",
+                "files": [],
+                "withdrawn_files": 0
+              }
+            }
+          }
+        },
+        "idempotency_mismatch": {
+          "token": "write",
+          "request": {
+            "method": "POST",
+            "path": "/api/v1/conversations/00000000-0000-4000-8000-000000000121/posts",
+            "params": {
+              "body": "Anderer Text"
+            },
+            "idempotency_key": "contract-rest-conversation-post-1"
+          },
+          "response": {
+            "status": 422,
+            "body": {
+              "error": "idempotency_key_reused",
+              "code": "invalid_input",
+              "message": "idempotency_key already used with different parameters"
+            }
+          }
+        }
+      },
+      "GET /api/v1/organisations/:organisation_id/conversation_recipients": {
+        "ok": {
+          "token": "read",
+          "request": {
+            "path": "/api/v1/organisations/00000000-0000-4000-8000-000000000001/conversation_recipients"
+          },
+          "response": {
+            "status": 200,
+            "body": {
+              "data": [
+                {
+                  "id": "00000000-0000-4000-8000-000000000012",
+                  "name": "Ben Berger",
+                  "picture": null
+                }
+              ],
+              "meta": {
+                "page": 1,
+                "per_page": 25,
+                "total": 1
+              }
+            }
+          }
+        },
+        "ok_query": {
+          "token": "read",
+          "request": {
+            "path": "/api/v1/organisations/00000000-0000-4000-8000-000000000001/conversation_recipients?q=berg"
+          },
+          "response": {
+            "status": 200,
+            "body": {
+              "data": [
+                {
+                  "id": "00000000-0000-4000-8000-000000000012",
+                  "name": "Ben Berger",
+                  "picture": null
+                }
+              ],
+              "meta": {
+                "page": 1,
+                "per_page": 25,
+                "total": 1
+              }
+            }
+          }
+        },
+        "empty": {
+          "token": "read",
+          "request": {
+            "path": "/api/v1/organisations/00000000-0000-4000-8000-000000000001/conversation_recipients?q=niemand"
+          },
+          "response": {
+            "status": 200,
+            "body": {
+              "data": [],
+              "meta": {
+                "page": 1,
+                "per_page": 25,
+                "total": 0
+              }
+            }
+          }
+        },
+        "invalid_input_per_page": {
+          "token": "read",
+          "request": {
+            "path": "/api/v1/organisations/00000000-0000-4000-8000-000000000001/conversation_recipients?per_page=101"
+          },
+          "response": {
+            "status": 422,
+            "body": {
+              "error": "invalid_input",
+              "code": "invalid_input",
+              "message": "ungültiger Wert für per_page \"101\" (erwartet ist eine ganze Zahl von 1 bis 100)"
+            }
+          }
+        },
+        "not_found": {
+          "token": "read",
+          "request": {
+            "path": "/api/v1/organisations/00000000-0000-4000-8000-000000000002/conversation_recipients"
+          },
+          "response": {
+            "status": 404,
+            "body": {
+              "error": "not_found",
+              "code": "not_found"
+            }
+          }
+        },
+        "not_found_malformed": {
+          "token": "read",
+          "request": {
+            "path": "/api/v1/organisations/oops/conversation_recipients"
+          },
+          "response": {
+            "status": 404,
+            "body": {
+              "error": "not_found",
+              "code": "not_found"
+            }
+          }
+        },
+        "not_found_reach": {
+          "token": "limited",
+          "request": {
+            "path": "/api/v1/organisations/00000000-0000-4000-8000-000000000001/conversation_recipients"
+          },
+          "response": {
+            "status": 404,
+            "body": {
+              "error": "not_found",
+              "code": "not_found"
+            }
+          }
+        },
+        "unauthorized": {
+          "token": "invalid",
+          "request": {
+            "path": "/api/v1/organisations/00000000-0000-4000-8000-000000000001/conversation_recipients"
+          },
+          "response": {
+            "status": 401,
+            "body": {
+              "error": "unauthorized",
+              "code": "unauthorized"
+            }
+          }
+        }
+      },
+      "POST /api/v1/organisations/:organisation_id/conversations": {
+        "ok": {
+          "token": "write",
+          "request": {
+            "method": "POST",
+            "path": "/api/v1/organisations/00000000-0000-4000-8000-000000000001/conversations",
+            "params": {
+              "recipient_ids": [
+                "00000000-0000-4000-8000-000000000012"
+              ],
+              "body": "Hast du kurz Zeit?",
+              "title": "Rückfrage",
+              "project_id": "00000000-0000-4000-8000-000000000031"
+            }
+          },
+          "response": {
+            "status": 201,
+            "body": {
+              "data": {
+                "id": "<generated-id-21>",
+                "title": "Rückfrage",
+                "organisation": {
+                  "id": "00000000-0000-4000-8000-000000000001",
+                  "name": "Nordlicht GmbH"
+                },
+                "people": [
+                  {
+                    "id": "00000000-0000-4000-8000-000000000011",
+                    "name": "Anna Albers",
+                    "picture": null
+                  },
+                  {
+                    "id": "00000000-0000-4000-8000-000000000012",
+                    "name": "Ben Berger",
+                    "picture": null
+                  }
+                ],
+                "last_post_at": "2026-01-05T09:36:00Z",
+                "last_message": {
+                  "text": "Hast du kurz Zeit?",
+                  "author": {
+                    "id": "00000000-0000-4000-8000-000000000011",
+                    "name": "Anna Albers",
+                    "picture": null
+                  },
+                  "own": true,
+                  "files_count": 0
+                },
+                "unread": 0,
+                "project": {
+                  "id": "00000000-0000-4000-8000-000000000031",
+                  "name": "Website-Relaunch"
+                },
+                "read_position": 0,
+                "last_post_position": 1,
+                "state": "open"
+              }
+            }
+          }
+        },
+        "ok_bare": {
+          "token": "write",
+          "request": {
+            "method": "POST",
+            "path": "/api/v1/organisations/00000000-0000-4000-8000-000000000001/conversations",
+            "params": {
+              "recipient_ids": [
+                "00000000-0000-4000-8000-000000000012"
+              ],
+              "body": "Hast du kurz Zeit?"
+            }
+          },
+          "response": {
+            "status": 201,
+            "body": {
+              "data": {
+                "id": "<generated-id-22>",
+                "title": null,
+                "organisation": {
+                  "id": "00000000-0000-4000-8000-000000000001",
+                  "name": "Nordlicht GmbH"
+                },
+                "people": [
+                  {
+                    "id": "00000000-0000-4000-8000-000000000011",
+                    "name": "Anna Albers",
+                    "picture": null
+                  },
+                  {
+                    "id": "00000000-0000-4000-8000-000000000012",
+                    "name": "Ben Berger",
+                    "picture": null
+                  }
+                ],
+                "last_post_at": "2026-01-05T09:36:00Z",
+                "last_message": {
+                  "text": "Hast du kurz Zeit?",
+                  "author": {
+                    "id": "00000000-0000-4000-8000-000000000011",
+                    "name": "Anna Albers",
+                    "picture": null
+                  },
+                  "own": true,
+                  "files_count": 0
+                },
+                "unread": 0,
+                "project": null,
+                "read_position": 0,
+                "last_post_position": 1,
+                "state": "open"
+              }
+            }
+          }
+        },
+        "refused_no_recipients": {
+          "token": "write",
+          "request": {
+            "method": "POST",
+            "path": "/api/v1/organisations/00000000-0000-4000-8000-000000000001/conversations",
+            "params": {
+              "recipient_ids": [
+                "00000000-0000-4000-8000-000000000011"
+              ],
+              "body": "Hast du kurz Zeit?"
+            }
+          },
+          "response": {
+            "status": 422,
+            "body": {
+              "error": "no_recipients",
+              "code": "refused",
+              "reason": "no_recipients",
+              "errors": [
+                "Bitte wähle mindestens eine Person außer dir aus."
+              ]
+            }
+          }
+        },
+        "refused_invalid_recipient": {
+          "token": "write",
+          "request": {
+            "method": "POST",
+            "path": "/api/v1/organisations/00000000-0000-4000-8000-000000000001/conversations",
+            "params": {
+              "recipient_ids": [
+                "00000000-0000-4000-8000-000000000014"
+              ],
+              "body": "Hast du kurz Zeit?"
+            }
+          },
+          "response": {
+            "status": 422,
+            "body": {
+              "error": "invalid_recipient",
+              "code": "refused",
+              "reason": "invalid_recipient",
+              "errors": [
+                "Teilnehmen können nur aktive Mitglieder der Organisation."
+              ]
+            }
+          }
+        },
+        "refused_invalid_project": {
+          "token": "write",
+          "request": {
+            "method": "POST",
+            "path": "/api/v1/organisations/00000000-0000-4000-8000-000000000001/conversations",
+            "params": {
+              "recipient_ids": [
+                "00000000-0000-4000-8000-000000000012"
+              ],
+              "body": "Hast du kurz Zeit?",
+              "project_id": "00000000-0000-4000-8000-000000000034"
+            }
+          },
+          "response": {
+            "status": 422,
+            "body": {
+              "error": "invalid_project",
+              "code": "refused",
+              "reason": "invalid_project",
+              "errors": [
+                "Dieses Projekt ist nicht verfügbar."
+              ]
+            }
+          }
+        },
+        "refused_blank_body": {
+          "token": "write",
+          "request": {
+            "method": "POST",
+            "path": "/api/v1/organisations/00000000-0000-4000-8000-000000000001/conversations",
+            "params": {
+              "recipient_ids": [
+                "00000000-0000-4000-8000-000000000012"
+              ],
+              "body": " "
+            }
+          },
+          "response": {
+            "status": 422,
+            "body": {
+              "error": "blank_body",
+              "code": "refused",
+              "reason": "blank_body",
+              "errors": [
+                "Bitte schreibe eine Nachricht."
+              ]
+            }
+          }
+        },
+        "invalid_input_title": {
+          "token": "write",
+          "request": {
+            "method": "POST",
+            "path": "/api/v1/organisations/00000000-0000-4000-8000-000000000001/conversations",
+            "params": {
+              "recipient_ids": [
+                "00000000-0000-4000-8000-000000000012"
+              ],
+              "body": "Hast du kurz Zeit?",
+              "title": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+            }
+          },
+          "response": {
+            "status": 422,
+            "body": {
+              "error": "validation_failed",
+              "code": "invalid_input",
+              "errors": [
+                "Titel ist zu lang (maximal 255 Zeichen)"
+              ]
+            }
+          }
+        },
+        "not_found": {
+          "token": "write",
+          "request": {
+            "method": "POST",
+            "path": "/api/v1/organisations/00000000-0000-4000-8000-000000000002/conversations",
+            "params": {
+              "recipient_ids": [
+                "00000000-0000-4000-8000-000000000012"
+              ],
+              "body": "Hast du kurz Zeit?"
+            }
+          },
+          "response": {
+            "status": 404,
+            "body": {
+              "error": "not_found",
+              "code": "not_found"
+            }
+          }
+        },
+        "read_only": {
+          "token": "read",
+          "request": {
+            "method": "POST",
+            "path": "/api/v1/organisations/00000000-0000-4000-8000-000000000001/conversations",
+            "params": {
+              "recipient_ids": [
+                "00000000-0000-4000-8000-000000000012"
+              ],
+              "body": "Hast du kurz Zeit?"
+            }
+          },
+          "response": {
+            "status": 403,
+            "body": {
+              "error": "forbidden",
+              "code": "read_only"
+            }
+          }
+        },
+        "idempotency_first": {
+          "token": "write",
+          "request": {
+            "method": "POST",
+            "path": "/api/v1/organisations/00000000-0000-4000-8000-000000000001/conversations",
+            "params": {
+              "recipient_ids": [
+                "00000000-0000-4000-8000-000000000012"
+              ],
+              "title": "Einmal",
+              "body": "Per REST, einmal."
+            },
+            "idempotency_key": "contract-rest-conversation-start-1"
+          },
+          "response": {
+            "status": 201,
+            "body": {
+              "data": {
+                "id": "<generated-id-23>",
+                "title": "Einmal",
+                "organisation": {
+                  "id": "00000000-0000-4000-8000-000000000001",
+                  "name": "Nordlicht GmbH"
+                },
+                "people": [
+                  {
+                    "id": "00000000-0000-4000-8000-000000000011",
+                    "name": "Anna Albers",
+                    "picture": null
+                  },
+                  {
+                    "id": "00000000-0000-4000-8000-000000000012",
+                    "name": "Ben Berger",
+                    "picture": null
+                  }
+                ],
+                "last_post_at": "2026-01-05T09:36:00Z",
+                "last_message": {
+                  "text": "Per REST, einmal.",
+                  "author": {
+                    "id": "00000000-0000-4000-8000-000000000011",
+                    "name": "Anna Albers",
+                    "picture": null
+                  },
+                  "own": true,
+                  "files_count": 0
+                },
+                "unread": 0,
+                "project": null,
+                "read_position": 0,
+                "last_post_position": 1,
+                "state": "open"
+              }
+            }
+          }
+        },
+        "idempotency_replay": {
+          "token": "write",
+          "request": {
+            "method": "POST",
+            "path": "/api/v1/organisations/00000000-0000-4000-8000-000000000001/conversations",
+            "params": {
+              "recipient_ids": [
+                "00000000-0000-4000-8000-000000000012"
+              ],
+              "title": "Einmal",
+              "body": "Per REST, einmal."
+            },
+            "idempotency_key": "contract-rest-conversation-start-1"
+          },
+          "response": {
+            "status": 201,
+            "body": {
+              "data": {
+                "id": "<generated-id-23>",
+                "title": "Einmal",
+                "organisation": {
+                  "id": "00000000-0000-4000-8000-000000000001",
+                  "name": "Nordlicht GmbH"
+                },
+                "people": [
+                  {
+                    "id": "00000000-0000-4000-8000-000000000011",
+                    "name": "Anna Albers",
+                    "picture": null
+                  },
+                  {
+                    "id": "00000000-0000-4000-8000-000000000012",
+                    "name": "Ben Berger",
+                    "picture": null
+                  }
+                ],
+                "last_post_at": "2026-01-05T09:36:00Z",
+                "last_message": {
+                  "text": "Per REST, einmal.",
+                  "author": {
+                    "id": "00000000-0000-4000-8000-000000000011",
+                    "name": "Anna Albers",
+                    "picture": null
+                  },
+                  "own": true,
+                  "files_count": 0
+                },
+                "unread": 0,
+                "project": null,
+                "read_position": 0,
+                "last_post_position": 1,
+                "state": "open"
+              }
+            }
+          }
+        },
+        "idempotency_mismatch": {
+          "token": "write",
+          "request": {
+            "method": "POST",
+            "path": "/api/v1/organisations/00000000-0000-4000-8000-000000000001/conversations",
+            "params": {
+              "recipient_ids": [
+                "00000000-0000-4000-8000-000000000012"
+              ],
+              "title": "Einmal",
+              "body": "Anderer Text"
+            },
+            "idempotency_key": "contract-rest-conversation-start-1"
+          },
+          "response": {
+            "status": 422,
+            "body": {
+              "error": "idempotency_key_reused",
+              "code": "invalid_input",
+              "message": "idempotency_key already used with different parameters"
             }
           }
         }
