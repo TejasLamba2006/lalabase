@@ -437,6 +437,98 @@ RSpec.describe Embeddings::Preflight, :ci_guard, :chat_wire, :real_transactions 
     end
   end
 
+  context 'with a recorded code index' do
+    let(:repo) { create(:project_repository, project:) }
+    let(:revision) { 'a' * 40 }
+    let(:index) do
+      create(:project_index, project_repository: repo, status: 'ready', layer_1_status: 'ready',
+                             last_indexed_commit: revision, layer_1_files_total: 1, layer_1_files_done: 1)
+    end
+
+    before do
+      select_target
+      org.update!(code_indexing_enabled: true)
+    end
+
+    def manual_noop(commit)
+      index.update!(last_indexed_commit: commit)
+      create(:project_index_run, project_repository: repo, commit_sha: commit, trigger: 'manual', incremental: true,
+                                 files_count: 0, symbols_added: 0, symbols_removed: 0)
+    end
+
+    it 'counts verified signatures when the walker deliberately skips an oversized file' do
+      Dir.mktmpdir do |dir|
+        File.write(File.join(dir, 'sample.rb'), "class Example\nend\n")
+        File.write(File.join(dir, 'large.js'), 'x' * (Lalabase::Indexer::Symbols::Walker::MAX_FILE_BYTES + 1))
+        walker = Lalabase::Indexer::Symbols::Walker.new(dir)
+        files = walker.each_file_symbols.to_a
+        expect([walker.file_count, files.size]).to eq([2, 1])
+        create(:code_symbol, project_repository: repo, signature: files.flat_map(&:first).sole.fetch(:signature))
+        index.update!(layer_1_files_total: walker.file_count, layer_1_files_done: files.size)
+        create(:project_index_run, project_repository: repo, commit_sha: revision, files_count: walker.file_count, symbols_added: 1)
+      end
+
+      result = observe { run_task(org.id) }
+      expect(result.dig('estimate', 'by_type', 'CodeSymbol', 'records')).to eq(1)
+      expect(result['uncertainties']).not_to include('incomplete_sources')
+    end
+
+    { 'a failed run' => { status: 'failed' }, 'a different revision' => { commit_sha: 'b' * 40 },
+      'a different file count' => { files_count: 3 }, 'a different symbol count' => { symbols_added: 2 },
+      'an incremental run' => { incremental: true } }.each do |reason, change|
+      it "does not accept #{reason} as evidence for skipped files" do
+        index.update!(layer_1_files_total: 2)
+        create(:code_symbol, project_repository: repo)
+        create(:project_index_run, project_repository: repo, commit_sha: revision, files_count: 2, symbols_added: 1, **change)
+
+        result = run_task(org.id)
+        expect(result.dig('inputs', 'CodeSymbol', 'unknown', 'revision_unverified')).to eq(1)
+        expect(result.dig('estimate', 'overall_upper').values).to all(be_nil)
+      end
+    end
+
+    it 'retains a count discrepancy across manual runs that only advanced the revision' do
+      index
+      create(:project_index_run, project_repository: repo, commit_sha: revision, files_count: 1, symbols_added: 2, created_at: 1.day.ago)
+      manual_noop('b' * 40)
+      manual_noop('c' * 40)
+
+      result = observe { run_task(org.id) }
+      expect(result.dig('findings', 'symbol_count_mismatch')).to eq(1)
+      expect(result['uncertainties']).to include('incomplete_sources')
+      expect(result.dig('estimate', 'overall_upper').values).to all(be_nil)
+    end
+
+    it 'does not infer an empty index from a manual run without a previous inventory' do
+      manual_noop('b' * 40)
+
+      result = run_task(org.id)
+      expect(result.dig('findings', 'revision_unverified')).to eq(1)
+      expect(result.dig('estimate', 'overall_upper').values).to all(be_nil)
+    end
+
+    it 'keeps completeness open when the last manual no-op cannot be tied to the indexed revision' do
+      create(:project_index_run, project_repository: repo, commit_sha: revision, symbols_added: 2, created_at: 1.day.ago)
+      manual_noop('b' * 40)
+      index.update!(last_indexed_commit: 'c' * 40)
+
+      result = run_task(org.id)
+      expect(result.dig('findings', 'revision_unverified')).to eq(1)
+      expect(result.dig('estimate', 'overall_upper').values).to all(be_nil)
+    end
+
+    it 'stops at a subsequent full run even if it indexed zero files' do
+      create(:project_index_run, project_repository: repo, commit_sha: revision, symbols_added: 2, created_at: 1.day.ago)
+      index.update!(layer_1_files_total: 0, layer_1_files_done: 0)
+      create(:project_index_run, project_repository: repo, commit_sha: 'b' * 40, files_count: 0, symbols_added: 0, created_at: 1.hour.ago)
+      manual_noop('c' * 40)
+
+      result = run_task(org.id)
+      expect(result['uncertainties']).not_to include('incomplete_sources')
+      expect(result.dig('estimate', 'overall_upper').values).to all(eq(0))
+    end
+  end
+
   it 'does not assume an empty repository when both its baseline and its symbols are absent' do
     select_target
     org.update!(code_indexing_enabled: true)
