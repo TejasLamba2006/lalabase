@@ -2884,8 +2884,9 @@ feature by feature):
   Rails keeps one callback per method name and the last `only` wins (until API 1.30.1 the
   second declaration of the conversations took the key away from `conversations.read`, while
   `idempotent_actions` still listed it; guards `spec/requests/api/v1/conversations_spec.rb`,
-  "with its key", and `spec/architecture/api_v1_writes_idempotent_guard_spec.rb`, which reads
-  the callback chain Rails runs, not that list). Same table and store as MCP
+  "with its key", `spec/controllers/concerns/api/v1/idempotent_spec.rb`, two declarations with
+  an around_action between them, and `spec/architecture/api_v1_writes_idempotent_guard_spec.rb`,
+  which reads the callback chain Rails runs, not that list). Same table and store as MCP
   (`Mcp::IdempotencyStore`); the REST fingerprint includes method and path, so a key never
   crosses surfaces. Runs inside authentication and the read-only gate. A key is at most 255
   bytes of valid UTF-8 without NUL (else: 422 `invalid_idempotency_key`, nothing written).

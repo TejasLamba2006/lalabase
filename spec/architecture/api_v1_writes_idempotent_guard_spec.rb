@@ -15,15 +15,20 @@ require 'rails_helper'
 # own `only`, the list still named both actions, and this guard stayed green
 # while `conversations.read` ignored its key.
 RSpec.describe 'API V1 writes are idempotent', :ci_guard do
-  let(:write_routes) do
+  # [controller, action, "VERB path"] of every /api/v1 route, the writes or the reads.
+  def api_v1_routes(writes:)
     Rails.application.routes.routes.filter_map do |route|
       controller = route.defaults[:controller].to_s
       next unless controller.start_with?('api/v1/')
-      next if route.verb.blank? || %w[GET HEAD].include?(route.verb)
+      next if route.verb.blank?
+      next if %w[GET HEAD].include?(route.verb) == writes
 
       [controller, route.defaults[:action].to_s, "#{route.verb} #{route.path.spec}"]
     end
   end
+
+  let(:write_routes) { api_v1_routes(writes: true) }
+  let(:read_routes) { api_v1_routes(writes: false) }
 
   # Whether the around_action of Api::V1::Idempotent runs for `action`: its
   # conditions (the `only` of the declaration) asked of a controller that
@@ -48,10 +53,13 @@ RSpec.describe 'API V1 writes are idempotent', :ci_guard do
     expect(missing.map(&:last)).to be_empty
   end
 
-  # The counterpart, so the question above is not answered yes for anything:
-  # a read of the same controller runs without it.
-  it 'runs no key handling for a read' do
-    expect(key_handled?(Api::V1::ConversationsController, 'index')).to be(false)
-    expect(key_handled?(Api::V1::ConversationsController, 'read')).to be(true)
+  # The counterpart, so the question above is not answered yes for anything: a
+  # read parses no body for a key and stores no answer.
+  it 'runs the key handling for no read action' do
+    expect(read_routes.map(&:first).uniq).to include('api/v1/conversations', 'api/v1/tickets')
+    handled = read_routes.select do |controller, action, _|
+      key_handled?("#{controller.camelize}Controller".constantize, action)
+    end
+    expect(handled.map(&:last)).to be_empty
   end
 end

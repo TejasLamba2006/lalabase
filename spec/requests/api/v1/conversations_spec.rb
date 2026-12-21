@@ -824,9 +824,8 @@ RSpec.describe 'API V1 conversations', :ci_guard, type: :request do
       end
     end
 
-    it 'names both writes as idempotent' do
-      expect(Api::V1::ConversationsController.idempotent_actions).to include(:read)
-      expect(Api::V1::ConversationPostsController.idempotent_actions).to include(:create)
-    end
+    # Whether both writes run the key handling is asked of the callback chain by
+    # spec/architecture/api_v1_writes_idempotent_guard_spec.rb: idempotent_actions
+    # named `read` all the while the second declaration had taken it away.
   end
 end

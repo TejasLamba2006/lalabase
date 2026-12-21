@@ -34,9 +34,10 @@ module Api
       INVALID_KEY = 'invalid_idempotency_key'
 
       included do
-        # The actions this controller declared, read by
-        # spec/architecture/api_v1_writes_idempotent_guard_spec.rb: every write
-        # route must be here, as /api/v1/me promises.
+        # The actions this controller declared, across its declarations: the
+        # `only` of the one callback (below). A list, not proof: whether a write
+        # route runs the key handling, as /api/v1/me promises, is asked of the
+        # callback chain by spec/architecture/api_v1_writes_idempotent_guard_spec.rb.
         class_attribute :idempotent_actions, instance_writer: false, default: [].freeze
       end
 
