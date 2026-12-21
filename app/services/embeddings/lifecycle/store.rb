@@ -59,7 +59,9 @@ module Embeddings
 
         @packages[id] ||= begin
           selected = AiPackage.lock(@write).find_by(id:) || raise(Refused, :unavailable_package)
-          raise Refused, :unavailable_package unless selected.published?
+          # Withdrawal from the catalogue prevents new choices. Existing
+          # grants still require the exact, live, enabled access.
+          raise Refused, :unavailable_package unless selected.curated?
 
           credential = AiCredential.lock(@write).find_by(id: selected.embedding_credential_id)
           selected.association(:embedding_credential).target = credential
@@ -67,10 +69,8 @@ module Embeddings
         end
       end
 
-      def target(package_id)
-        @targets.fetch(package_id) do
-          @targets[package_id] = Lalabase::Llm::Factory.generation_target(org, package: package(package_id), authority:)
-        end
+      def target(package_id, retained: nil)
+        @targets[[package_id, retained]] ||= Lalabase::Llm::Factory.generation_target(org, package: package(package_id), authority:, retained:)
       end
 
       def check_model!(package_id, target)
@@ -91,7 +91,7 @@ module Embeddings
       def check_access!(package_id, expected)
         raise Refused, :ai_disabled unless org.ai_enabled?
 
-        live = target(package_id)
+        live = target(package_id, retained: expected)
         comparison = expected.compare(live)
         raise Refused, comparison unless comparison == :same
 
@@ -128,6 +128,7 @@ module Embeddings
 
       def validate_tier!(package_id, key)
         return if package_id.nil? && key.nil?
+        raise Refused, :unavailable_package if package_id && !package(package_id).published?
         raise Refused, :invalid_tier unless package_id && AiPackageTier::KEYS.include?(key)
 
         tier = AiPackageTier.lock(@write).find_by(ai_package_id: package_id, key:)

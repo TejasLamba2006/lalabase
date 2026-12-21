@@ -198,6 +198,25 @@ RSpec.describe Embeddings::Lifecycle, :ci_guard, :real_transactions, :chat_wire 
     expect(lifecycle.resolve.order).to eq(fresh)
   end
 
+  it 'reconciles an exact reservation after restart when the cancellation response was lost' do
+    authority.price_record = authority.price_record.with(limit_units: 9)
+    reserved = step(:reserve, start(approve), units: 4)
+    id = reserved.inflight_batch.fetch('id')
+    step(:abort, reserved, reason: 'provider')
+    fresh = start(approve)
+    restarted = described_class.new(organisation_id: org.id, authority:)
+    settle = ->(receipt) { restarted.execute(:settle, actor: admin, order: receipt, batch_id: id) }
+    expect_refusal(:stale) { settle.call(reserved.with(attempt: 2)) }
+    expect_refusal(:stale) { settle.call(reserved.with(inflight_batch: reserved.inflight_batch.merge('units' => 3))) }
+    authority.denied << :settle
+    expect_refusal(:unauthorized) { settle.call(reserved) }
+    authority.denied.clear
+    result = settle.call(reserved)
+    expect(result).to eq(reserved.with(state: 'aborted', reason: 'provider', inflight_batch: nil))
+    expect_refusal(:stale) { settle.call(reserved) }
+    expect(restarted.resolve.order).to eq(fresh)
+  end
+
   it 'rejects missing, fractional, mixed, unbounded and over-budget prices and accepts an explicit zero' do
     free = authority.price_record
     [nil, free.to_h, free.with(estimated_units: nil), free.with(estimated_units: 0.1),

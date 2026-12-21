@@ -750,19 +750,26 @@ module Lalabase
 
       # Internal generation selection deliberately ignores the legacy pointer,
       # held triples and adapter defaults. Never return the live descriptor.
-      def generation_target(organisation, package:, authority:)
-        access = generation_descriptor(organisation, package)
+      def generation_target(organisation, package:, authority:, retained: nil)
+        access = generation_descriptor(organisation, package, retained:)
         ::Embeddings::Lifecycle::Target.from_access(organisation, package, access, authority)
       end
 
-      def generation_descriptor(org, package)
+      # Validate the model actually being used. An invalid proposal cannot
+      # invalidate a retained stamp or supply an alternate access.
+      def generation_descriptor(org, package, retained:)
         if package
           settings = package.embedding_credential&.additional_config
           raise MissingCredentialError unless settings.nil? || settings.is_a?(Hash)
 
-          access = system_descriptor(package.embedding_credential, package.embedding_model, package.embedding_dims)
+          access = system_descriptor(package.embedding_credential, retained&.model || package.embedding_model,
+                                     retained&.dims || package.embedding_dims)
         else
           access = own_embedding_access(org)
+          if retained
+            access.model = retained.model
+            access.dims = retained.dims
+          end
         end
         validate_embedding!(access)
         access
@@ -804,14 +811,12 @@ module Lalabase
 
         provider = nil
         lifecycle.with_transport_access(route) do |org, package|
-          access = generation_descriptor(org, package)
-          access.model = route.target.model
-          access.dims = route.target.dims
+          access = generation_descriptor(org, package, retained: route.target)
           flag = OpenAiCompatibleProvider::SEND_DIMENSIONS_KEY
           access.additional_config = { flag => route.target.profile == 'v1:dimensions' }
           guard = lambda do
             lifecycle.with_transport_access(route) do |current, selection|
-              fresh = generation_descriptor(current, selection)
+              fresh = generation_descriptor(current, selection, retained: route.target)
               raise RotatedBeforeSend unless access.api_key == fresh.api_key
             end
           end

@@ -27,6 +27,11 @@ RSpec.describe Embeddings::Lifecycle, :ci_guard, :real_transactions, :chat_wire 
   def query_and_index(decision, generation, model:, marker:, dimensions: nil)
     wire.calls.clear
     wire.requested_dimensions.clear
+    dimension_fields = []
+    allow(wire).to receive(:handle).and_wrap_original do |method, host, request|
+      dimension_fields << JSON.parse(request.body).key?('dimensions')
+      method.call(host, request)
+    end
     results = [send_input(decision.reader), send_input(decision.writer), send_input(decision.writer, %w[one two])]
     expect(results.map { |r| r.route.generation_id }.uniq).to eq([generation])
     expect(results.map { |r| r.route.target.model }.uniq).to eq([model])
@@ -34,6 +39,7 @@ RSpec.describe Embeddings::Lifecycle, :ci_guard, :real_transactions, :chat_wire 
     expect(results.flat_map(&:vectors).map(&:length).uniq).to eq([wire.dimensions])
     expect(wire.calls).to eq([['POST', 'vectors.example.com', '/v1/embeddings', model, marker]] * 3)
     expect(wire.requested_dimensions).to eq([dimensions] * 3)
+    expect(dimension_fields).to eq([!dimensions.nil?] * 3)
     expect(AiUsage.count).to be_zero
   end
 
@@ -50,6 +56,43 @@ RSpec.describe Embeddings::Lifecycle, :ci_guard, :real_transactions, :chat_wire 
       expect(counts).to eq([1, 1])
       expect(EmbeddingSpace.count).to be_zero
     end
+  end
+
+  it 'keeps A usable when a new model name cannot be displayed safely' do
+    original = activate
+    package.update!(embedding_model: 'vendor/embedding-v2')
+    decision = lifecycle.resolve
+    expect(decision.proposal_error).to eq(:invalid_model)
+    expect(decision.proposal).to be_nil
+    query_and_index(decision, original.target_generation_id, model: 'first', marker: 'original')
+    expect_refusal(:invalid_model) { preview(kind: 'selection') }
+    expect(counts).to eq([1, 1])
+  end
+
+  it 'validates the retained own model independently of a missing proposal' do
+    org.update!(ai_package: nil, ai_package_tier_key: nil, embedding_provider: 'openai_compatible', embedding_model: 'own',
+                embedding_access_token: wire.key('own'), embedding_api_base: 'https://vectors.example.com/v1')
+    authority.attest(nil, wire.key('own'), account:)
+    a = activate(package_id: nil, tier_key: nil)
+    org.update_column(:embedding_model, nil)
+    decision = lifecycle.resolve
+    expect(decision.proposal_error).to eq(:invalid_access)
+    query_and_index(decision, a.target_generation_id, model: 'own', marker: 'own')
+    org.update_column(:embedding_access_token, nil)
+    expect_closed(decision.reader)
+  end
+
+  it 'keeps authorized use after catalogue withdrawal and refuses a new selection of the withdrawn package' do
+    a = activate
+    package.update_column(:active, false)
+    expect_refusal(:unavailable_package) { preview(kind: 'selection', tier_key: 'thorough') }
+    expect(approve(kind: 'selection', package_id: publish('first').id)).to eq(:unchanged)
+    query_and_index(lifecycle.resolve, a.target_generation_id, model: 'first', marker: 'original')
+    route = lifecycle.resolve.writer
+    credential.update_column(:enabled, false)
+    expect_closed(route)
+    expect(lifecycle.resolve.reader.reason).to eq(:invalid_access)
+    expect(counts).to eq([1, 1])
   end
 
   it 'uses the SDK path including a deployment, a non-default port and the effective dimensions option' do

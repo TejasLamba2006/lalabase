@@ -54,12 +54,15 @@ module Embeddings
         raise Refused, :stale unless order.is_a?(Order) && order.organisation_id == @org.id
 
         row = action == :settle ? @store.history.lock.find_by(id: order.id) : @store.pending
-        raise Refused, :stale unless row && row.receipt == order && STATES.fetch(action, []).include?(row.state)
+        raise Refused, :stale unless row && STATES.fetch(action, []).include?(row.state)
+
+        current = row.receipt
+        raise Refused, :stale unless order == current || cancelled_reservation?(action, current, order)
 
         role, id = principal(actor)
         raise Refused, :unauthorized unless role == 'operator' || [role, id] == [row.approver_kind, row.approved_by_id]
 
-        authorize_command!(row, action, Command.new(order, role, id, reason, units, batch_id))
+        authorize_command!(row, action, Command.new(current, role, id, reason, units, batch_id))
         raise Refused, :unsettled if row.inflight_batch && %i[ready complete start resume reserve].include?(action)
 
         case action
@@ -121,6 +124,13 @@ module Embeddings
       end
 
       private
+
+      # An independent cancellation may have committed without the sender
+      # receiving its receipt. Only reconcile the very same outstanding batch.
+      def cancelled_reservation?(action, current, order)
+        action == :settle && current.state == 'aborted' && current.inflight_batch &&
+          %w[building paused].include?(order.state) && current == order.with(state: 'aborted', reason: current.reason)
+      end
 
       def authorize_command!(row, action, command)
         @store.authorize_actor!(command.actor_kind, command.actor_id)
