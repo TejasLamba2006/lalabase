@@ -50,6 +50,69 @@ RSpec.describe Embeddings::Preflight::Estimate, :ci_guard do
     expect(estimate.uncertainties).to include(:input_limit_risk)
   end
 
+  it 'flags an input only above the input screen, not at it' do
+    add('a' * described_class::OPENAI_INPUT_SCREEN)
+    expect(estimate.report[:total][:input_risks]).to eq(0)
+    add('a' * (described_class::OPENAI_INPUT_SCREEN + 1))
+    expect(estimate.report[:total][:input_risks]).to eq(1)
+  end
+
+  it 'fills a request up to exactly the byte screen and starts the next one with one more byte' do
+    37.times { add('a' * 8000) }
+    add('a' * (described_class::OPENAI_BATCH_SCREEN - (37 * 8000)))
+    expect(estimate.report[:total]).to include(bytes: described_class::OPENAI_BATCH_SCREEN, requests: 1)
+    add('a')
+    expect(estimate.report[:total]).to include(requests: 2)
+  end
+
+  it 'starts a new request after exactly the batch size of texts' do
+    Embeddings::OrganisationReindexer::BATCH_SIZE.times { add('one') }
+    expect(estimate.report[:total][:requests]).to eq(1)
+    add('one')
+    expect(estimate.report[:total][:requests]).to eq(2)
+  end
+
+  described_class::OPENAI_BPE_MODELS.each do |model|
+    context "with the OpenAI tokenizer model #{model}" do
+      let(:target) { destination.new('openai', model, 1536, 'system', credential) }
+
+      it 'bounds a single pass by the UTF-8 bytes and screens each input and request' do
+        add('ö')
+        expect(report[:single_pass_upper]).to include(tokens: 2)
+        expect(report[:assumptions]).to include(upper_token_basis: :utf8_byte_pairs, input_screen_bytes: 8191,
+                                                request_screen_bytes: 300_000)
+        expect(estimate.uncertainties).not_to include(:input_limits_unknown)
+      end
+    end
+  end
+
+  context 'with an OpenAI model outside the tokenizer list' do
+    let(:target) { destination.new('openai', 'text-embedding-next', 1536, 'system', credential) }
+
+    it 'claims no token bound and no input screen' do
+      add('ö')
+      expect(report[:single_pass_upper]).to include(tokens: nil, credits: nil)
+      expect(report[:assumptions]).to include(upper_token_basis: :unknown, input_screen_bytes: nil, request_screen_bytes: nil)
+      expect(report[:total]).to include(requests: 1, input_risks: nil)
+      expect(estimate.uncertainties).to include(:input_limits_unknown)
+    end
+  end
+
+  it 'reports no shortfall when the quote uses exactly what remains' do
+    create(:ai_usage, organisation:, ai_credential: credential, credits_used: 11)
+    add('x' * 4000)
+    expect(report[:quota]).to include(remaining_to_limit: 1)
+    expect(report[:pricing]).to include(quota_credits: 1)
+    expect(estimate.uncertainties).not_to include(:quota_shortfall)
+  end
+
+  it 'never reports a negative remainder above the limit' do
+    create(:ai_usage, organisation:, ai_credential: credential, credits_used: 13)
+    add('x')
+    expect(report[:quota]).to include(state: :exhausted, remaining_to_limit: 0)
+    expect(estimate.blockers).to eq([:quota_exhausted])
+  end
+
   it 'distinguishes no work from an unknown price and charges no minimum block' do
     expect(report[:total]).to include(records: 0, tokens: 0, requests: 0, raw_vector_bytes: 0)
     expect(report[:pricing]).to include(basis: :empty, credits: 0, quota_credits: 0, micro_eur: '0.0')
@@ -114,6 +177,13 @@ RSpec.describe Embeddings::Preflight::Estimate, :ci_guard do
       expect(report[:pricing]).to include(micro_eur: '47.0', credits: 3)
       expect(report[:single_pass_upper]).to include(tokens: nil, credits: nil, micro_eur: nil)
       expect(estimate.uncertainties).to include(:input_limit_risk)
+    end
+
+    it 'flags a text only above the Vertex input screen, not at it' do
+      add('x' * described_class::VERTEX_INPUT_SCREEN)
+      expect(estimate.report[:total][:input_risks]).to eq(0)
+      add('x' * (described_class::VERTEX_INPUT_SCREEN + 1))
+      expect(estimate.report[:total][:input_risks]).to eq(1)
     end
   end
 

@@ -546,6 +546,23 @@ RSpec.describe Embeddings::Preflight, :ci_guard, :chat_wire, :real_transactions 
       expect(result.dig('estimate', 'overall_upper').values).to all(be_nil)
     end
 
+    limit = RepoReindexJob::MAX_INCREMENTAL_FILES
+    { { files: 1 } => true, { files: 0 } => false, { files: limit - 1 } => true, { files: limit } => false,
+      { files: 2, removed: 1, added: 1 } => true, { files: 2, removed: 2, added: 1 } => false,
+      { files: 2, removed: 2, added: 0 } => true, { files: 2, removed: 3, added: 0 } => false }.each do |counts, usable|
+      it "#{usable ? 'keeps' : 'withholds'} a verified signature after a delta recording #{counts}" do
+        create(:code_symbol, project_repository: repo, signature: 'def example')
+        index
+        create(:project_index_run, project_repository: repo, commit_sha: revision, files_count: 1, symbols_added: 1,
+                                   created_at: 1.day.ago)
+        delta('b' * 40, **counts)
+
+        result = run_task(org.id)
+        expect(result.dig('estimate', 'by_type', 'CodeSymbol', 'records')).to eq(usable ? 1 : 0)
+        expect(result.dig('inputs', 'CodeSymbol', 'unknown', 'revision_unverified')).to eq(usable ? nil : 1)
+      end
+    end
+
     it 'keeps the verified signature after a README-only delta while leaving the total open' do
       index_with_skipped_file
       expect(run_task(org.id).dig('estimate', 'by_type', 'CodeSymbol', 'records')).to eq(1)
