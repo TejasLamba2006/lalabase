@@ -18,6 +18,18 @@ class User < ApplicationRecord
     # magic string).
     PREF_KEY = 'sidebar_colors'
 
+    # "#2563eb" -> "37 99 235". to_i(16) (explicitly base 16) instead of String#hex — more readable.
+    # nil/invalid -> nil (the caller falls back to the :root default).
+    def self.hex_to_rgb_channels(hex)
+      digits = hex.to_s.delete('#')
+      return nil unless digits.match?(/\A\h{6}\z/)
+
+      r = digits[0, 2].to_i(16)
+      g = digits[2, 2].to_i(16)
+      b = digits[4, 2].to_i(16)
+      "#{r} #{g} #{b}"
+    end
+
     def initialize(user)
       @user = user
     end
