@@ -177,6 +177,18 @@ RSpec.describe 'Plugin project reader', :ci_guard do
     end
   end
 
+  it 'rejects a previously loaded user whose account has been deleted' do
+    setup_in do
+      member
+      User.find(user.id).soft_delete_and_anonymize!
+    end
+    sql = capture_sql do
+      expect { reader(organisation) }.to raise_error(ArgumentError, /active membership/)
+    end
+    expect(sql.grep(/FROM "projects"/i)).to be_empty
+    expect(ActsAsTenant.current_tenant).to be_nil
+  end
+
   it 'rejects an inactive admin even with a cached membership on the supplied user' do
     membership = setup_in { member(role: create(:admin_role, organisation: organisation)) }
     ActsAsTenant.with_tenant(organisation) { expect(user.account_admin_in?(organisation)).to be(true) }

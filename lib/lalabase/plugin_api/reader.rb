@@ -34,7 +34,7 @@ module Lalabase
       # User caches roles and active memberships. Check a fresh instance both
       # when binding the reader and before reading anything for a tenant.
       def member!(organisation)
-        user = User.find(@user_id)
+        user = User.find_by(id: @user_id)
         return user if AccessCheck::ProjectAccessService.active_member?(user, organisation)
 
         raise ArgumentError, 'An active membership is required for every organisation'
