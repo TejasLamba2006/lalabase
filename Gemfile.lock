@@ -196,7 +196,7 @@ GEM
       base64 (~> 0.2)
       faraday (>= 1.0, < 3.a)
     google-logging-utils (0.2.2)
-    google-protobuf (4.37.0)
+    google-protobuf (4.37.1)
       rake (~> 13.3)
     googleauth (1.18.0)
       faraday (>= 1.0, < 3.a)
