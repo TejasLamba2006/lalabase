@@ -201,6 +201,15 @@ RSpec.describe 'Plugin project reader', :ci_guard do
     end
   end
 
+  it 'rejects even objects without the usual Ruby type predicates' do
+    setup_in { member }
+    bound = reader(organisation)
+    aggregate_failures do
+      expect { bound.project_summaries(organisations: BasicObject.new) }.to raise_error(Lalabase::PluginApi::OutOfContext)
+      expect { bound.project_summaries(organisations: [BasicObject.new]) }.to raise_error(Lalabase::PluginApi::OutOfContext)
+    end
+  end
+
   it 'accepts equal references once in reader order and accepts an empty selection', :multiple_tenants do
     third = create(:organisation)
     [other, organisation, third].each { |org| setup_in(org) { member(org) } }

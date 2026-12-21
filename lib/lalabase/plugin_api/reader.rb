@@ -28,7 +28,7 @@ module Lalabase
       private
 
       def in_context?(organisations)
-        organisations.is_a?(Array) && organisations.all? { |ref| ref.instance_of?(OrganisationRef) && @by_ref.key?(ref) }
+        (organisations in Array) && organisations.all? { |ref| (ref in OrganisationRef) && @by_ref.key?(ref) }
       end
 
       # User caches roles and active memberships. Check a fresh instance both
