@@ -817,6 +817,9 @@ module Lalabase
           end
           provider = build_provider(access, org, guard, :generation)
         end
+        # The compatible adapter normally builds its SDK client lazily, after
+        # its guard. Finish construction before the final access check.
+        provider.send(:client)
         provider
       end
       private_class_method :generation_client

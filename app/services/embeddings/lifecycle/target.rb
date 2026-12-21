@@ -9,39 +9,46 @@ module Embeddings
     # already present anywhere in the configured base.
     class Target < Data.define(:organisation_id, :provider, :model, :dims, :profile, :recipient)
       def self.from_generation(row)
+        validate_names!(row.embedding_provider, row.embedding_model, row.recipient)
         new(row.organisation_id, row.embedding_provider, row.embedding_model, row.embedding_dims,
             row.request_profile, row.recipient.freeze)
+      end
+
+      def self.deployment(provider:, api_base:, provider_organization_id:, region:, config:)
+        vertex = provider == AiCredential::PROVIDER_GOOGLE
+        project = config['project_id'].to_s.strip if vertex
+        location = config['location'] if vertex
+        { 'provider' => provider, 'endpoint' => endpoint(provider, api_base, project, location),
+          'provider_organization_id' => vertex ? nil : provider_organization_id.presence,
+          'region' => region.presence, 'project_id' => project, 'location' => location }.freeze
       end
 
       def self.from_access(org, package, descriptor, authority)
         provider = descriptor.provider_name
         credential = descriptor.credential
         config = descriptor.additional_config || {}
-        vertex = provider == AiCredential::PROVIDER_GOOGLE
-        project = config['project_id'].to_s.strip if vertex
-        location = config['location'] if vertex
+        address = deployment(provider:, api_base: descriptor.api_base, provider_organization_id: descriptor.organization_id,
+                             region: credential&.region, config:)
+        validate_names!(provider, descriptor.model, address, descriptor.api_key)
         binding = authority.binding(organisation: org, package:, credential:)
-        if binding.is_a?(Authority::Binding) && binding.organisation_id == org.id &&
+        if binding.is_a?(Authority::Binding) && binding.organisation_id == org.id && binding.deployment == address &&
            binding.package_id == package&.id && binding.credential_id == credential&.id && Lifecycle.uuid?(binding.account_id)
           account = binding.account_id
         end
-        recipient = {
-          'version' => 1, 'kind' => credential ? 'system' : 'own', 'credential_id' => credential&.id,
-          'account_id' => account, 'endpoint' => endpoint(provider, descriptor.api_base, project, location),
-          'provider_organization_id' => vertex ? nil : descriptor.organization_id.presence,
-          'region' => credential&.region.presence, 'project_id' => project, 'location' => location
-        }
-        stamp = Preflight::Destination.stamp(provider:, model: descriptor.model, dims: descriptor.dims)
-        raise Refused, :invalid_model unless stamp[:model]
-        raise Refused, :invalid_model if vertex && AiPackage.unavailable_vertex_region(credential:, model: descriptor.model)
-
-        names = recipient.values_at('provider_organization_id', 'project_id', 'region', 'location').compact
-        raise Refused, :invalid_recipient unless names.all? { |name| name.is_a?(String) && name.match?(/\A(?!sk-|AIza)[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}\z/) }
-        raise Refused, :invalid_recipient if [*names, descriptor.model].any? { |value| value.include?(descriptor.api_key) }
-
+        recipient = address.except('provider').merge('version' => 1, 'kind' => credential ? 'system' : 'own',
+                                                     'credential_id' => credential&.id, 'account_id' => account)
         profile = Preflight::Destination.profile_for(provider:, name: descriptor.model, explicit_dims: descriptor.dims, config:)
         new(org.id, provider, descriptor.model, descriptor.dims || Lalabase::Llm::Provider::DEFAULT_EMBEDDING_DIMS, profile, recipient.freeze)
       end
+
+      def self.validate_names!(provider, model, recipient, key = nil)
+        raise Refused, :invalid_model unless Preflight::Destination.stamp(provider:, model:, dims: nil)[:model]
+
+        names = recipient.values_at('provider_organization_id', 'project_id', 'region', 'location').compact
+        raise Refused, :invalid_recipient unless names.all? { |name| name.is_a?(String) && name.match?(/\A(?!sk-|AIza)[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}\z/) }
+        raise Refused, :invalid_recipient if key && [*names, model].any? { |value| value.include?(key) }
+      end
+      private_class_method :validate_names!
 
       def self.endpoint(provider, base, project, location)
         if provider == AiCredential::PROVIDER_GOOGLE

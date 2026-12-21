@@ -54,6 +54,7 @@ RSpec.describe Embeddings::Lifecycle, :ci_guard, :real_transactions, :chat_wire 
 
   it 'uses the SDK path including a deployment, a non-default port and the effective dimensions option' do
     credential.update!(api_base: 'https://vectors.example.com:8443/deploy/red', additional_config: { 'send_dimensions' => true })
+    authority.attest(package, credential.access_token, account:)
     package.update_column(:embedding_dims, 768)
     wire.dimensions = 768
     activate
@@ -104,6 +105,22 @@ RSpec.describe Embeddings::Lifecycle, :ci_guard, :real_transactions, :chat_wire 
     send_input(lifecycle.resolve.writer)
     expect(built).to eq(2)
     expect(wire.calls).to eq([%w[POST vectors.example.com /v1/embeddings first rotated]])
+  end
+
+  { single: 'one', batch: %w[one two] }.each do |kind, input|
+    it "rechecks after the actual SDK client is built before sending a #{kind} request" do
+      activate
+      built = 0
+      allow_any_instance_of(Lalabase::Llm::OpenAiCompatibleProvider).to receive(:build_client).and_wrap_original do |method, *args|
+        method.call(*args).tap do
+          built += 1
+          rotate('sdk-rotation') if built == 1
+        end
+      end
+      send_input(lifecycle.resolve.writer, input)
+      expect(wire.calls).to eq([%w[POST vectors.example.com /v1/embeddings first sdk-rotation]])
+      expect(built).to eq(2)
+    end
   end
 
   it 'revokes an already constructed client before any request' do
@@ -157,6 +174,7 @@ RSpec.describe Embeddings::Lifecycle, :ci_guard, :real_transactions, :chat_wire 
 
   it 'uses the approved provider organisation header and clears it only on a new approval' do
     credential.update_column(:organization_id, 'org-laboratory')
+    authority.attest(package, credential.access_token, account:)
     activate
     route = lifecycle.resolve.reader
     observed = []
@@ -167,6 +185,8 @@ RSpec.describe Embeddings::Lifecycle, :ci_guard, :real_transactions, :chat_wire 
     send_input(route)
     credential.update_column(:organization_id, nil)
     expect_closed(route)
+    expect_refusal(:unknown) { preview(kind: 'selection') }
+    authority.attest(package, credential.access_token, account:)
     activate(kind: 'selection')
     send_input(lifecycle.resolve.reader)
     expect(observed).to eq([true, false])
@@ -180,6 +200,22 @@ RSpec.describe Embeddings::Lifecycle, :ci_guard, :real_transactions, :chat_wire 
       expect(e.cause).to be_nil
     end
     expect(wire.calls.size).to eq(1)
+  end
+
+  it 'keeps the free writer active while a priced build is only approved' do
+    a = activate
+    next_package = publish('other')
+    authority.price_record = authority.price_record.with(estimated_units: 1, limit_units: 2)
+    order = approve(kind: 'selection', package_id: next_package.id)
+    decision = lifecycle.resolve
+    expect(decision.writer.generation_id).to eq(a.target_generation_id)
+    expect(send_input(decision.writer).route).to eq(decision.writer)
+    start(order)
+    running = lifecycle.resolve
+    expect(send_input(running.reader).route.generation_id).to eq(a.target_generation_id)
+    expect_refusal(:billable) { send_input(running.writer) }
+    expect_refusal(:billable) { send_input(running.build) }
+    expect(wire.calls).to eq([%w[POST vectors.example.com /v1/embeddings first original]] * 2)
   end
 
   it 'sends only to A before start and keeps B pinned through rotation and a proposal of C' do

@@ -49,13 +49,25 @@ RSpec.describe Embeddings::Lifecycle, :ci_guard, :real_transactions, :chat_wire 
     end
   end
 
+  it 'requires a fresh account attestation after a deployment change even with the same credential and key' do
+    activate
+    credential.update_column(:api_base, 'https://other.example.com/v1')
+    expect(lifecycle.resolve.recipient_change).to eq(:different)
+    expect_refusal(:unknown) { preview(kind: 'selection') }
+    authority.attest(package, credential.access_token, account: SecureRandom.uuid)
+    expect(approve(kind: 'selection').state).to eq('approved')
+    expect(lifecycle.resolve.reader.reason).to eq(:different)
+    expect(wire.calls).to be_empty
+  end
+
   it 'refuses a credential UUID, a flag, a historical activity and the current key as account evidence' do
     active = activate
     Activity.create!(organisation: org, actor: admin, trackable: org, action: AiProtocolActions::PACKAGE_SELECTED,
                      secondary: package, skip_notifications: true, parameters: { confirmed: true, account_id: account })
+    deployment = authority.accounts.fetch(package.id).last.deployment
     authority.accounts.clear
     [credential.id, { confirmed: true, account_id: account }, true,
-     GenerationGrants::Binding.new(SecureRandom.uuid, package.id, credential.id, account)].each do |wrong|
+     GenerationGrants::Binding.new(SecureRandom.uuid, package.id, credential.id, account, deployment)].each do |wrong|
       next_operation
       allow(authority).to receive(:binding).and_return(wrong)
       expect(lifecycle.resolve.reader.reason).to eq(:unknown)
@@ -119,6 +131,28 @@ RSpec.describe Embeddings::Lifecycle, :ci_guard, :real_transactions, :chat_wire 
     expect_refusal(:unauthorized) { step(:resume, paused) }
   end
 
+  it 'refuses a stored dimensions profile that the compatible adapter cannot honor' do
+    package.update_columns(embedding_dims: 1024, embedding_model: 'text-embedding-ada-002')
+    credential.update!(additional_config: { 'send_dimensions' => true })
+    offer = preview
+    target = offer.subject.target
+    expect(target).to have_attributes(dims: 1024, profile: 'v1:native')
+    id = generation(org, **target.attributes.merge(request_profile: 'v1:dimensions'))
+    approval = { package_id: package.id, scope: 'full', unit: 'credits', estimated_units: 0,
+                 price_basis: offer.price.price_basis, keep_source: false }
+    order = insert_row(:embedding_transitions, organisation_id: org.id, target_generation_id: id,
+                                               kind: 'initial', approver_kind: 'user', approved_by_id: admin.id,
+                                               approval:, limit_units: 0, approved_at: Time.current)
+    db.execute("UPDATE embedding_transitions SET state = 'building', attempt = 1 WHERE id = #{db.quote(order)}")
+    db.execute("UPDATE embedding_transitions SET state = 'ready' WHERE id = #{db.quote(order)}")
+    db.execute("UPDATE embedding_transitions SET state = 'completed', finished_at = now() WHERE id = #{db.quote(order)}")
+    authority.allow_delivery = true
+    decision = lifecycle.resolve
+    expect(decision.reader.reason).to eq(:invalid_profile)
+    expect(decision.writer.reason).to eq(:invalid_profile)
+    check_closed(decision.reader)
+  end
+
   it 'requires a separate transport grant even with an active generation and free terms' do
     activate
     expect_refusal(:transport_disabled) { lifecycle.embed(route: lifecycle.resolve.writer, input: 'synthetic') }
@@ -158,6 +192,33 @@ RSpec.describe Embeddings::Lifecycle, :ci_guard, :real_transactions, :chat_wire 
         end
       end
     end
+  end
+
+  it 'checks regional availability independently for the active and proposed Vertex models' do
+    native = create(:ai_credential, :google)
+    package.update_columns(embedding_credential_id: native.id, embedding_model: 'active-model')
+    authority.attest(package.reload, native.access_token, account:)
+    a = activate
+    package.update_column(:embedding_model, 'proposed-model')
+    probe = Lalabase::Llm::VertexAvailabilityProbe
+    expect(probe).not_to receive(:call)
+    %w[active-model proposed-model].each do |missing|
+      next_operation
+      result = { region: 'europe-west3', model: missing, status_code: 404 }
+      allow(probe).to receive(:cached).with(credential_id: native.id).and_return({ results: [result] })
+      decision = lifecycle.resolve
+      if missing == 'active-model'
+        expect(decision.reader.reason).to eq(:invalid_model)
+        expect(decision.writer.reason).to eq(:invalid_model)
+        expect(decision.proposal.model).to eq('proposed-model')
+      else
+        expect(decision.proposal_error).to eq(:invalid_model)
+        expect(decision.reader.generation_id).to eq(a.target_generation_id)
+        expect(decision.writer.generation_id).to eq(a.target_generation_id)
+        expect_refusal(:invalid_model) { preview(kind: 'selection') }
+      end
+    end
+    expect(wire.calls).to be_empty
   end
 
   it 'keeps the own OpenAI default, an omitted size and the distinct approved target' do

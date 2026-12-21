@@ -9,9 +9,10 @@ class GenerationGrants < Embeddings::Lifecycle::Authority
   attr_accessor :price_record, :operator_id, :denied, :inventory_record, :allow_delivery
   attr_reader :org_id, :accounts
 
-  def initialize(org_id)
+  def initialize(org)
     super()
-    @org_id = org_id
+    @org = org
+    @org_id = org.id
     @accounts = {}
     @tariffs = {}
     @price_record = Price.new('credits', 0, 0, SecureRandom.uuid)
@@ -23,15 +24,25 @@ class GenerationGrants < Embeddings::Lifecycle::Authority
       credential = package.embedding_credential
       @tariffs[package.id] = [credential.embedding_cost_per_1m_cents, credential.included_in_quota?]
     end
-    accounts[package&.id] = [package&.embedding_credential_id, key, account]
+    # Record the operator-attested deployment now, independently of any
+    # later lookup, proposed model or request for an account binding.
+    address = if credential
+                Lifecycle::Target.deployment(provider: credential.provider, api_base: credential.effective_api_base,
+                                             provider_organization_id: credential.organization_id, region: credential.region,
+                                             config: credential.additional_config || {})
+              else
+                Lifecycle::Target.deployment(provider: @org.embedding_provider, api_base: @org.embedding_api_base,
+                                             provider_organization_id: @org.embedding_organization_id, region: nil, config: {})
+              end
+    accounts[package&.id] = [key, Binding.new(org_id, package&.id, credential&.id, account, address)]
   end
 
   def binding(organisation:, package:, credential:)
-    pin, key, account = accounts[package&.id]
-    return unless organisation.id == org_id && pin == credential&.id
+    key, evidence = accounts[package&.id]
+    return unless organisation.id == org_id && evidence&.credential_id == credential&.id
     return unless key && key == (credential ? credential.access_token : organisation.embedding_access_token)
 
-    Binding.new(org_id, package&.id, pin, account)
+    evidence
   end
 
   def permission(subject, action:)
@@ -58,7 +69,7 @@ class GenerationGrants < Embeddings::Lifecycle::Authority
   end
 
   def transport_permission(route)
-    Permission.new(route, :send) if allow_delivery && route.organisation_id == org_id && price_record&.limit_units == 0
+    Permission.new(route, :send) if allow_delivery && route.organisation_id == org_id
   end
 
   private
@@ -80,7 +91,7 @@ RSpec.shared_context 'generation lifecycle' do
   let(:org) { create(:organisation, ai_package: package, ai_package_tier_key: 'fast', code_indexing_enabled: true) }
   let(:admin) { create(:user) }
   let(:operator) { create(:beuser) }
-  let(:authority) { GenerationGrants.new(org.id) }
+  let(:authority) { GenerationGrants.new(org) }
   let(:lifecycle) { described_class.new(organisation_id: org.id, authority:) }
   let(:membership) { create(:membership, organisation: org, user: admin, role: create(:admin_role, organisation: org)) }
 

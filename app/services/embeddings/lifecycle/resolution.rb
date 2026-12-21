@@ -13,6 +13,7 @@ module Embeddings
         @source = store.generation(@active)
         @target = store.generation(@pending)
         @gap = store.history.where(state: 'aborted', from_activation_id: @active&.id).where('attempt > 0').exists?
+        @commands = Commands.new(store:)
         @proposal = proposal
       end
 
@@ -22,7 +23,7 @@ module Embeddings
         build = route(:build)
         Decision.new(activation_id: @active&.id, active: @source, proposal: @proposal, proposal_error: @proposal_error,
                      recipient_change: @source&.compare(@proposal), order: @pending&.receipt, approved: @target,
-                     reader:, writer:, build:, action: action(writer), gap: @gap || @pending&.state == 'paused')
+                     reader:, writer:, build:, action: action, gap: @gap || @pending&.state == 'paused')
       end
 
       private
@@ -30,28 +31,18 @@ module Embeddings
       def proposal
         id = @org.ai_package_id
         id = nil if id && @org.ai_package&.kind == 'custom'
-        @store.target(id)
+        @store.target(id).tap { |target| @store.check_model!(id, target) }
       rescue Refused => e
         @proposal_error = e.reason
         nil
       end
 
-      def action(writer)
-        return :settle if @pending&.inflight_batch
-        return :abort if @pending&.state == 'paused' && @pending.reserved_units.positive? && @pending.reserved_units == @pending.limit_units
-        return :blocked if @pending && %w[building ready].include?(@pending.state) && writer.reason && writer.reason != :budget
-
-        if @pending
-          action = { 'approved' => :start, 'building' => :verify, 'ready' => :complete, 'paused' => :resume }.fetch(@pending.state)
-          Commands.new(store: @store).validate_order!(@pending, action:) if %i[start resume].include?(action)
-          return action
-        end
+      def action
+        return @commands.next_action(@pending) if @pending
         return :initial unless @active
         return :none if @source == @proposal
 
         :review
-      rescue Refused
-        :blocked
       end
 
       def route(role)
@@ -76,10 +67,11 @@ module Embeddings
         elsif started
           raise Refused, :paused if @pending.state == 'paused'
           raise Refused, :unsettled if @pending.inflight_batch
-          raise Refused, :activation_only if role == :build && @pending.approval.fetch('scope') == 'activate'
+
+          @commands.validate_order!(@pending, action: role)
+          raise Refused, :activation_only if @pending.approval.fetch('scope') == 'activate'
           raise Refused, :budget if @pending.reserved_units.positive? && @pending.reserved_units >= @pending.limit_units
 
-          Commands.new(store: @store).validate_order!(@pending, action: role)
           return [@pending, @target]
         else
           raise Refused, :not_started if role == :build

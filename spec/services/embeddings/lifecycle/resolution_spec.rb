@@ -74,8 +74,32 @@ RSpec.describe Embeddings::Lifecycle, :ci_guard, :real_transactions, :chat_wire 
     expect(AiUsage.count).to be_zero
   end
 
+  it 'offers only an authorized next command and checks access even at the budget ceiling' do
+    authority.price_record = authority.price_record.with(estimated_units: 1, limit_units: 1)
+    building = start(approve)
+    expect(lifecycle.resolve.action).to eq(:ready)
+    reserved = step(:reserve, building, units: 1)
+    expect(lifecycle.resolve.action).to eq(:settle)
+    order = step(:settle, reserved, batch_id: reserved.inflight_batch.fetch('id'))
+    org.update_column(:ai_enabled, false)
+    expect(lifecycle.resolve.action).to eq(:blocked)
+    expect(lifecycle.resolve.writer.reason).to eq(:ai_disabled)
+    org.update_column(:ai_enabled, true)
+    %i[ready complete].each do |action|
+      authority.denied << action
+      expect(lifecycle.resolve.action).to eq(:blocked)
+      authority.denied.clear
+      attest_inventory(order, action)
+      decision = lifecycle.resolve
+      expect(decision.action).to eq(action)
+      order = step(decision.action, decision.order)
+    end
+    expect(order.state).to eq('completed')
+  end
+
   it 'retains no arbitrary settings, raw deployment URLs, access tokens or key digests in results, storage or logs' do
     credential.update!(additional_config: { 'private' => 'hidden-setting' }, api_base: 'https://vectors.example.com/hidden-path/v1')
+    authority.attest(package, credential.access_token, account:)
     buffer = StringIO.new
     logger = ActiveSupport::Logger.new(buffer)
     allow(Rails).to receive(:logger).and_return(logger)

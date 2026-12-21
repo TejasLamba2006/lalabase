@@ -59,9 +59,7 @@ module Embeddings
         role, id = principal(actor)
         raise Refused, :unauthorized unless role == 'operator' || [role, id] == [row.approver_kind, row.approved_by_id]
 
-        @store.authorize_actor!(role, id)
-        @authority.authorize!(Command.new(order, role, id, reason, units, batch_id), action:)
-        validate_order!(row, action:) unless %i[abort pause settle].include?(action)
+        authorize_command!(row, action, Command.new(order, role, id, reason, units, batch_id))
         raise Refused, :unsettled if row.inflight_batch && %i[ready complete start resume reserve].include?(action)
 
         case action
@@ -92,6 +90,24 @@ module Embeddings
         row.receipt
       end
 
+      # Advertise a command for the original approver. Any operator override
+      # and the live inventory are checked separately at execution time.
+      def next_action(row)
+        action = if row.inflight_batch
+                   :settle
+                 elsif row.state == 'paused' && row.reserved_units.positive? && row.reserved_units == row.limit_units
+                   :abort
+                 else
+                   { 'approved' => :start, 'building' => :ready, 'ready' => :complete, 'paused' => :resume }.fetch(row.state)
+                 end
+        reason = 'budget' if action == :abort
+        command = Command.new(row.receipt, row.approver_kind, row.approved_by_id, reason, nil, row.inflight_batch&.fetch('id'))
+        authorize_command!(row, action, command)
+        action
+      rescue Refused
+        :blocked
+      end
+
       def validate_order!(row, action:)
         subject = Subject.new(**row.attributes.symbolize_keys.slice(:organisation_id, :kind, :approver_kind, :approved_by_id,
                                                                     :from_activation_id, :restore_activation_id),
@@ -105,6 +121,12 @@ module Embeddings
       end
 
       private
+
+      def authorize_command!(row, action, command)
+        @store.authorize_actor!(command.actor_kind, command.actor_id)
+        @authority.authorize!(command, action:)
+        validate_order!(row, action:) unless %i[abort pause settle].include?(action)
+      end
 
       def verifier
         Rails.application.message_verifier('embedding-generation-offer')
@@ -150,7 +172,7 @@ module Embeddings
           raise Refused, :invalid_restore unless %w[activate delta].include?(subject.scope) &&
                                                  Lifecycle.uuid?(subject.restore_activation_id) && Lifecycle.uuid?(subject.restore_generation_id)
 
-          row = @store.history.where.not(superseded_by_id: nil).find_by(id: subject.restore_activation_id, state: 'completed')
+          row = @store.restored_activation(subject.restore_activation_id)
           raise Refused, :invalid_restore unless row && row.target_generation_id == subject.restore_generation_id &&
                                                  @store.generation(row) == subject.target
         elsif subject.restore_activation_id || subject.restore_generation_id || subject.scope != 'full'

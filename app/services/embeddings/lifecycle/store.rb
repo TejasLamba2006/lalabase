@@ -41,6 +41,7 @@ module Embeddings
         @generations = {}
         @authorized = {}
         @quota = {}
+        @restored = {}
       end
 
       def generation(row)
@@ -72,6 +73,21 @@ module Embeddings
         end
       end
 
+      def check_model!(package_id, target)
+        if target.profile == 'v1:dimensions'
+          unsupported = Lalabase::Llm::OpenAiProvider::EMBEDDING_DIMS_UNSUPPORTED_MODEL_MARKERS
+          raise Refused, :invalid_profile if unsupported.any? { |marker| target.model.include?(marker) }
+        end
+        return unless target.provider == AiCredential::PROVIDER_GOOGLE
+
+        credential = package(package_id)&.embedding_credential
+        raise Refused, :invalid_model unless credential && !AiPackage.unavailable_vertex_region(credential:, model: target.model)
+      end
+
+      def restored_activation(id)
+        @restored[id] ||= history.where.not(superseded_by_id: nil).find_by(id:, state: 'completed')
+      end
+
       def check_access!(package_id, expected)
         raise Refused, :ai_disabled unless org.ai_enabled?
 
@@ -79,6 +95,7 @@ module Embeddings
         comparison = expected.compare(live)
         raise Refused, comparison unless comparison == :same
 
+        check_model!(package_id, expected)
         raise Refused, :quota unless @quota.fetch(package_id) { @quota[package_id] = within_quota?(package_id) }
       end
 

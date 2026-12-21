@@ -127,6 +127,10 @@ RSpec.describe Embeddings::Lifecycle, :ci_guard, :real_transactions, :chat_wire 
     authority.attest(package, credential.access_token, account:)
     source
     back = start(approve(**returning(a)))
+    restoring = lifecycle.resolve
+    expect(restoring.writer.reason).to eq(:activation_only)
+    expect(restoring.build.reason).to eq(:activation_only)
+    expect(restoring.action).to eq(:ready)
     expect_refusal(:invalid_reservation) { step(:reserve, back, units: 0) }
     expect_refusal(:incomplete) { ready(back, sources: [source]) }
     expect(current_ids).to eq([c.id])

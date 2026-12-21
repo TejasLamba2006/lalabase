@@ -69,7 +69,9 @@ module Embeddings
         package = store.package(live.package_id)
         credential = package&.embedding_credential
         raise Refused, :billable if credential && (credential.included_in_quota? || credential.embedding_cost_per_1m_cents != 0)
-        raise Refused, :billable if live.role != :reader && store.pending && store.pending.limit_units.positive?
+
+        building = live.role != :reader && %w[building ready].include?(live.state)
+        raise Refused, :billable if building && store.pending.limit_units.positive?
 
         @authority.allow_transport!(live)
         yield store.org, package if block_given?

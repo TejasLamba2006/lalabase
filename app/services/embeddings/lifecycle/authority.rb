@@ -8,7 +8,7 @@ module Embeddings
     # A binding must independently attest the *live* key and deployment for
     # this tenant and selection. A credential ID alone cannot do that.
     class Authority
-      Binding = Data.define(:organisation_id, :package_id, :credential_id, :account_id)
+      Binding = Data.define(:organisation_id, :package_id, :credential_id, :account_id, :deployment)
       Price = Data.define(:unit, :estimated_units, :limit_units, :price_basis)
 
       Permission = Data.define(:subject, :action)
