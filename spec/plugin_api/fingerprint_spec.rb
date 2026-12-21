@@ -14,6 +14,7 @@ RSpec.describe Lalabase::PluginApi do
     if value == described_class::Reader
       value.public_instance_methods(false).sort.map { |method| "reader.#{signature(value.instance_method(method))}" }
     elsif value.is_a?(Class) && value < ::Data
+      expect(value.public_instance_methods(false)).to match_array(value.members)
       "#{label}(#{value.members.join(', ')})"
     elsif value.is_a?(Class)
       "#{label} < #{value.superclass}"
