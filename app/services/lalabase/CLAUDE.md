@@ -336,6 +336,16 @@ Important:
    Start a new operation to use a new selection. Keep the guard before OAuth
    and again before the model request. Never hold a lock over network I/O.
    A request already in flight cannot be recalled.
+   * The separate internal generation contract uses `Embeddings::Lifecycle` and
+     `Factory.generation_target` without consulting legacy spaces. The v1 endpoint is
+     the SHA-256 of a JSON array containing scheme, lower-case hostname, effective port
+     and SDK path. Vertex uses the regional predict path with a literal `{model}` slot.
+     Only an explicitly authorized, cost-free compatible transport can exercise
+     `Factory.embed_generation` through the lifecycle. It builds from current access,
+     applies the generation's model and dimensions profile and checks again immediately
+     before sending. Only rotation detected before dispatch may rebuild the client.
+     Recheck the returned route with `current?` at use. Native transport stays closed.
+     Existing callers keep using the space contract below.
    * Search requires its own selection. Use the curated package's exact
      embedding credential or the organisation's explicit provider and own
      working access. Chat, dictation, a provider name, a stored space or a

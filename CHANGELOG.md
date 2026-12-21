@@ -20,6 +20,10 @@ starts (`db:prepare lalabase:data_backfills`). Without Docker, run
 
 ### Added
 
+- Internal services can track approvals, build attempts and activation history for
+  search indexes. They are disabled in the application. Upgrading keeps the current
+  search settings and starts no rebuild.
+
 - Run `bin/rails "embeddings:preflight[ORGANISATION_ID]"` to check local search inputs,
   coverage and the estimated cost of a new index for one organisation. The report
   shows gaps even when AI is off. It sends no content and starts no work.

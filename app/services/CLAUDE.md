@@ -910,6 +910,17 @@ Directory overview (selection):
   * A prohibition takes precedence over a need for clarification. An empty scope requires
     inspection. Only a fully evidenced preview could be ready. Current access settings
     have no durable provider account ID, so a matching model alone cannot establish this.
+  **Internal generation lifecycle** — `Embeddings::Lifecycle.new(organisation_id:)` reads
+  one local snapshot with `resolve`. No application entry point uses it. Its authority
+  denies access by default. A provider account binding is independent of the current
+  key, package, organisation account and price. Only an authenticated selection or
+  operator command may approve an unchanged offer. Each command owns its transaction.
+  Lock the organisation even for the first order. The current activation is the one
+  completed transition with no successor. A return has its own activation ID.
+  `execute` takes the previous order receipt, including its attempt. Reconciliation
+  clears just the matching marker. Readiness and completion each require a fresh
+  attestation under a writer barrier and a two-way comparison against Preflight sources.
+  There is no live authority, writer barrier, billing or job integration here.
   **Staged switch (PR 6a):** The pointer
   `organisations.active_embedding_space_id` → `embedding_spaces` (triplet + credential snapshot)
   determines which space the seam reads, NOT the org configuration. `ensure_space.rb` creates spaces;
