@@ -367,7 +367,9 @@ RSpec.describe Embeddings::Preflight::Sources, :ci_guard, :aggregate_failures do
     create(:project_index_run, project_repository: second, commit_sha: 'b' * 40, symbols_added: 3)
 
     expect(rows.size).to eq(2)
-    expect(sources.findings).to be_empty
+    expect(rows.map(&:status)).to eq(%i[ready ready])
+    expect(sources.findings[:symbol_count_mismatch]).to eq(0)
+    expect(sources.findings).to eq(symbol_count_unverified: 2)
   end
 
   it 'counts a missing vision once across repositories and accepts a local vision' do

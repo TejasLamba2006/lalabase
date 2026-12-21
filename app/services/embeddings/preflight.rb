@@ -27,6 +27,9 @@ module Embeddings
     end
 
     class Report
+      INCOMPLETE_FINDINGS = %i[page_count_mismatch page_count_unverified revision_unverified
+                               symbol_count_mismatch symbol_count_unverified vision_missing].freeze
+
       def initialize(organisation:)
         @org = organisation
         @target = Destination.call(organisation:)
@@ -78,8 +81,7 @@ module Embeddings
         reasons = @target.uncertainties + @inventory.uncertainties + @estimate.uncertainties
         kinds = @inputs.values + @sources.owners.values
         incomplete = kinds.any? { |counts| counts[:repair].present? || counts[:unknown].present? }
-        missing = @sources.findings.keys.intersect?(%i[page_count_mismatch page_count_unverified revision_unverified symbol_count_mismatch vision_missing])
-        reasons << :incomplete_sources if incomplete || missing
+        reasons << :incomplete_sources if incomplete || @sources.findings.keys.intersect?(INCOMPLETE_FINDINGS)
         reasons << :document_head_missing if @sources.findings[:document_head_missing].to_i.positive?
         reasons
       end

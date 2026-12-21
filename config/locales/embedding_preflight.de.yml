@@ -22,7 +22,7 @@ de:
       input_limit_risk: Ein Text oder ein Stapel könnte eine Eingabegrenze überschreiten.
       input_limits_unknown: Die Eingabegrenzen sind unbekannt.
       unbounded_follow_up: Für Wiederholungen und spätere Änderungen ist keine Kostengrenze belegt.
-      incomplete_sources: Eingaben sind reparaturbedürftig oder ungeklärt. Die Schätzung umfasst nur bereite Eingaben.
+      incomplete_sources: Die Vollständigkeit oder Verwendbarkeit der Quellen ist ungeklärt. Die Schätzung umfasst nur bereite Eingaben.
       document_head_missing: Eine aktuelle Dokumentversion ist nicht belegbar.
       source_loss: Gespeicherten Vektoren fehlen prüfbare Eingaben. Originale und Sicherungen prüfen.
       retired_pointer: Der aktive Zeiger verweist auf einen stillgelegten Raum.
@@ -51,6 +51,7 @@ de:
       missing_file: Der Dateibezug fehlt oder ist nicht eindeutig.
       file_text_unverified: Die Zugehörigkeit des Klartexts zur Datei ist nicht belegt.
       file_storage_unverified: Der Speicherort der Datei wurde nicht abgefragt.
+      symbol_count_unverified: Die Indexläufe belegen keine vollständige Symbolzahl für den aktuellen Stand. Geprüfte Signaturen fließen in die Teilschätzung ein.
       symbol_count_mismatch: Die lokale Symbolzahl widerspricht dem protokollierten Indexlauf für diesen Stand.
       vision_missing: Eine indexierte Projektvision fehlt. Redaktionelle Änderungen erfordern gegebenenfalls eine Sicherung.
       revision_unverified: Der lokale Repository-Index belegt keinen vollständigen Stand.

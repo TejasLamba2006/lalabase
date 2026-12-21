@@ -473,18 +473,172 @@ RSpec.describe Embeddings::Preflight, :ci_guard, :chat_wire, :real_transactions 
                                  files_count: 0, symbols_added: 0, symbols_removed: 0)
     end
 
-    it 'counts verified signatures when the walker deliberately skips an oversized file' do
+    def index_with_skipped_file
       Dir.mktmpdir do |dir|
         File.write(File.join(dir, 'sample.rb'), "class Example\nend\n")
         File.write(File.join(dir, 'large.js'), 'x' * (Lalabase::Indexer::Symbols::Walker::MAX_FILE_BYTES + 1))
+        File.write(File.join(dir, 'README.md'), 'Updated documentation')
         walker = Lalabase::Indexer::Symbols::Walker.new(dir)
+        expect(walker.symbols_for('README.md')).to eq([])
         files = walker.each_file_symbols.to_a
         expect([walker.file_count, files.size]).to eq([2, 1])
-        create(:code_symbol, project_repository: repo, signature: files.flat_map(&:first).sole.fetch(:signature))
+        signature = files.flat_map(&:first).sole.fetch(:signature)
+        create(:code_symbol, project_repository: repo, file_path: 'sample.rb', signature:)
         index.update!(layer_1_files_total: walker.file_count, layer_1_files_done: files.size)
-        create(:project_index_run, project_repository: repo, commit_sha: revision, files_count: walker.file_count, symbols_added: 1)
+        create(:project_index_run, project_repository: repo, commit_sha: revision, files_count: walker.file_count, symbols_added: 1,
+                                   created_at: 1.day.ago)
       end
+    end
 
+    def delta(commit, added: 0, removed: 0, files: 1)
+      index.update!(last_indexed_commit: commit, last_indexed_at: Time.current)
+      create(:project_index_run, project_repository: repo, commit_sha: commit, trigger: 'push', incremental: true,
+                                 files_count: files, symbols_added: added, symbols_removed: removed)
+    end
+
+    it 'preserves uncertainty when a silent push advances an index with lost symbols' do
+      index.update!(last_indexed_at: 1.day.ago)
+      create(:project_index_run, project_repository: repo, commit_sha: revision, files_count: 1, symbols_added: 2, created_at: 1.day.ago)
+      expect(run_task(org.id).dig('findings', 'symbol_count_mismatch')).to eq(1)
+      index.update!(last_indexed_commit: 'b' * 40)
+
+      result = observe { run_task(org.id) }
+      expect(result['uncertainties']).to include('incomplete_sources')
+      expect(result['findings']).to include('symbol_count_unverified' => 1)
+      expect(result['findings']).not_to have_key('symbol_count_mismatch')
+      expect(result.dig('estimate', 'overall_upper').values).to all(be_nil)
+    end
+
+    it 'keeps the verified signature after a README-only delta while leaving the total open' do
+      index_with_skipped_file
+      expect(run_task(org.id).dig('estimate', 'by_type', 'CodeSymbol', 'records')).to eq(1)
+      delta('b' * 40)
+
+      result = observe { run_task(org.id) }
+      expect(result.dig('estimate', 'by_type', 'CodeSymbol', 'records')).to eq(1)
+      expect(result['uncertainties']).to include('incomplete_sources')
+      expect(result.dig('findings', 'symbol_count_unverified')).to eq(1)
+      expect(result.dig('estimate', 'overall_upper').values).to all(be_nil)
+    end
+
+    it 'does not diagnose loss from a different revision alone' do
+      index
+      create(:code_symbol, project_repository: repo)
+      create(:project_index_run, project_repository: repo, commit_sha: 'b' * 40, files_count: 1, symbols_added: 1)
+
+      result = run_task(org.id)
+      expect(result['uncertainties']).not_to include('incomplete_sources')
+      expect(result.dig('estimate', 'by_type', 'CodeSymbol', 'records')).to eq(1)
+    end
+
+    it 'cannot tell an unlogged replacement from a silent push with missing symbols' do
+      index.update!(last_indexed_commit: 'b' * 40, last_indexed_at: Time.current)
+      create(:project_index_run, project_repository: repo, commit_sha: revision, files_count: 1, symbols_added: 2, created_at: 1.day.ago)
+
+      result = run_task(org.id)
+      expect(result['findings']).to include('symbol_count_unverified' => 1)
+      expect(result['findings']).not_to have_key('symbol_count_mismatch')
+      expect(result.dig('estimate', 'pricing', 'basis')).to eq('no_ready_inputs')
+    end
+
+    it 'keeps remaining signatures in the estimate when changing one file removes all its old symbols' do
+      index.update!(layer_1_files_total: 3, layer_1_files_done: 2)
+      create(:project_index_run, project_repository: repo, commit_sha: revision, files_count: 3, symbols_added: 2, created_at: 1.day.ago)
+      create(:code_symbol, project_repository: repo, file_path: 'unchanged.rb')
+      create(:code_symbol, project_repository: repo, file_path: 'changed.rb').delete
+      # The same recorded delta as a README edit. No file was deleted.
+      delta('b' * 40)
+
+      result = run_task(org.id)
+      expect(result.dig('estimate', 'by_type', 'CodeSymbol', 'records')).to eq(1)
+      expect(result['findings']).to include('symbol_count_unverified' => 1)
+      expect(result['findings']).not_to have_key('symbol_count_mismatch')
+    end
+
+    it 'counts current signatures across additions, file deletion and a manual no-op without reconstructing totals' do
+      index_with_skipped_file
+      first = create(:code_symbol, project_repository: repo, file_path: 'new.rb')
+      second = create(:code_symbol, project_repository: repo, file_path: 'new.rb')
+      create(:code_symbol, project_repository: repo, file_path: 'kept.rb')
+      delta('b' * 40, files: 2, added: 3)
+      first.delete
+      second.delete
+      delta('c' * 40, removed: 1)
+      manual_noop('d' * 40)
+
+      result = observe { run_task(org.id) }
+      expect(result.dig('estimate', 'by_type', 'CodeSymbol', 'records')).to eq(2)
+      expect(result['findings']).to include('symbol_count_unverified' => 1)
+      expect(result['findings']).not_to have_key('symbol_count_mismatch')
+      expect(result.dig('estimate', 'overall_upper').values).to all(be_nil)
+    end
+
+    it 'does not certify an empty inventory from a delta that wrote no symbols' do
+      index
+      delta('b' * 40)
+
+      result = run_task(org.id)
+      expect(result['uncertainties']).to include('incomplete_sources')
+      expect(result.dig('estimate', 'overall_upper').values).to all(be_nil)
+    end
+
+    it 'lets a subsequent full scan supersede both the old discrepancy and the delta' do
+      index_with_skipped_file
+      repo.code_symbols.delete_all
+      delta('b' * 40)
+      index.update!(last_indexed_commit: 'c' * 40, layer_1_files_total: 1, layer_1_files_done: 1)
+      create(:project_index_run, project_repository: repo, trigger: 'push', commit_sha: 'c' * 40, files_count: 1, symbols_added: 0)
+
+      result = run_task(org.id)
+      expect(result['uncertainties']).not_to include('incomplete_sources')
+      expect(result.dig('estimate', 'overall_upper').values).to all(eq(0))
+    end
+
+    it 'retains the lower bound of the latest delta even after earlier skipped files' do
+      index_with_skipped_file
+      delta('b' * 40, added: 2)
+
+      result = run_task(org.id)
+      expect(result['findings']).to include('symbol_count_mismatch' => 1)
+      expect(result['findings']).not_to have_key('symbol_count_unverified')
+      expect(result['uncertainties']).to include('incomplete_sources')
+    end
+
+    it 'never prices a missing signature after a delta' do
+      index_with_skipped_file
+      repo.code_symbols.sole.update!(signature: nil)
+      delta('b' * 40)
+
+      result = run_task(org.id)
+      expect(result.dig('inputs', 'CodeSymbol', 'repair', 'missing_signature')).to eq(1)
+      expect(result.dig('estimate', 'by_type', 'CodeSymbol', 'records')).to eq(0)
+    end
+
+    it 'does not use an older successful scan across a failed full scan that may have reset progress' do
+      index_with_skipped_file
+      create(:project_index_run, project_repository: repo, status: 'failed', created_at: 1.hour.ago)
+      delta('b' * 40)
+
+      expect(run_task(org.id).dig('inputs', 'CodeSymbol', 'unknown', 'revision_unverified')).to eq(1)
+    end
+
+    it 'rejects impossible file counters even with a successful delta' do
+      index_with_skipped_file
+      index.update!(layer_1_files_done: 3)
+      delta('b' * 40)
+
+      expect(run_task(org.id).dig('inputs', 'CodeSymbol', 'unknown', 'revision_unverified')).to eq(1)
+    end
+
+    it 'rejects a delta with more deleted files than changed paths' do
+      index_with_skipped_file
+      delta('b' * 40, removed: 2)
+
+      expect(run_task(org.id).dig('inputs', 'CodeSymbol', 'unknown', 'revision_unverified')).to eq(1)
+    end
+
+    it 'counts verified signatures when the walker deliberately skips an oversized file' do
+      index_with_skipped_file
       result = observe { run_task(org.id) }
       expect(result.dig('estimate', 'by_type', 'CodeSymbol', 'records')).to eq(1)
       expect(result['uncertainties']).not_to include('incomplete_sources')
@@ -502,6 +656,36 @@ RSpec.describe Embeddings::Preflight, :ci_guard, :chat_wire, :real_transactions 
         expect(result.dig('inputs', 'CodeSymbol', 'unknown', 'revision_unverified')).to eq(1)
         expect(result.dig('estimate', 'overall_upper').values).to all(be_nil)
       end
+    end
+
+    it 'does not use a foreign full scan as evidence for local progress' do
+      index.update!(layer_1_files_total: 2)
+      create(:code_symbol, project_repository: repo)
+      local_id = repo.id
+      ActsAsTenant.with_tenant(other) do
+        foreign = create(:project_repository, project: create(:project, organisation: other))
+        create(:project_index_run, project_repository: foreign, commit_sha: revision, files_count: 2,
+                                   symbols_added: 1, created_at: 1.day.ago).update_column(:project_repository_id, local_id)
+      end
+      delta('b' * 40)
+
+      expect(run_task(org.id).dig('inputs', 'CodeSymbol', 'unknown', 'revision_unverified')).to eq(1)
+    end
+
+    it 'rejects corrupted negative counters when validating a delta' do
+      index_with_skipped_file
+      delta('b' * 40).update_column(:symbols_added, -1)
+
+      expect(run_task(org.id).dig('inputs', 'CodeSymbol', 'unknown', 'revision_unverified')).to eq(1)
+    end
+
+    it 'does not use an impossible delta to assert a precise count discrepancy' do
+      index_with_skipped_file
+      delta('b' * 40, added: 2, removed: 1)
+
+      result = run_task(org.id)
+      expect(result['findings']).not_to have_key('symbol_count_mismatch')
+      expect(result['uncertainties']).to include('incomplete_sources')
     end
 
     it 'retains a count discrepancy across manual runs that only advanced the revision' do

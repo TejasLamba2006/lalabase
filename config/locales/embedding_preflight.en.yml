@@ -22,7 +22,7 @@ en:
       input_limit_risk: An input or batch may exceed a model limit.
       input_limits_unknown: The input limits are unknown.
       unbounded_follow_up: Retries and subsequent changes have no proven spending limit.
-      incomplete_sources: Some inputs require repair or their eligibility is unknown. Estimates only cover ready inputs.
+      incomplete_sources: Source completeness or eligibility is uncertain. Estimates only cover ready inputs.
       document_head_missing: A current document version cannot be verified.
       source_loss: Stored vectors have missing or unverifiable inputs. Check originals and backups.
       retired_pointer: The active pointer refers to a retired space.
@@ -51,6 +51,7 @@ en:
       missing_file: The file link is missing or ambiguous.
       file_text_unverified: The extracted text cannot be verified against the file.
       file_storage_unverified: File storage was not contacted.
+      symbol_count_unverified: Index history cannot establish the total symbol count for this revision. The estimate includes verified signatures.
       symbol_count_mismatch: The local symbol count contradicts the recorded index run at this revision.
       vision_missing: An indexed project vision is missing. Editorial changes may require recovery from backup.
       revision_unverified: The local repository index lacks evidence of a complete revision.

@@ -891,6 +891,11 @@ Directory overview (selection):
     or direct project input once. Additional findings overlap. Text in a private comment does
     not grant context or attachment access. Stored checksums can verify byte-preserving text.
     Other extractions need independent evidence. No storage or repository is contacted.
+    Completeness is separate from individual eligibility. A page-count discrepancy without
+    matching revisions or an uncertain symbol total leaves the overall cost ceiling open.
+    A full scan records file progress and an exact symbol count. A delta preserves that
+    progress and records only newly written symbols and a count of removed files. Verified
+    local signatures still contribute to the estimate after a delta.
   * `inventory` compares each legacy triple and each generation separately. `matching` checks
     current eligibility and hash, plus the legacy index flag. It proves neither historical
     parentage nor permission to serve that space. `missing`, `stale`, `unindexed` and extra
