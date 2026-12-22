@@ -27,6 +27,18 @@ RSpec.describe EmbeddingSource, :ci_guard do
     end
   end
 
+  # The proxy of an association hands every other write to the relation of its
+  # association (ActiveRecord::Associations::CollectionProxy).
+  it 'sends the update_all of an association through the relation of the association' do
+    tree::NODES.each_key do |name|
+      proxy = name.constantize.relation_delegate_class(ActiveRecord::Associations::CollectionProxy)
+      expect(proxy.instance_method(:update_all).owner).to eq(Embeddings::SourceChanges::BulkWrites::Proxy), name
+      %i[delete_all insert_all insert_all! upsert_all].each do |write|
+        expect(proxy.instance_method(write).owner).to eq(ActiveRecord::Associations::CollectionProxy), "#{name} #{write}"
+      end
+    end
+  end
+
   it 'knows every owner and every input of the index' do
     known = Embeddings::ContentTypes.entries.map(&:model_name) + Embeddings::OrganisationReindexer::TARGETS.pluck(:model)
     expect(known - tree::NODES.keys).to be_empty

@@ -7,8 +7,9 @@
 module EmbeddingSource
   extend ActiveSupport::Concern
 
-  # The class methods of a relation that is no proxy: a collection proxy hands
-  # its writes to one of these.
+  # The class methods of a relation that is no proxy. A collection proxy hands
+  # its inserts and deletes to the relation of its association, and its
+  # update_all through BulkWrites::Proxy.
   RELATIONS = [ActiveRecord::Relation, ActiveRecord::AssociationRelation].freeze
 
   included do
@@ -18,6 +19,7 @@ module EmbeddingSource
     before_destroy :revise_removed_source, prepend: true
 
     RELATIONS.each { |relation| relation_delegate_class(relation).include(Embeddings::SourceChanges::BulkWrites) }
+    relation_delegate_class(ActiveRecord::Associations::CollectionProxy).include(Embeddings::SourceChanges::BulkWrites::Proxy)
   end
 
   # A row that is locked before it is changed: the lock of the organisation comes

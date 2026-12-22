@@ -283,6 +283,12 @@ RSpec.describe Embeddings::SourceChanges, :chat_wire, :ci_guard do
       end
     end
 
+    it 'answers update_all called on an association itself' do
+      part = indexed(note)
+      expect_gone(part) { project.notes.update_all(create_embeddings: false) }
+      expect(note.reload.create_embeddings).to be(false)
+    end
+
     # As the maintenance of the references inside a text writes it.
     it 'answers a formatted text that is written straight into its column' do
       part = indexed(note)

@@ -8,6 +8,13 @@ module Embeddings
     # `delete_by`, `touch_all`, a batch and the dependents of an association end
     # in one of these five.
     module BulkWrites
+      # A collection proxy runs update_all as a relation of its own, and with it
+      # touch_all and update_counters. This sends it through the relation of its
+      # association, where BulkWrites answers it.
+      module Proxy
+        delegate :update_all, to: :scope
+      end
+
       UPDATE = ActiveRecord::Relation.instance_method(:update_all)
       DELETE = ActiveRecord::Relation.instance_method(:delete_all)
 
