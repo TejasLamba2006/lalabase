@@ -7,15 +7,20 @@ module Embeddings
     class Owners
       MeetingIdentity = Data.define(:id, :project_id)
 
-      def initialize(organisation:, findings:)
+      def initialize(organisation:, findings:, only: nil)
         @organisation = organisation
         @findings = findings
+        @only = only
       end
 
       def each
-        check_document_heads
-        check_page_counts
+        unless @only
+          check_document_heads
+          check_page_counts
+        end
         ContentTypes.entries.each do |type|
+          next if @only && !@only.key?(type.model_name)
+
           relation(type).find_each(batch_size: Sources::BATCH_SIZE) do |owner|
             link = assignment(owner)
             yield owner, link, *check(owner, link)
@@ -59,7 +64,8 @@ module Embeddings
       # projection so a rejected record can still be counted and explained.
       def relation(type)
         scope = type.model.where(organisation_id: @organisation.id).preload(:fragments)
-                    .select("#{type.table}.*", 'projects.id AS local_project_id', "(#{type.opt_in}) AS opted_in")
+        scope = scope.where(id: @only.fetch(type.model_name)) if @only
+        scope = scope.select("#{type.table}.*", 'projects.id AS local_project_id', "(#{type.opt_in}) AS opted_in")
         case type.key
         when :notes then scope.left_joins(:project).preload(:rich_text_content)
         when :meetings then scope.left_joins(:project)

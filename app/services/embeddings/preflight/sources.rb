@@ -11,9 +11,13 @@ module Embeddings
 
       attr_reader :owners, :findings
 
-      def initialize(organisation:, target:)
+      # only: ids per vector type. The same rules then judge just these inputs,
+      # a fragment still with its whole owner. What a full pass finds out about
+      # the stock as a whole is left to a full pass.
+      def initialize(organisation:, target:, only: nil)
         @organisation = organisation
         @target = target
+        @only = only
       end
 
       def each_batch(&block)
@@ -23,6 +27,8 @@ module Embeddings
         @findings = Hash.new(0)
         ActsAsTenant.with_tenant(@organisation) do
           OrganisationReindexer::TARGETS.each do |source|
+            next if @only && ids(source.fetch(:model)).empty?
+
             if source[:model] == 'Fragment'
               enum_for(:each_fragment).each_slice(BATCH_SIZE, &block)
             else
@@ -34,9 +40,17 @@ module Embeddings
 
       private
 
+      def ids(type)
+        @only.fetch(type, [])
+      end
+
+      def named(scope)
+        @only ? scope.where(id: ids(scope.klass.name)) : scope
+      end
+
       def each_project_batch(source)
-        inputs = ProjectSources.new(organisation: @organisation, findings:)
-        inputs.relation(source.fetch(:model).constantize).find_in_batches(batch_size: BATCH_SIZE) do |batch|
+        inputs = ProjectSources.new(organisation: @organisation, findings:, symbols: @only && ids('CodeSymbol'))
+        named(inputs.relation(source.fetch(:model).constantize)).find_in_batches(batch_size: BATCH_SIZE) do |batch|
           yield batch.map { |row|
             text = row.public_send(source.fetch(:text))
             entry(row, text, *inputs.check(row, text))
@@ -47,19 +61,26 @@ module Embeddings
       # A missing fragment is an owner finding. Only existing fragments have
       # an identity against which a vector can be checked.
       def each_fragment
-        Owners.new(organisation: @organisation, findings:).each do |owner, assignment, status, reason|
+        Owners.new(organisation: @organisation, findings:, only: @only && owners_of(ids('Fragment'))).each do |owner, assignment, status, reason|
           counts = owners.fetch(owner.class.name)
           (counts[status] ||= Hash.new(0))[reason] += 1
           owner.fragments.sort_by(&:id).each do |part|
+            next if @only && ids('Fragment').exclude?(part.id)
+
             binding = assignment.merge(owner_type: owner.class.name, owner_id: owner.id, version_token: part.version_token)
             yield entry(part, part.plain_text_content, binding, status, reason)
           end
         end
 
-        orphan_fragments.find_each(batch_size: BATCH_SIZE) do |part|
+        named(orphan_fragments).find_each(batch_size: BATCH_SIZE) do |part|
           reason = owners.key?(part.fragmentable_type) ? :orphan_fragment : :unknown_owner
           yield entry(part, nil, {}, :unknown, reason)
         end
+      end
+
+      def owners_of(fragment_ids)
+        Fragment.where(organisation_id: @organisation.id, id: fragment_ids).distinct
+                .pluck(:fragmentable_type, :fragmentable_id).group_by(&:first).transform_values { |pairs| pairs.map(&:last) }
       end
 
       # Also catches a fragment pointing at a foreign owner. Never constantize

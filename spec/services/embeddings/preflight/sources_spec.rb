@@ -68,6 +68,50 @@ RSpec.describe Embeddings::Preflight::Sources, :ci_guard, :aggregate_failures do
     expect(sources.findings[:file_storage_unverified]).to eq(3)
   end
 
+  describe 'named inputs' do
+    def judged(**only)
+      only = only.transform_keys(&:to_s)
+      described_class.new(organisation:, target:, only:).each_batch.to_a.flatten.index_by(&:id)
+    end
+
+    it 'judges a fragment with its whole owner and answers only for what was asked' do
+      note = create(:note, organisation:, project:, content: '<strong>Note</strong>')
+      wanted = fragment(note, 'Note')
+      other = fragment(ticket, 'Title only')
+      expect(judged(Fragment: [wanted.id])).to eq(wanted.id => rows.find { |row| row.id == wanted.id })
+      expect(judged(Fragment: [other.id]).keys).to eq([other.id])
+      expect(judged).to be_empty
+
+      extra = fragment(note, 'Note')
+      expect(judged(Fragment: [wanted.id]).transform_values { |row| [row.status, row.reason] })
+        .to eq(wanted.id => %i[repair mixed_versions])
+      extra.delete
+      expect(judged(Fragment: [wanted.id]).fetch(wanted.id).status).to eq(:ready)
+    end
+
+    it 'keeps an orphan and a foreign input out without naming them ready' do
+      foreign = create(:organisation)
+      theirs = ActsAsTenant.with_tenant(foreign) do
+        create(:fragment, organisation: foreign, plain_text_content: 'theirs', version_token: SecureRandom.uuid,
+                          fragmentable: create(:note, organisation: foreign, project: create(:project, organisation: foreign)))
+      end
+      orphan = fragment(ticket, 'Title only')
+      orphan.update_column(:fragmentable_id, SecureRandom.uuid)
+      expect(judged(Fragment: [theirs.id, orphan.id]).transform_values(&:reason)).to eq(orphan.id => :orphan_fragment)
+    end
+
+    it 'checks the revision of the repositories involved and leaves findings of the whole stock out' do
+      symbol = create(:code_symbol, organisation:, project_repository: repo)
+      other = create(:code_symbol, organisation:, project_repository: create(:project_repository, project:))
+      capability = create(:project_capability, project:)
+      full = rows.index_by(&:id)
+      expect(judged(CodeSymbol: [symbol.id])).to eq(symbol.id => full.fetch(symbol.id))
+      expect(full.fetch(symbol.id).reason).to eq(:revision_unverified)
+      expect(judged(ProjectCapability: [capability.id])).to eq(capability.id => full.fetch(capability.id))
+      expect(judged(CodeSymbol: [other.id], ProjectCapability: [capability.id]).keys).to contain_exactly(other.id, capability.id)
+    end
+  end
+
   it 'keeps private comment text searchable without inheriting permission for files' do
     post = create(:post, organisation:, ticket:, is_private: true, content: 'Message')
     file = create(:post_document, organisation:, post:, plain_text_version: 'test file content')
