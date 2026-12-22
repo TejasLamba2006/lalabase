@@ -29,7 +29,7 @@ module Embeddings
       end
 
       # Now, outside a transaction. True when each of them has its vector.
-      def write(_organisation, _type, _ids)
+      def write(_organisation_id, _type, _ids)
         raise NotImplementedError
       end
     end

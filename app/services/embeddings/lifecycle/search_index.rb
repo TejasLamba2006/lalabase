@@ -125,7 +125,7 @@ module Embeddings
         case reason
         when :ai_disabled then Lalabase::Llm::AiDisabledError.new
         when :quota then Lalabase::Llm::QuotaExceededError.new
-        when :transport_error, :invalid_answer then Lalabase::Llm::Provider::Error.new('Semantic search did not answer')
+        when *UNANSWERED then Lalabase::Llm::Provider::Error.new('Semantic search did not answer')
         when :local then Lalabase::Llm::Factory::MissingCredentialError.new(reason: :not_configured)
         else Lalabase::Llm::Factory::MissingCredentialError.new(reason: :access_changed)
         end

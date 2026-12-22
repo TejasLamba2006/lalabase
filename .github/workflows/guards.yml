@@ -923,6 +923,7 @@ jobs:
           spec/services/embeddings/lifecycle/commands_spec.rb
           spec/services/embeddings/lifecycle/concurrency_spec.rb
           spec/services/embeddings/lifecycle/consumers_spec.rb
+          spec/services/embeddings/lifecycle/content_spec.rb
           spec/services/embeddings/lifecycle/handoff_spec.rb
           spec/services/embeddings/lifecycle/resolution_spec.rb
           spec/services/embeddings/lifecycle/search_index_spec.rb

@@ -31,6 +31,8 @@ module Embeddings
     end
     Decision = Data.define(:activation_id, :active, :proposal, :proposal_error, :recipient_change, :order,
                            :approved, :reader, :writer, :build, :action, :gap)
+    # A request left this process and brought nothing to work with.
+    UNANSWERED = %i[transport_error invalid_answer].freeze
     ROLES = %i[reader writer build].freeze
     TRANSFERS = %i[writer build].freeze
     Order = Data.define(:organisation_id, :id, :from_activation_id, :target_generation_id, :state, :attempt,

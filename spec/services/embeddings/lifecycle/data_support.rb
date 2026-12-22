@@ -13,6 +13,12 @@ RSpec.shared_context 'generation data' do
 
   before { authority.allow_delivery = true }
 
+  # Work that was meant for the place that is written now, or for another one.
+  def meant_for(place = Embeddings::Lifecycle::Place.of(lifecycle.resolve.writer))
+    next_operation
+    Embeddings::Lifecycle::Participant.new(authority:, place:)
+  end
+
   def search_index(trust = authority)
     Embeddings::Lifecycle::SearchIndex.new(organisation_id: org.id, authority: trust)
   end
