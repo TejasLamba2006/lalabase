@@ -294,7 +294,7 @@ module Meetings
       best = hits.max_by { |hit| cosine_similarity(hit.vector, embedding) }
       if best.nil? || cosine_similarity(best.vector, embedding) < SIMILARITY_THRESHOLD
         # Tickets the index does not hold were not compared.
-        return { similarity_check: @search_index.covers?(**tickets) ? 'no_match' : 'unchecked' }
+        return { similarity_check: @search_index.covers?(**tickets, owners: @meeting.project.tickets) ? 'no_match' : 'unchecked' }
       end
 
       { similarity_check: 'matched', similar_ticket_id: best.record.fragmentable_id }

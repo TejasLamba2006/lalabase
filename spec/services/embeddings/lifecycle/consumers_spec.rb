@@ -239,6 +239,12 @@ RSpec.describe 'The readers over a generation', :ci_guard, :chat_wire, :real_tra
       expect(suggest.call['similarity_check']).to eq('unchecked')
       unseen.fragmentable.destroy!
       expect(suggest.call['similarity_check']).to eq('no_match')
+      waiting = create(:ticket, organisation: org, project:, title: 'Delivery dates', content: nil)
+      create(:ticket, organisation: org, project: create(:project, organisation: org))
+      expect(waiting.fragments).to be_empty
+      expect(suggest.call['similarity_check']).to eq('unchecked')
+      waiting.destroy!
+      expect(suggest.call['similarity_check']).to eq('no_match')
 
       authority.allow_delivery = false
       expect(suggest.call['similarity_check']).to eq('unchecked')

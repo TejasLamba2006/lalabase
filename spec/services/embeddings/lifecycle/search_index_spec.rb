@@ -271,5 +271,18 @@ RSpec.describe Embeddings::Lifecycle::SearchIndex, :ci_guard, :real_transactions
       bare
       expect(covered.call).to be(false)
     end
+
+    it 'does not take a record that was never cut into fragments for compared' do
+      store_vector(ticket_text('held'), direction(10), generation_id: current)
+      query = ask
+      scope = Fragment.where(fragmentable_type: 'Ticket')
+      covered = ->(owners) { index.covers?(embeddable_type: 'Fragment', organisation: org, query_vector: query, scope:, owners:) }
+      held = Ticket.where(id: Fragment.select(:fragmentable_id))
+      expect(covered.call(held)).to be(true)
+      create(:ticket, organisation: org, project:, content: nil)
+      other_organisation { |foreign, elsewhere| create(:ticket, organisation: foreign, project: elsewhere, content: nil) }
+      expect(covered.call(held)).to be(true)
+      expect(covered.call(Ticket.all)).to be(false)
+    end
   end
 end

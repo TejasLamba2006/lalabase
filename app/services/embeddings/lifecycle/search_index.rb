@@ -80,12 +80,15 @@ module Embeddings
 
       # Whether every source in the scope has a vector here. Without that, no
       # hit means "not compared" as well as "nothing similar".
-      def covers?(embeddable_type:, organisation:, query_vector:, scope: nil)
+      # owners: the records whose fragments the scope is about. One that was not
+      # cut into fragments yet is nowhere in the scope, and was not compared.
+      def covers?(embeddable_type:, organisation:, query_vector:, scope: nil, owners: nil)
         serving(organisation) do
           sources = scope || embeddable_type.constantize.all
           read(issued!(query_vector)) do |org, place|
             readable = Readable.call(sources: sources.klass.all, org:, **place)
-            sources.where(organisation_id: org.id).where.not(id: readable.select(:id)).none?
+            sources.where(organisation_id: org.id).where.not(id: readable.select(:id)).none? &&
+              (owners.nil? || owners.where(organisation_id: org.id).where.missing(:fragments).none?)
           end
         end
       end
