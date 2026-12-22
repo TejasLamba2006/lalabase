@@ -8,18 +8,29 @@ RSpec.describe Lalabase::PluginApi do
     "#{method.name}(#{parameters.join(', ')})"
   end
 
+  # What a class adds to a plain class of its kind, whether it defines the name
+  # or a mixin brings it. Class methods and nested constants are never part of it.
+  def instance_names(value)
+    plain = value < ::Data ? ::Data.define : Class.new(value.superclass)
+    extra = (value.public_methods - plain.public_methods) | value.constants(false)
+    expect(extra).to be_empty, "#{value} has public names outside its instances: #{extra.join(', ')}"
+    value.public_instance_methods(false) | (value.public_instance_methods - plain.public_instance_methods)
+  end
+
   def contract_lines(name)
     value = described_class.const_get(name, false)
     label = "#{described_class}::#{name}"
+    return "#{label} = #{value.inspect}" unless value.is_a?(Class)
+
+    names = instance_names(value)
     if value == described_class::Reader
-      value.public_instance_methods(false).sort.map { |method| "reader.#{signature(value.instance_method(method))}" }
-    elsif value.is_a?(Class) && value < ::Data
-      expect(value.public_instance_methods(false)).to match_array(value.members)
+      names.sort.map { |method| "reader.#{signature(value.instance_method(method))}" }
+    elsif value < ::Data
+      expect(names).to match_array(value.members)
       "#{label}(#{value.members.join(', ')})"
-    elsif value.is_a?(Class)
-      "#{label} < #{value.superclass}"
     else
-      "#{label} = #{value.inspect}"
+      expect(names).to be_empty
+      "#{label} < #{value.superclass}"
     end
   end
 
