@@ -39,10 +39,11 @@ RSpec.describe 'Plugin project reader', :ci_guard do
     time = Time.utc(2026, 6, 1)
     expected = setup_in do
       member(role: create(:admin_role, organisation: organisation))
-      pair = [project(created_at: time), project(created_at: time)]
+      # Created in reverse identifier order, so insertion order cannot pass for it.
+      second, first = %w[b a].map { |digit| project(id: "#{digit * 8}-0000-4000-8000-000000000000", created_at: time) }
       project(archived_at: time)
       project(system_kind: Actors::SeedOnboarding::PROJECT_SYSTEM_KIND)
-      [project(created_at: time - 1), *pair.sort_by(&:id)]
+      [project(created_at: time - 1), first, second]
     end
     expect(projects.map(&:id)).to eq(expected.map(&:id))
   end
