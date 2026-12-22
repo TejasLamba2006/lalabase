@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 # Decide which generation may serve and serialize explicit changes for one tenant.
-# Entry point: resolve, preview, approve, execute, embed, current?
+# Entry point: resolve, status, preview, approve, execute, embed, current?, read, commit, discard
 module Embeddings
   # Internal only. Reads use a fresh snapshot. Each command owns its commit,
   # including the deferred predecessor check. Never wrap transport in either.
@@ -10,14 +10,35 @@ module Embeddings
       def reason = message.to_sym
     end
 
+    # Nothing left this process. The same work may be tried again later.
+    class Deferred < Refused; end
+
     Subject = Data.define(:organisation_id, :from_activation_id, :kind, :approver_kind, :approved_by_id, :package_id,
                           :target, :tariff, :scope, :keep_source, :restore_activation_id, :restore_generation_id)
     Command = Data.define(:order, :actor_kind, :actor_id, :reason, :units, :batch_id)
     Offer = Data.define(:id, :subject, :tier_key, :selection, :history_size, :price, :seal)
     Route = Data.define(:organisation_id, :role, :activation_id, :generation_id, :target, :package_id,
-                        :order_id, :attempt, :state, :history_size, :reason)
+                        :order_id, :attempt, :state, :history_size, :batch_id, :reason)
+    # What a piece of work was meant for. A return to an earlier generation is
+    # another activation, a start over is another attempt.
+    Place = Data.define(:activation_id, :generation_id, :order_id, :attempt) do
+      # An order that is merely approved is no place yet.
+      def self.of(route)
+        place = new(**route.to_h.slice(*members))
+        route.state == 'approved' ? place.with(order_id: nil, attempt: nil) : place
+      end
+
+      # The build an order asks for.
+      def self.for(order)
+        new(activation_id: order.from_activation_id, generation_id: order.target_generation_id, order_id: order.id, attempt: order.attempt)
+      end
+    end
     Decision = Data.define(:activation_id, :active, :proposal, :proposal_error, :recipient_change, :order,
                            :approved, :reader, :writer, :build, :action, :gap)
+    # A request left this process and brought nothing to work with.
+    UNANSWERED = %i[transport_error invalid_answer].freeze
+    ROLES = %i[reader writer build].freeze
+    TRANSFERS = %i[writer build].freeze
     Order = Data.define(:organisation_id, :id, :from_activation_id, :target_generation_id, :state, :attempt,
                         :reserved_units, :limit_units, :inflight_batch, :reason)
 
@@ -34,36 +55,101 @@ module Embeddings
     end
 
     def preview(**options)
-      snapshot { |store| Commands.new(store:).preview(**options) }
+      snapshot(**options.slice(:package_id, :tier_key)) { |store| Commands.new(store:).preview(**options) }
     end
 
     def approve(offer:, actor:)
-      snapshot(write: true) { |store| Commands.new(store:).approve(offer:, actor:) }
+      raise Refused, :invalid_offer unless offer.is_a?(Offer) && offer.subject.is_a?(Subject)
+
+      snapshot(write: :shared, package_id: offer.subject.package_id, tier_key: offer.tier_key) do |store|
+        Commands.new(store:).approve(offer:, actor:)
+      end
     end
 
+    # The two final steps compare the whole stock twice: once beforehand, so
+    # that a visible gap never holds up a change, and once alone, right in
+    # front of the transition that relies on it. The second look reads every row
+    # again and cuts only the texts that are new to it.
     def execute(action, actor:, order:, **options)
-      snapshot(write: true) { |store| Commands.new(store:).execute(action, actor:, order:, **options) }
+      final = Commands::FINAL.include?(action)
+      cuts = Preflight::Cuts.new if final
+      snapshot { |store| Commands.new(store:, cuts:).rehearse(action, actor:, order:) } if final
+      snapshot(write: final ? :exclusive : :shared) { |store| Commands.new(store:, cuts:).execute(action, actor:, order:, **options) }
     end
 
     def resolve
       snapshot { |store| Resolution.new(store:).decision }
     end
 
+    # What stands and what would answer. Looking changes nothing.
+    def status
+      snapshot { |store| Status.new(store:).report }
+    end
+
+    # Removes the vectors of one generation that was cancelled, in slices so
+    # that a large stock does not hold up the changes of the sources.
+    # @return [Integer] rows removed
+    def discard(generation_id:)
+      removed = 0
+      loop do
+        slice = snapshot(write: :exclusive) { |store| Retention.new(store:).discard(generation_id) }
+        removed += slice
+        return removed if slice < Retention::SLICE
+      end
+    end
+
+    # Where a change is written, whether or not the way there is open now.
+    def place
+      snapshot { |store| Resolution.new(store:).place }
+    end
+
+    # The one way to send while a reservation is outstanding. The ordinary
+    # routes stay closed until that very batch is settled.
+    def reserved_route(order)
+      snapshot do |store|
+        raise Refused, :stale unless order.is_a?(Order) && store.pending&.receipt == order && order.inflight_batch
+
+        route = Resolution.new(store:).route(:build, batch: order.inflight_batch.fetch('id'))
+        raise Refused, route.reason if route.reason
+
+        route
+      end
+    end
+
+    # One consistent look for a route that is still the current one. No
+    # transfer is involved, so no permission to send is asked.
+    def read(route)
+      snapshot do |store|
+        confirm!(store, route)
+        yield store
+      end
+    end
+
+    # Store what an answer brought. The checks in front of the request cannot
+    # speak for the moment of the commit, so the route is resolved again here,
+    # alone with the sources of the organisation.
+    def commit(route)
+      snapshot(write: :exclusive) do |store|
+        raise Refused, :stale unless TRANSFERS.include?(confirm!(store, route).role)
+
+        yield store
+      end
+    end
+
     Result = Data.define(:route, :vectors, :total_tokens)
 
-    def embed(route:, input:)
-      result = Lalabase::Llm::Factory.embed_generation(self, route:, input:)
+    # The block is the caller's own last question. It is asked in front of each
+    # physical request, in the look at the database that confirmed the route.
+    def embed(route:, input:, &)
+      result = Lalabase::Llm::Factory.embed_generation(self, route:, input:, &)
       Result.new(route, result.fetch(:embeddings), result.fetch(:total_tokens))
     end
 
     # Used only by the factory, before building the client and again inside
     # the adapter guard. The block must finish before the HTTP request.
     def with_transport_access(route)
-      raise Refused, :stale unless route.is_a?(Route) && !route.reason && %i[reader writer build].include?(route.role)
-
       snapshot do |store|
-        live = Resolution.new(store:).decision.public_send(route.role)
-        raise Refused, :stale unless route == live
+        live = confirm!(store, route)
         raise Refused, :unsupported_adapter unless live.target.provider == AiCredential::PROVIDER_OPENAI_COMPATIBLE
 
         package = store.package(live.package_id)
@@ -88,15 +174,32 @@ module Embeddings
 
     private
 
-    def snapshot(write: false)
+    def confirm!(store, route)
+      raise Refused, :stale unless route.is_a?(Route) && !route.reason && ROLES.include?(route.role)
+
+      live = Resolution.new(store:).route(route.role, batch: route.batch_id)
+      raise Refused, :stale unless route == live
+
+      live
+    end
+
+    # write: nil, :shared (an ordinary command) or :exclusive (a step that
+    # relies on the sources standing still).
+    def snapshot(write: nil, **selection)
       raise Refused, :transaction_open if ApplicationRecord.connection.transaction_open?
 
       Rails.logger.silence do
         ApplicationRecord.uncached do
           ApplicationRecord.transaction(isolation: write ? :read_committed : :repeatable_read) do
-            ApplicationRecord.connection.execute('SET TRANSACTION READ ONLY') unless write
-            org = Organisation.lock(write).find_by(id: @organisation_id) || raise(Refused, :invalid_organisation)
-            ActsAsTenant.with_tenant(org) { yield Store.new(org:, authority: @authority, write:) }
+            case write
+            when nil then ApplicationRecord.connection.execute('SET TRANSACTION READ ONLY')
+            when :shared then Barrier.share(@organisation_id)
+            when :exclusive then Barrier.exclude(@organisation_id)
+            end
+            # Rows that point at the organisation may still be added: the
+            # sources are the business of the lock above.
+            org = Organisation.lock(write ? 'FOR NO KEY UPDATE' : false).find_by(id: @organisation_id) || raise(Refused, :invalid_organisation)
+            ActsAsTenant.with_tenant(org) { yield Store.new(org:, authority: @authority, write: !write.nil?, **selection) }
           end
         end
       end

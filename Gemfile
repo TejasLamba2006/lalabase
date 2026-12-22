@@ -72,7 +72,7 @@ gem 'countries' # ISO-3166 countries + subdivisions; feeds Accounts::BillingRule
 gem 'valvat'
 
 # File processing
-gem 'rubyzip', '~> 3.7' # ZIP file handling; >= 3.4.0 closes CVE-2026-85396 (path traversal in Entry#extract)
+gem 'rubyzip', '~> 3.9' # ZIP file handling; 3.9 enforces entry sizes when reading
 
 # Development and test groups
 group :development, :test do
@@ -130,7 +130,7 @@ gem 'ruby_tree_sitter', '~> 2.1' # TypeScript/JS AST parser (M10 — Layer-1). P
 # Text extraction
 gem 'docx', '~> 0.13.3' # For text extraction from .docx files; 0.10.1+ accepts rubyzip 3
 gem 'neighbor'
-gem 'pdf-reader', '~> 2.16.0' # For PDF text extraction
+gem 'pdf-reader', '~> 2.17.0' # For PDF text extraction
 gem 'rtf', '~> 0.3.3' # For RTF file support, if desired
 
 gem 'image_processing', '~> 2.3' # active storage & active text

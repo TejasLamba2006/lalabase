@@ -36,6 +36,7 @@
 
 class Post < ApplicationRecord
   acts_as_tenant(:organisation)
+  include EmbeddingSource
   has_rich_text :content
   include RichTextEmbedGuard
 

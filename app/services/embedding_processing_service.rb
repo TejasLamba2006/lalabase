@@ -48,7 +48,7 @@ class EmbeddingProcessingService
       # content_embeddings. Writing it after the embedding call is what turned an AI
       # outage into a full-text outage — measured 2026-08-30, 69 production posts held
       # text and no fragment at all, 43 of them lost to a transient HTTP 429.
-      version_token = write_fragments
+      version_token = Embeddings::SourceChanges.current ? swap_fragments : write_fragments
       if version_token.nil?
         # Text present, but the splitter produced no chunk from it. Same verdict as the
         # blank-text branch above and settled through the same method — the two used to
@@ -70,6 +70,7 @@ class EmbeddingProcessingService
       # LLM provider without org-level activation. It no longer decides whether the
       # content is searchable at all.
       return pause_embeddings unless record.organisation&.ai_enabled?
+      return hand_over(version_token) if Embeddings::SourceChanges.current
 
       embed_fragments(version_token)
 
@@ -201,6 +202,7 @@ class EmbeddingProcessingService
   def purge_fragments_with_sidecar
     scope = record.send(fragment_association)
     ActiveRecord::Base.transaction do
+      Embeddings::SourceChanges.join(record.organisation_id)
       ContentEmbedding.purge_for(embeddable_type: 'Fragment', embeddable_ids: scope.select(:id))
       scope.delete_all
     end
@@ -219,6 +221,7 @@ class EmbeddingProcessingService
 
     begin
       ActiveRecord::Base.transaction do
+        Embeddings::SourceChanges.join(record.organisation_id)
         # 1. Lock the relevant fragments
         all_fragments = record.send(fragment_association)
                               .where.not(organisation_id: nil)
@@ -388,10 +391,34 @@ class EmbeddingProcessingService
     # transactional, and one line to rule out.
     return tokens.first if tokens.size == 1 && existing.map(&:plain_text_content).sort == texts.sort
 
+    @renewed = true
     new_version_token = create_version_token
     texts.each { |fragment_text| create_fragment(fragment_text, new_version_token) }
     delete_old_fragments(new_version_token)
     new_version_token
+  end
+
+  # While somebody takes part in the changes of the sources, two versions of a text
+  # never stand side by side, and a run that began with an older text cannot bring it
+  # back: the owner is read again under its lock, and the swap is one transaction.
+  def swap_fragments
+    record.class.transaction do
+      record.lock!
+      write_fragments unless superseded_version? || opted_out? || record.plain_text_version.blank?
+    end
+  rescue ActiveRecord::RecordNotFound
+    nil
+  end
+
+  # Then the vectors are theirs too: which index they are written to, and whether
+  # anything may be sent. The standard index is neither asked nor written.
+  def hand_over(version_token)
+    written = Embeddings::SourceChanges.current.write(record.organisation_id, 'Fragment', fragments_of(version_token).ids)
+    return if purge_if_opted_out_or_gone?
+    return mark_embeddings_as_successful if written
+
+    # Work without a place of its own says nothing about vectors that are there.
+    pause_embeddings unless written.nil? && !@renewed
   end
 
   # Reuse the catch-up rules for each transfer without loading the entire

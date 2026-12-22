@@ -783,11 +783,11 @@ module Lalabase
       class RotatedBeforeSend < StandardError; end
       private_constant :RotatedBeforeSend
 
-      def embed_generation(lifecycle, route:, input:)
+      def embed_generation(lifecycle, route:, input:, &)
         result = begin
-          generation_request(generation_client(lifecycle, route), route, input)
+          generation_request(generation_client(lifecycle, route, &), route, input)
         rescue RotatedBeforeSend
-          generation_request(generation_client(lifecycle, route), route, input)
+          generation_request(generation_client(lifecycle, route, &), route, input)
         end
         raise ::Embeddings::Lifecycle::Refused, :stale unless lifecycle.current?(route)
 
@@ -799,14 +799,19 @@ module Lalabase
       end
 
       def generation_request(provider, route, input)
-        return provider.embed_batch_with_usage(texts: input, model: route.target.model) if input.is_a?(Array)
+        if input.is_a?(Array)
+          # A repeated or missing position would file a vector under the wrong text.
+          return provider.embed_batch_with_usage(texts: input, model: route.target.model) do |positions|
+            raise ::Embeddings::Lifecycle::Refused, :invalid_answer unless positions == [*0...input.size]
+          end
+        end
 
         result = provider.embed_with_usage(text: input, model: route.target.model)
         { embeddings: [result.fetch(:embedding)], total_tokens: result.fetch(:total_tokens) }
       end
       private_class_method :generation_request
 
-      def generation_client(lifecycle, route)
+      def generation_client(lifecycle, route, &last_check)
         raise ::Embeddings::Lifecycle::Refused, :unauthorized unless lifecycle.instance_of?(::Embeddings::Lifecycle)
 
         provider = nil
@@ -818,6 +823,8 @@ module Lalabase
             lifecycle.with_transport_access(route) do |current, selection|
               fresh = generation_descriptor(current, selection, retained: route.target)
               raise RotatedBeforeSend unless access.api_key == fresh.api_key
+
+              last_check&.call(current)
             end
           end
           provider = build_provider(access, org, guard, :generation)

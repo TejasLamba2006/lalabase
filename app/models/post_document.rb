@@ -24,6 +24,7 @@ class PostDocument < ApplicationRecord
   include AttachedFileLimit
 
   acts_as_tenant(:organisation)
+  include EmbeddingSource
   has_one_attached :post_document_file
   belongs_to :post, touch: true
 

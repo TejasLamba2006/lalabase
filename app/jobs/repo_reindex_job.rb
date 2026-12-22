@@ -78,10 +78,8 @@ class RepoReindexJob < ApplicationJob
       # history even when there was nothing to do; a push stays silent (a no-op
       # push would only be noise).
       if changed.empty?
-        # A previous attempt can have stopped before touching any layer.
-        # An empty diff cannot repair an incomplete layer.
-        index.assign_attributes(status: 'ready', error_message: nil) if index.status == 'failed' && [index.layer_1_status, index.layer_3_status, index.layer_4_status].all?('ready')
-        index.update!(last_indexed_commit: after_sha)
+        return full_reindex(repo, trigger) unless advance(index, after_sha)
+
         record_noop_run(repo, after_sha, triggered_by_user_id) if trigger == 'manual'
         return
       end
@@ -96,13 +94,28 @@ class RepoReindexJob < ApplicationJob
     sha.to_s.match?(COMMIT_SHA_PATTERN)
   end
 
+  # @return [Boolean] false when the empty diff was taken from a commit the index has
+  #   left meanwhile. Only a run with somebody taking part looks (SymbolPersistence.swap).
+  def advance(index, after_sha)
+    return index.update!(unchanged(index, after_sha)) unless vectors_elsewhere?
+
+    Lalabase::Indexer::SymbolPersistence.swap(index:, file_paths: [], base: index.last_indexed_commit) { unchanged(index, after_sha) }
+  end
+
+  # A previous attempt can have stopped before touching any layer.
+  # An empty diff cannot repair an incomplete layer.
+  def unchanged(index, after_sha)
+    settled = index.status == 'failed' && [index.layer_1_status, index.layer_3_status, index.layer_4_status].all?('ready')
+    { last_indexed_commit: after_sha, **(settled ? { status: 'ready', error_message: nil } : {}) }
+  end
+
   # Delegate to a full re-index, preserving the original trigger so the run history
   # still distinguishes a push fallback from a manual one. The triggering user is
   # deliberately NOT threaded through: ProjectIndexerJob attributes full runs to the
   # connector (initial) or nobody, and a manual full fallback is a rare edge (no
   # baseline commit / head-resolve failure) — not worth widening that job's contract.
   def full_reindex(repo, trigger)
-    ProjectIndexerJob.perform_later(repo, trigger: trigger)
+    Embeddings::SourceChanges.pass_on(ProjectIndexerJob, repo, trigger: trigger)
   end
 
   # Resolve the connected repo's default-branch HEAD for a manual reindex (no push
@@ -159,6 +172,8 @@ class RepoReindexJob < ApplicationJob
   # convention as JobSupport#record_index_run).
   def reindex(repo, index, after_sha, changed, trigger, triggered_by_user_id, &check_access)
     started_at = Time.current
+    base = index.last_indexed_commit
+    state = { status: 'ready', layer_1_status: 'ready', last_indexed_commit: after_sha }
     index.update!(status: 'stale', layer_1_status: 'indexing', error_message: nil)
 
     # `removed` files are cleared but not re-inserted (balanced-swap note below);
@@ -187,6 +202,17 @@ class RepoReindexJob < ApplicationJob
       added_count = new_symbols.size
       return false unless check_access.call
 
+      # Files and commit change together there. A difference to a commit that is no
+      # longer the last one says nothing, like one that could not be read.
+      if vectors_elsewhere?
+        swapped = Lalabase::Indexer::SymbolPersistence.swap(index:, symbols: new_symbols, file_paths: clear_paths, base:) do
+          { **state, last_indexed_at: Time.current }
+        end
+        return full_reindex(repo, trigger) unless swapped
+
+        next
+      end
+
       # Atomic per-repo swap: purge the touched paths' old symbols and insert the
       # freshly extracted ones together, so a mid-flight embed failure rolls back
       # to the previous symbol set instead of leaving a half-updated index.
@@ -202,8 +228,7 @@ class RepoReindexJob < ApplicationJob
       end
     end
 
-    index.update!(status: 'ready', layer_1_status: 'ready',
-                  last_indexed_at: Time.current, last_indexed_commit: after_sha)
+    index.update!(**state, last_indexed_at: Time.current) unless vectors_elsewhere?
 
     record_index_run(repo: repo, trigger: trigger, status: 'ready', started_at: started_at,
                      incremental: true, commit_sha: after_sha, files_count: changed.size,

@@ -30,6 +30,7 @@ class ProjectLayer4Vision < ApplicationRecord
   LANGUAGES = %w[de en].freeze
 
   acts_as_tenant(:organisation)
+  include EmbeddingSource
 
   belongs_to :project
   belongs_to :edited_by_user, class_name: 'User', optional: true

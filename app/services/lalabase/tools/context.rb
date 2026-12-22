@@ -38,9 +38,14 @@ module Lalabase
     # above does not look at it. A branch of context_for that forgets it would
     # therefore read as the assistant's case and widen the reach without an error
     # (pinned in spec/services/mcp/tool_call_token_context_spec.rb).
+    #
+    # `search_index` is what a semantic tool embeds and searches with. Whoever
+    # builds the context hands it over; left out, it is the standard one.
     Context = Struct.new(:chat, :organisation, :project, :actor, :authorization, :scope, :reach, :token,
-                         keyword_init: true) do
-      def initialize(**)
+                         :search_index, keyword_init: true) do
+      def initialize(search_index: ::Embeddings::StandardIndex, **)
+        raise ArgumentError, 'Context#search_index is missing' if search_index.nil?
+
         super
         return if reach.nil?
 

@@ -60,7 +60,8 @@ module Lalabase
       # turns it into a refusal instead of a nil-user policy call.
       def initialize(chat:, provider:, messages:, citations: [], max_iterations: DEFAULT_MAX_ITERATIONS,
                      max_tool_result_chars: DEFAULT_MAX_TOOL_RESULT_CHARS,
-                     model: nil, max_tokens: 1500, temperature: 0.7, tool_set: :assistant, asker: nil)
+                     model: nil, max_tokens: 1500, temperature: 0.7, tool_set: :assistant, asker: nil,
+                     search_index: ::Embeddings::StandardIndex)
         # M1: max_iterations < 1 would skip the loop body entirely and never
         # offer tools — a misconfiguration, not a valid mode. (max_iterations=1
         # is the explicit "no tool rounds, stream immediately" sentinel.)
@@ -85,6 +86,7 @@ module Lalabase
         # and it is pinned in runner_spec so it cannot drift.
         @tool_set        = tool_set
         @asker           = asker
+        @search_index    = search_index
         @seen_keys       = Set.new(@citations.map { |c| citation_key(c) })
         # H1: accumulate token usage across EVERY provider call (each loop's
         # chat() + the final stream_chat) so the caller's billing attribution
@@ -375,7 +377,7 @@ module Lalabase
       # alone (R-M5).
       def build_context
         Context.new(chat: @chat, organisation: @chat.organisation, project: nil, actor: @asker,
-                    scope: org_scope)
+                    scope: org_scope, search_index: @search_index)
       end
 
       # The org-wide reach (Plan §9.1). Memoized so all tool rounds of one run share

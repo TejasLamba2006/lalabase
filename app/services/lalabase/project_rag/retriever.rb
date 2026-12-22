@@ -60,12 +60,14 @@ module Lalabase
 
       # @param asker [User, nil] the principal whose per-area access gates the
       #   project-content layer (Plan §4.2). nil ⇒ no content (fail-closed).
-      def initialize(chat:, query:, asker: nil, embed_provider: nil)
+      # @param search_index what the query is embedded and searched with.
+      def initialize(chat:, query:, asker: nil, embed_provider: nil, search_index: Embeddings::StandardIndex)
         @chat           = chat
         @query          = query.to_s.strip
         @organisation   = chat.organisation
         @asker          = asker
         @embed_provider = embed_provider
+        @search_index   = search_index
       end
 
       # projekt_chat_abbau: one path left. The single-project path ran FOUR layers
@@ -110,7 +112,7 @@ module Lalabase
       end
 
       def embed_query
-        Lalabase::QueryEmbedding.embed(@query, @organisation, provider: @embed_provider)
+        @search_index.embed(@query, @organisation, provider: @embed_provider)
       end
 
       # Org-wide content layer (S3a T3): same NN search, but the row boundary is a
@@ -120,7 +122,7 @@ module Lalabase
       def fetch_org_content(embedding, type_map)
         return [] if type_map.empty?
 
-        hits = Embeddings::NearestNeighbors.call(
+        hits = @search_index.nearest(
           embeddable_type: 'Fragment', organisation: @organisation,
           query_vector: embedding, limit: CONTENT_TOP_K,
           scope: Fragment.for_context_map(type_map)

@@ -878,6 +878,9 @@ Directory overview (selection):
   `nearest_neighbors` on inline columns no longer exists in application code. The seam owns
   the metric per record type, the required INNER JOIN (M1) and the 4a index predicates — NEVER build new
   vector searches alongside it. The rest: GC/reindex operations helpers.
+  Every reader takes a `search_index:` (`embed`, `nearest`, `vectors`, `covers?`), by default
+  `Embeddings::StandardIndex`, which is this seam. No row, parameter, setting or environment
+  variable selects another one, and a reader that calls the seam itself cannot be handed one.
   **Local inventory** — `LOCALE=en bin/rails "embeddings:preflight[11111111-1111-4111-8111-111111111111]"`
   takes one organisation UUID. The example uses a synthetic ID. Exit 0 means the JSON report
   completed, 64 means an invalid invocation or missing organisation, 1 means the check failed.
@@ -920,7 +923,51 @@ Directory overview (selection):
   `execute` takes the previous order receipt, including its attempt. Reconciliation
   clears just the matching marker. Readiness and completion each require a fresh
   attestation under a writer barrier and a two-way comparison against Preflight sources.
-  There is no live authority, writer barrier, billing or job integration here.
+  There is no live authority or billing here, and nothing in the application builds one of
+  the objects below: trusted code would have to, with an authority of its own.
+  * **Reading**: `Lifecycle::SearchIndex` is a `search_index:` for one organisation. A query
+    vector belongs to the index that issued it, by identity. Permission, parents, release and
+    text are conditions of the statement in front of its limit (`Lifecycle::Readable`, built
+    from `ContentTypes`), and the hits are confirmed in a second transaction. No reader falls
+    back to the vectors of the standard index, only to the words.
+  * **Changing a source**: `Embeddings::SourceChanges.with(participant)` is the one seam. Inside
+    of it `EmbeddingSource` and `EmbeddingSourcePart` (concerns of the source models, bulk
+    statements included) take the tenant lock in front of every row lock, withdraw the vectors
+    of all generations in the transaction of the change and tell the participant once after
+    the outermost commit. Without a participant they do nothing. `source_changes/tree.rb` says
+    what hangs on what. `lock!` and `with_lock` of a source take the tenant lock first by
+    themselves. A transaction that locks rows through a relation (`.lock`) calls
+    `SourceChanges.join` in front of it (`BaseActor` does). ⚠️ Not covered: raw SQL
+    (`Demo::Reset`, `Documents::NumberVersions`) and bulk statements on the tables of Action
+    Text and Active Storage, which are answered for one row at a time.
+    ⚠️ The final comparison relies on EVERY writing process taking part.
+  * **Writing**: `Writer` (a change), `Build` (an order, one reservation per request), both
+    through `Shipment`, which judges an input when it is read, in front of the request and at the
+    commit. No transaction and no tenant lock during HTTP. `Claims` are session advisory locks,
+    so they need a pooler that keeps the session. What came of a request without an answer
+    is unknown: it is never repeated by itself. It leaves a gap, or a reservation to settle. The
+    next run of a repository asks again for every gap of its symbols and of the vision and the
+    capabilities of its project, also when it finds no difference (`SymbolPersistence.swap`).
+    While an order is under way what is missing in its target is left to it, and such a run
+    brings along only what changed (`Dispatch`). Symbols of a repository that is being read
+    while the build passes stay a gap that stops the handover until the build is run again.
+  * ⚠️ **A repository last read as a difference cannot prove its number of symbols**
+    (`symbol_count_unverified`, a rule of Preflight), so `ready` and `complete` refuse until it
+    is read in full. Short of connecting it again nothing lets anybody ask for that yet.
+  * ⚠️ **Time under the exclusive lock**: every change of the organisation waits for the second
+    look of `ready` and `complete`, which grows with the stock (about a second for 10,000
+    fragments), and for each commit of a build. Both cut only texts that are new to them
+    (`Preflight::Cuts`), and a build sends the parts of one text together.
+  * **Queue**: `WorkJob` carries a `Message` (version, organisation, role, activation, generation,
+    order and attempt, ids and checksums, no text). It does the work for that place or not at
+    all. It trusts nobody: trusted code names a subclass with `#authority`. A job of the
+    standard index, a watcher, a backfill or a task never writes a generation.
+  * **Looking and clearing**: `#status` counts the current generation and the approved target
+    each by itself. `#discard(generation_id:)` removes the vectors of a cancelled target and
+    refuses whatever serves, was approved or could be returned to. Nothing calls either.
+  `Census` is the one comparison of sources and vectors: missing inputs, completeness and
+  status all count there. Guards: `spec/services/embeddings/lifecycle/` and
+  `legacy_generation_isolation_spec.rb`, which keeps the names of this module out of the rest.
   **Staged switch (PR 6a):** The pointer
   `organisations.active_embedding_space_id` → `embedding_spaces` (triplet + credential snapshot)
   determines which space the seam reads, NOT the org configuration. `ensure_space.rb` creates spaces;

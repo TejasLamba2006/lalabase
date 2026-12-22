@@ -7,15 +7,21 @@ module Embeddings
     class Owners
       MeetingIdentity = Data.define(:id, :project_id)
 
-      def initialize(organisation:, findings:)
+      def initialize(organisation:, findings:, cuts:, only: nil)
         @organisation = organisation
         @findings = findings
+        @cuts = cuts
+        @only = only
       end
 
       def each
-        check_document_heads
-        check_page_counts
+        unless @only
+          check_document_heads
+          check_page_counts
+        end
         ContentTypes.entries.each do |type|
+          next if @only && !@only.key?(type.model_name)
+
           relation(type).find_each(batch_size: Sources::BATCH_SIZE) do |owner|
             link = assignment(owner)
             yield owner, link, *check(owner, link)
@@ -59,7 +65,8 @@ module Embeddings
       # projection so a rejected record can still be counted and explained.
       def relation(type)
         scope = type.model.where(organisation_id: @organisation.id).preload(:fragments)
-                    .select("#{type.table}.*", 'projects.id AS local_project_id', "(#{type.opt_in}) AS opted_in")
+        scope = scope.where(id: @only.fetch(type.model_name)) if @only
+        scope = scope.select("#{type.table}.*", 'projects.id AS local_project_id', "(#{type.opt_in}) AS opted_in")
         case type.key
         when :notes then scope.left_joins(:project).preload(:rich_text_content)
         when :meetings then scope.left_joins(:project)
@@ -117,10 +124,10 @@ module Embeddings
         end
         return %i[unknown invalid_parent] unless valid_parent?(owner)
         return %i[excluded old_version] if owner.is_a?(DocumentVersion) && owner.current_version_id != owner.id
-        return Files.check(owner, link, @findings) if owner.has_attribute?(:file_links)
+        return Files.check(owner, link, @findings, @cuts) if owner.has_attribute?(:file_links)
         return %i[excluded not_released] unless owner.opted_in
 
-        text_problem(owner) || FragmentCheck.call(owner:)
+        text_problem(owner) || FragmentCheck.call(owner:, cuts: @cuts)
       end
 
       def valid_parent?(owner)

@@ -61,6 +61,7 @@ class Meeting < ApplicationRecord
   include ActionView::RecordIdentifier
 
   acts_as_tenant(:organisation)
+  include EmbeddingSource
 
   belongs_to :project
   belongs_to :creator, class_name: 'User'

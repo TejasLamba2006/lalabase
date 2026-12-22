@@ -344,7 +344,9 @@ Important:
      `Factory.embed_generation` through the lifecycle. It builds from current access,
      applies the generation's model and dimensions profile and checks again immediately
      before sending. Only rotation detected before dispatch may rebuild the client.
-     Recheck the returned route with `current?` at use. Native transport stays closed.
+     A caller may ask a last question of its own in that check (the block of
+     `Lifecycle#embed`). An answer is stored through `Lifecycle#commit`, which resolves
+     the route again, alone with the sources. Native transport stays closed.
      Existing callers keep using the space contract below.
    * Search requires its own selection. Use the curated package's exact
      embedding credential or the organisation's explicit provider and own

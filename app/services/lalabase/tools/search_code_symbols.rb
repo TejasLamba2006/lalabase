@@ -70,9 +70,10 @@ module Lalabase
         end
 
         limit = resolve_limit(args[:limit])
-        embedding = embed_query(query, context.organisation)
+        embedding = embed_query(query, context)
         symbols = CodeSymbol.semantic_search(organisation: context.organisation, repo_ids: repo_ids,
-                                             embedding: embedding, limit: limit).to_a
+                                             embedding: embedding, limit: limit,
+                                             search_index: context.search_index).to_a
 
         if symbols.empty?
           return Result.new(content: with_code_project(context, project, 'No symbols matched.'),
@@ -118,8 +119,8 @@ module Lalabase
       end
       private_class_method :resolve_limit
 
-      def self.embed_query(query, organisation)
-        Lalabase::QueryEmbedding.embed(query, organisation)
+      def self.embed_query(query, context)
+        context.search_index.embed(query, context.organisation)
       end
       private_class_method :embed_query
 

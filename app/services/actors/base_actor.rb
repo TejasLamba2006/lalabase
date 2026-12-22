@@ -50,7 +50,11 @@ module Actors
     def call
       with_error_mapping do
         with_actor_context do
-          ActiveRecord::Base.transaction { perform }
+          ActiveRecord::Base.transaction do
+            # In front of every row lock an actor takes by itself.
+            Embeddings::SourceChanges.join
+            perform
+          end
           enqueue_jobs
           success(record)
         end

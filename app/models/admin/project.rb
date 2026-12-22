@@ -40,6 +40,7 @@
 module Admin
   class Project < ApplicationRecord
     self.table_name = 'projects'
+    include EmbeddingSource
 
     def self.model_name
       ActiveModel::Name.new(self, nil, 'Project')

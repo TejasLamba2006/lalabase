@@ -29,6 +29,7 @@ class TicketDocument < ApplicationRecord
   include AttachedFileLimit
 
   acts_as_tenant(:organisation)
+  include EmbeddingSource
   has_one_attached :ticket_document_file
   belongs_to :ticket, touch: true
 

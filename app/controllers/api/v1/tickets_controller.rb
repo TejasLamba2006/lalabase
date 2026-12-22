@@ -306,6 +306,7 @@ module Api
       def save_in_project(ticket, project)
         Current.set(user: current_user) do
           Ticket.transaction do
+            Embeddings::SourceChanges.join(project.organisation_id)
             locked = locked_ticket(project, ticket)
             Actors::SaveTicket.call(project: project, params: save_ticket_update_params(locked), id: locked.id,
                                     current_user: current_user)

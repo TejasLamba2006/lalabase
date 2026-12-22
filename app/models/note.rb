@@ -34,6 +34,7 @@ class Note < ApplicationRecord
   # Trackable removed - we only want project activities
 
   acts_as_tenant(:organisation)
+  include EmbeddingSource
   has_rich_text :content
   include RichTextEmbedGuard
   include OneLineText

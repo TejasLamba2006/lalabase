@@ -6,18 +6,19 @@ class PromptBuildingService
   # Size of the retrieved context window (was an inline magic number).
   RELEVANT_FRAGMENTS_LIMIT = 15
 
-  def initialize(question, organisation)
+  def initialize(question, organisation, search_index: Embeddings::StandardIndex)
     @question = question
     @organisation = organisation
+    @search_index = search_index
   end
 
   def call
     # Generate the embedding of the question via the org's embedding provider.
-    question_embedding = Lalabase::QueryEmbedding.embed(@question, @organisation)
+    question_embedding = @search_index.embed(@question, @organisation)
 
     # Retrieve the most similar text fragments — org-wide, through the ONE read seam
     # over the content_embeddings sidecar (embedding v2 PR 4b).
-    hits = Embeddings::NearestNeighbors.call(
+    hits = @search_index.nearest(
       embeddable_type: 'Fragment', organisation: @organisation,
       query_vector: question_embedding, limit: RELEVANT_FRAGMENTS_LIMIT
     )

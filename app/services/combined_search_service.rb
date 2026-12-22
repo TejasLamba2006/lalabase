@@ -13,7 +13,8 @@ class CombinedSearchService
 
   attr_reader :organisation, :query, :embedding, :fulltext_weight, :semantic_weight, :limit, :similarity_threshold, :project_id, :current_user
 
-  def initialize(organisation:, query:, embedding:, current_user:, fulltext_weight: 0.5, semantic_weight: 0.5, limit: 15, similarity_threshold: 0.81, project_id: nil)
+  def initialize(organisation:, query:, embedding:, current_user:, fulltext_weight: 0.5, semantic_weight: 0.5, limit: 15, similarity_threshold: 0.81, project_id: nil,
+                 search_index: Embeddings::StandardIndex)
     @organisation          = organisation
     @query                 = query
     @embedding             = embedding
@@ -23,6 +24,7 @@ class CombinedSearchService
     @limit                 = limit
     @similarity_threshold  = similarity_threshold
     @project_id            = project_id
+    @search_index          = search_index
   end
 
   def call
@@ -49,7 +51,7 @@ class CombinedSearchService
     #    embeddings the ranking is identical.
     #    `where.not(embedding: nil)` is obsolete: no sidecar row = no join hit.
     semantic_hits = if embedding.present?
-                      Embeddings::NearestNeighbors.call(
+                      @search_index.nearest(
                         embeddable_type: 'Fragment', organisation: organisation,
                         query_vector: embedding, limit: limit * SEMANTIC_CANDIDATE_POOL_FACTOR,
                         scope: base_fragment_query, with_vectors: true

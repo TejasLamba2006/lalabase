@@ -38,15 +38,16 @@ module Meetings
     SIMILARITY_THRESHOLD = 0.81
     CANDIDATE_POOL = 10
 
-    def self.call(meeting:, run: nil, legacy_job_id: nil)
-      new(meeting: meeting, run: run, legacy_job_id: legacy_job_id).process
+    def self.call(**)
+      new(**).process
     end
 
-    def initialize(meeting:, run: nil, legacy_job_id: nil)
+    def initialize(meeting:, run: nil, legacy_job_id: nil, search_index: Embeddings::StandardIndex)
       super()
       @meeting = meeting
       @run = run
       @legacy_job_id = legacy_job_id
+      @search_index = search_index
       @result_truncated = false
     end
 
@@ -282,19 +283,19 @@ module Meetings
     def check_similarity(suggestion)
       return { similarity_check: 'unchecked' } if @search_unavailable
 
-      embedding = Lalabase::QueryEmbedding.embed(
+      embedding = @search_index.embed(
         "#{suggestion[:title]}\n#{suggestion[:description]}", @meeting.organisation
       )
       return { similarity_check: 'unchecked' } if embedding.blank?
 
-      hits = Embeddings::NearestNeighbors.call(
-        embeddable_type: 'Fragment', organisation: @meeting.organisation,
-        query_vector: embedding, limit: CANDIDATE_POOL,
-        scope: Fragment.for_project_context(@meeting.project).where(fragmentable_type: 'Ticket'),
-        with_vectors: true
-      )
+      tickets = { embeddable_type: 'Fragment', organisation: @meeting.organisation, query_vector: embedding,
+                  scope: Fragment.for_project_context(@meeting.project).where(fragmentable_type: 'Ticket') }
+      hits = @search_index.nearest(**tickets, limit: CANDIDATE_POOL, with_vectors: true)
       best = hits.max_by { |hit| cosine_similarity(hit.vector, embedding) }
-      return { similarity_check: 'no_match' } if best.nil? || cosine_similarity(best.vector, embedding) < SIMILARITY_THRESHOLD
+      if best.nil? || cosine_similarity(best.vector, embedding) < SIMILARITY_THRESHOLD
+        # Tickets the index does not hold were not compared.
+        return { similarity_check: @search_index.covers?(**tickets, owners: @meeting.project.tickets) ? 'no_match' : 'unchecked' }
+      end
 
       { similarity_check: 'matched', similar_ticket_id: best.record.fragmentable_id }
     rescue Lalabase::Llm::AiDisabledError

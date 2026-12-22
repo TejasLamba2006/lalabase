@@ -42,6 +42,7 @@ class ProjectRepository < ApplicationRecord
   WEBHOOK_SECRET_BYTES = 32
 
   acts_as_tenant(:organisation)
+  include EmbeddingSource
 
   encrypts :access_token, deterministic: false
   encrypts :webhook_secret, deterministic: false
@@ -64,7 +65,7 @@ class ProjectRepository < ApplicationRecord
 
   def enqueue_indexing!
     ProjectIndex.create!(project_repository: self, organisation: organisation, status: 'pending') if project_index.nil?
-    ProjectIndexerJob.perform_later(self)
+    Embeddings::SourceChanges.pass_on(ProjectIndexerJob, self)
   end
 
   # Per-repo HMAC secret for the inbound push webhook. Lazily backfills repos
