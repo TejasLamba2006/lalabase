@@ -68,11 +68,13 @@ module Embeddings
 
     # The two final steps compare the whole stock twice: once beforehand, so
     # that a visible gap never holds up a change, and once alone, right in
-    # front of the transition that relies on it.
+    # front of the transition that relies on it. The second look reads every row
+    # again and cuts only the texts that are new to it.
     def execute(action, actor:, order:, **options)
       final = Commands::FINAL.include?(action)
-      snapshot { |store| Commands.new(store:).rehearse(action, actor:, order:) } if final
-      snapshot(write: final ? :exclusive : :shared) { |store| Commands.new(store:).execute(action, actor:, order:, **options) }
+      cuts = Preflight::Cuts.new if final
+      snapshot { |store| Commands.new(store:, cuts:).rehearse(action, actor:, order:) } if final
+      snapshot(write: final ? :exclusive : :shared) { |store| Commands.new(store:, cuts:).execute(action, actor:, order:, **options) }
     end
 
     def resolve

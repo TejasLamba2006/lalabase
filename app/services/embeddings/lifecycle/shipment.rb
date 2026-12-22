@@ -11,20 +11,23 @@ module Embeddings
     class Shipment
       ATTEMPTS = 3
 
-      # Judged again after the run that is reading their repository.
+      # Looked at again with the next run that has read their repository.
       PENDING = :revision_unverified
 
       # The inputs that have the vector of their current text.
       attr_reader :done
 
       # hashes: input id => the text the work was meant for, when it names one.
-      def initialize(lifecycle:, type:, ids:, hashes: nil)
+      # cuts: what earlier shipments of the same pass know of the texts. The look
+      # at the commit, with every change waiting, cuts none that stood still.
+      def initialize(lifecycle:, type:, ids:, hashes: nil, cuts: Preflight::Cuts.new)
         raise Refused, :invalid_input unless Preflight::Coverage::TYPES.include?(type) && ids.size <= OrganisationReindexer::BATCH_SIZE
 
         @lifecycle = lifecycle
         @type = type
         @ids = ids
         @hashes = hashes
+        @cuts = cuts
         @sent = false
       end
 
@@ -87,7 +90,7 @@ module Embeddings
       end
 
       def judge(org, route)
-        inputs = Preflight::Sources.new(organisation: org, target: route.target, only: { @type => @ids }).each_batch.to_a.flatten
+        inputs = Preflight::Sources.new(organisation: org, target: route.target, only: { @type => @ids }, cuts: @cuts).each_batch.to_a.flatten
         @pending = inputs.any? { |input| input.reason == PENDING }
         inputs.select { |input| input.status == :ready }.index_by(&:id)
       end

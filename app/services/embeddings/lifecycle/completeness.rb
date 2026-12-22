@@ -9,9 +9,9 @@ module Embeddings
     class Completeness
       Evidence = Data.define(:order, :action, :fingerprint)
 
-      def initialize(org:, order:, target:)
+      def initialize(org:, order:, target:, cuts:)
         @order = order
-        @census = Census.new(org:, target:, generation_ids: [order.target_generation_id])
+        @census = Census.new(org:, target:, generation_ids: [order.target_generation_id], cuts:)
         @digest = Digest::SHA256.new
       end
 

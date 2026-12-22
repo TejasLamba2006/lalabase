@@ -27,6 +27,21 @@ RSpec.describe Embeddings::Lifecycle::Build, :aggregate_failures, :chat_wire, :c
     ProjectCapability.insert_all!(rows).pluck('id')
   end
 
+  # Meetings of several fragments each, cut by the splitter itself.
+  def transcripts(count, sentences:)
+    now = Time.current
+    texts = Array.new(count) { |n| Array.new(sentences) { |s| "Meeting #{n} sentence number #{s} talks about the harbour today." }.join(' ') }
+    common = { organisation_id: org.id, created_at: now, updated_at: now }
+    ids = Meeting.insert_all!(texts.map do |text|
+      { **common, project_id: project.id, creator_id: admin.id, occurred_at: now, title: 'Meeting', transcript: text, plain_text_version: text, create_embeddings: true }
+    end).pluck('id')
+    parts = ids.zip(texts).flat_map do |id, text|
+      version = SecureRandom.uuid
+      TextProcessingService.new(text).split_text_into_fragments.map { |part| { **common, fragmentable_type: 'Meeting', fragmentable_id: id, plain_text_content: part, version_token: version } }
+    end
+    Fragment.insert_all!(parts).pluck('id')
+  end
+
   def pending = lifecycle.resolve.order
 
   describe 'one pass' do
@@ -97,6 +112,37 @@ RSpec.describe Embeddings::Lifecycle::Build, :aggregate_failures, :chat_wire, :c
       expect(passes.last.size).to be <= passes.second.size + 1
       expect(passes.flatten.grep(/embedding_vectors"\."embedding"|embedding_vectors"?\.\*/)).to eq([])
       expect(lifecycle.resolve.reader.generation_id).to eq(target)
+    end
+
+    # Judging a fragment takes its whole owner, and cutting the text of that
+    # owner is the expensive part of it. The changes of the sources wait while
+    # an answer is stored and while the final check runs.
+    it 'takes the fragments of one text together, and cuts no text while the sources stand still' do
+      scan_batches_apart
+      parts = transcripts(60, sentences: 180)
+      expect(parts.size).to eq(300)
+      sent = endpoint
+      order
+      cuts = []
+      allow(TextProcessingService).to receive(:new).and_wrap_original do |method, text|
+        cuts << db.select_value('SHOW transaction_read_only')
+        method.call(text)
+      end
+      loaded = 0
+      count = ->(*, payload) { loaded += payload[:record_count] if payload[:class_name] == 'Fragment' }
+      ActiveSupport::Notifications.subscribed(count, 'instantiation.active_record') { build_up }
+      expect(sent.map(&:size)).to eq([100, 100, 100])
+      expect(stored(target).keys).to match_array(parts)
+      expect(loaded).to be_between(1200, 1300)
+      expect(cuts.tally).to eq('on' => 60)
+
+      receipt = pending
+      %i[ready complete].each do |action|
+        attest_inventory(receipt, action)
+        cuts.clear
+        receipt = step(action, receipt)
+        expect(cuts.tally).to eq('on' => 60)
+      end
     end
 
     it 'sends only what is missing when it runs again, also in the next attempt' do

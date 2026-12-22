@@ -17,7 +17,7 @@ module Embeddings
         scope.select("(#{attachment.to_sql}) AS file_links")
       end
 
-      def check(owner, link, findings)
+      def check(owner, link, findings, cuts)
         return %i[unknown missing_file] unless owner.file_links&.one?
 
         id, mime, checksum = owner.file_links.first
@@ -44,7 +44,7 @@ module Embeddings
         return empty_file(owner, findings, :empty_file) if status == 'empty'
         return %i[excluded not_released] unless owner.opted_in
 
-        FragmentCheck.call(owner:)
+        FragmentCheck.call(owner:, cuts:)
       end
 
       def empty_file(owner, findings, reason)

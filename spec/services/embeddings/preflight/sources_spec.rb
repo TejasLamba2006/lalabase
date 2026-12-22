@@ -312,6 +312,14 @@ RSpec.describe Embeddings::Preflight::Sources, :ci_guard, :aggregate_failures do
                                                       invalid_version: 1, splitter_loss: 1, empty_fragment: 1 })
   end
 
+  it 'counts how often a part occurs' do
+    first, second = %w[one two].map { |word| "#{"#{word} " * 200}end." }
+    uneven = create(:meeting, organisation:, project:, notes: "#{first} #{first} #{second}", create_embeddings: true)
+    [first, second, second].each { |part| fragment(uneven, part, token: 'same') }
+
+    expect(rows.map(&:reason)).to eq(%i[stale_fragments] * 3)
+  end
+
   it 'accepts current fragments when the splitter drops only punctuation, quotes or brackets' do
     text = '...Er sagte „Ja.“ Wir prüfen das... Ergebnis folgt?! (Siehe oben.)'
     meeting = create(:meeting, organisation:, project:, notes: text, create_embeddings: true)

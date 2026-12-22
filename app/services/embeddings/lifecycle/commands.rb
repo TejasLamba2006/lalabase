@@ -11,8 +11,10 @@ module Embeddings
                  settle: %w[building paused aborted] }.freeze
       FINAL = %i[ready complete].freeze
 
-      def initialize(store:)
+      # cuts: what the rehearsal of a final step knows of the texts.
+      def initialize(store:, cuts: nil)
         @store = store
+        @cuts = cuts
         @org = store.org
         @authority = store.authority
       end
@@ -132,7 +134,7 @@ module Embeddings
 
       def verify!(row, order, action)
         expected = @authority.inventory(order, action:)
-        Completeness.new(org: @org, order:, target: @store.generation(row)).verify!(expected, action:)
+        Completeness.new(org: @org, order:, target: @store.generation(row), cuts: @cuts).verify!(expected, action:)
       end
 
       # The predecessor first: it frees the one place of the current

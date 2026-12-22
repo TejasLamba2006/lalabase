@@ -20,6 +20,7 @@ module Embeddings
         @organisation_id = organisation_id
         @lifecycle = Lifecycle.new(organisation_id:, authority:)
         @place = place
+        @cuts = Preflight::Cuts.new
       end
 
       # @return [Lifecycle::Order] the order as the pass left it
@@ -43,21 +44,23 @@ module Embeddings
         @order = decision.order
       end
 
-      # The ids alone, so the size of the stock does not matter much.
+      # The ids alone, so the size of the stock does not matter much. They keep
+      # the order of the pass: by type, owner and id. A fragment is judged with its
+      # whole owner, so the parts of one text belong into the same request.
       def missing
         ids = Hash.new { |hash, type| hash[type] = [] }
         @lifecycle.read(@route) do |store|
           @approver = store.approver
-          Census.new(org: store.org, target: @route.target, generation_ids: [@route.generation_id]).each_group do |type, inputs, kept|
+          Census.new(org: store.org, target: @route.target, generation_ids: [@route.generation_id], cuts: @cuts).each_group do |type, inputs, kept|
             hashes = kept.fetch(@route.generation_id)
             ids[type].concat(inputs.select { |input| input.status == :ready && hashes[input.id] != input.source_hash }.map(&:id))
           end
         end
-        ids.transform_values(&:sort)
+        ids
       end
 
       def fill(type, ids)
-        shipment = Shipment.new(lifecycle: @lifecycle, type:, ids:)
+        shipment = Shipment.new(lifecycle: @lifecycle, type:, ids:, cuts: @cuts)
         Claims.hold(names: ids.map { |id| [@route.generation_id, type, id] }, within: @worker) do |claims|
           tries = 0
           while shipment.pack(@route)

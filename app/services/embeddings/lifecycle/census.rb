@@ -14,10 +14,10 @@ module Embeddings
 
       delegate :owners, :findings, to: :@sources
 
-      def initialize(org:, target:, generation_ids:)
+      def initialize(org:, target:, generation_ids:, cuts: Preflight::Cuts.new)
         @generation_ids = generation_ids
         @vectors = Vector.where(organisation_id: org.id, generation_id: generation_ids).readonly
-        @sources = Preflight::Sources.new(organisation: org, target:)
+        @sources = Preflight::Sources.new(organisation: org, target:, cuts:)
       end
 
       # Yields a type, some of its inputs and for each generation the input id

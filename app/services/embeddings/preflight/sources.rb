@@ -14,10 +14,12 @@ module Embeddings
       # only: ids per vector type. The same rules then judge just these inputs,
       # a fragment still with its whole owner. What a full pass finds out about
       # the stock as a whole is left to a full pass.
-      def initialize(organisation:, target:, only: nil)
+      # cuts: for somebody who looks at the same stock again.
+      def initialize(organisation:, target:, only: nil, cuts: Cuts.new)
         @organisation = organisation
         @target = target
         @only = only
+        @cuts = cuts
       end
 
       def each_batch(&block)
@@ -61,7 +63,7 @@ module Embeddings
       # A missing fragment is an owner finding. Only existing fragments have
       # an identity against which a vector can be checked.
       def each_fragment
-        Owners.new(organisation: @organisation, findings:, only: @only && owners_of(ids('Fragment'))).each do |owner, assignment, status, reason|
+        Owners.new(organisation: @organisation, findings:, cuts: @cuts, only: @only && owners_of(ids('Fragment'))).each do |owner, assignment, status, reason|
           counts = owners.fetch(owner.class.name)
           (counts[status] ||= Hash.new(0))[reason] += 1
           owner.fragments.sort_by(&:id).each do |part|
