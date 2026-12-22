@@ -96,6 +96,37 @@ RSpec.describe Tickets::OpenWork, :ci_guard do
     end
   end
 
+  describe '#counts_by_project' do
+    it 'groups each ticket by its own project’s statuses and agrees with #open' do
+      [['Open'], ['Closed'], ['Later'], [nil]].each { |(status)| ticket(project_x, status) }
+      ticket(project_y, 'Closed') # in progress in project Y
+      ticket(project_y, 'Done')
+      ticket(project_without_status, 'Closed')
+
+      counts = work.counts_by_project
+      expect(counts).to eq(
+        [project_x.id, 'open'] => 2, [project_x.id, 'done'] => 1, [project_x.id, 'parked'] => 1,
+        [project_y.id, 'open'] => 1, [project_y.id, 'done'] => 1,
+        [project_without_status.id, 'open'] => 1
+      )
+      open = counts.filter_map { |(id, state), count| [id, count] if state == 'open' }.to_h
+      expect(open).to eq(work.open.group(:project_id).count)
+    end
+
+    it 'narrows a handed project set by the ticket rights all the same' do
+      ticket(hidden_project, 'Open')
+      ticket(project_x, 'Open')
+
+      expect(work(project_ids: [project_x.id, hidden_project.id]).counts_by_project).to eq([project_x.id, 'open'] => 1)
+    end
+
+    it 'counts nothing for an empty project set, never the whole organisation' do
+      ticket(project_x, 'Open')
+
+      expect(work(project_ids: []).counts_by_project).to eq({})
+    end
+  end
+
   describe '#assigned' do
     it 'keeps the open tickets assigned to the person' do
       mine = ticket(project_y, 'Closed')
