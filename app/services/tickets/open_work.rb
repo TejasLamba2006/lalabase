@@ -17,9 +17,10 @@
 # the set it resolved for its unread count (Notification.source_projects_for), so it costs no
 # second resolution. An empty set reads nothing, never the whole organisation.
 #
-# Both readers are relations without order or limit: each caller layers its own on top.
+# open and assigned are relations without order or limit: each caller layers its own on top.
+# counts_by_project returns numbers per project and group (open, parked, done).
 #
-# Entry point: open, assigned, inactive_status_options
+# Entry point: open, assigned, counts_by_project, inactive_status_options
 module Tickets
   class OpenWork
     INACTIVE_SYSTEM_FUNCTIONS = (TicketAttributeDefinition::CLOSED_SYSTEM_FUNCTIONS +
