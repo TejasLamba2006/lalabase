@@ -7,18 +7,20 @@ RSpec.describe Embeddings::Lifecycle, :ci_guard, :real_transactions, :chat_wire 
   include_context 'generation lifecycle'
 
   # Hold the first command inside its transaction. Even before the first
-  # generation exists, the second command must wait on the organisation.
-  def race(first:, second:)
+  # generation exists, the second command must wait: for the organisation
+  # behind an ordinary command, for the tenant lock in front of the
+  # organisation behind a handover.
+  def race(first:, second:, handover: false)
     held = Queue.new
     release = Queue.new
-    hold(authority, :authorize!, :first, held, release)
+    handover ? hold(described_class::Barrier, :exclude, :first, held, release) : hold(authority, :authorize!, :first, held, release)
 
     leader, leader_pid = in_thread(:first, &first)
     Timeout.timeout(10) { held.pop }
     contender, contender_pid = in_thread(:second, answering: described_class::Refused, &second)
     expect(contender_pid).not_to eq(leader_pid)
     # pg_stat_activity truncates this long column list before the FROM clause.
-    expect(waiting_statement(contender_pid)).to start_with('SELECT "organisations".')
+    expect(waiting_statement(contender_pid)).to start_with(handover ? 'SELECT pg_advisory_xact_lock' : 'SELECT "organisations".')
 
     release << true
     committed, refused = values_of(leader, contender)
@@ -56,7 +58,7 @@ RSpec.describe Embeddings::Lifecycle, :ci_guard, :real_transactions, :chat_wire 
     first = preview(kind: 'initial')
     second = preview(kind: 'initial', package_id: publish('other').id)
     order = ready(start(lifecycle.approve(offer: first, actor: admin)))
-    race(first: -> { complete(order) }, second: -> { lifecycle.approve(offer: second, actor: admin) })
+    race(first: -> { complete(order) }, second: -> { lifecycle.approve(offer: second, actor: admin) }, handover: true)
 
     decision = lifecycle.resolve
     expect(decision.activation_id).to eq(order.id)
@@ -68,7 +70,7 @@ RSpec.describe Embeddings::Lifecycle, :ci_guard, :real_transactions, :chat_wire 
     previous = activate
     offer = preview(kind: 'selection', package_id: publish('other').id)
     order = ready(start(lifecycle.approve(offer:, actor: admin)))
-    race(first: -> { complete(order) }, second: -> { complete(order) })
+    race(first: -> { complete(order) }, second: -> { complete(order) }, handover: true)
 
     decision = lifecycle.resolve
     expect(decision.activation_id).to eq(order.id)

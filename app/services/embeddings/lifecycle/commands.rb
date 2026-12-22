@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 # Check live permissions, approval terms and the expected state before each write.
-# Entry point: preview, approve, execute
+# Entry point: preview, approve, execute, rehearse
 module Embeddings
   class Lifecycle
     class Commands
@@ -9,6 +9,7 @@ module Embeddings
       STATES = { start: %w[approved], resume: %w[paused ready], pause: %w[building], reserve: %w[building],
                  ready: %w[building], complete: %w[ready], abort: %w[approved building paused ready],
                  settle: %w[building paused aborted] }.freeze
+      FINAL = %i[ready complete].freeze
 
       def initialize(store:)
         @store = store
@@ -50,21 +51,13 @@ module Embeddings
         @store.create_order(offer)
       end
 
+      # Everything a final step asks, without its effect.
+      def rehearse(action, actor:, order:)
+        verify!(permitted_row(action, actor:, order:), order, action)
+      end
+
       def execute(action, actor:, order:, reason: nil, units: nil, batch_id: nil)
-        raise Refused, :stale unless order.is_a?(Order) && order.organisation_id == @org.id
-
-        row = action == :settle ? @store.history.lock.find_by(id: order.id) : @store.pending
-        raise Refused, :stale unless row && STATES.fetch(action, []).include?(row.state)
-
-        current = row.receipt
-        raise Refused, :stale unless order == current || cancelled_reservation?(action, current, order)
-
-        role, id = principal(actor)
-        raise Refused, :unauthorized unless role == 'operator' || [role, id] == [row.approver_kind, row.approved_by_id]
-
-        authorize_command!(row, action, Command.new(current, role, id, reason, units, batch_id))
-        raise Refused, :unsettled if row.inflight_batch && %i[ready complete start resume reserve].include?(action)
-
+        row = permitted_row(action, actor:, order:, reason:, units:, batch_id:)
         case action
         when :start, :resume
           raise Refused, :budget if row.reserved_units.positive? && row.reserved_units == row.limit_units
@@ -80,15 +73,9 @@ module Embeddings
           raise Refused, :wrong_batch unless batch_id && row.inflight_batch&.fetch('id') == batch_id
 
           row.update!(inflight_batch: nil)
-        when :ready, :complete
-          expected = @authority.inventory(order, action:)
-          Completeness.new(org: @org, order:, target: @store.generation(row)).verify!(expected, action:)
-          if action == :ready
-            row.update!(state: 'ready')
-          else
-            @store.active&.update!(superseded_by_id: row.id)
-            row.update!(state: 'completed', finished_at: Time.current)
-          end
+        when *FINAL
+          verify!(row, order, action)
+          action == :ready ? row.update!(state: 'ready') : hand_over!(row)
         end
         row.receipt
       end
@@ -124,6 +111,36 @@ module Embeddings
       end
 
       private
+
+      def permitted_row(action, actor:, order:, reason: nil, units: nil, batch_id: nil)
+        raise Refused, :stale unless order.is_a?(Order) && order.organisation_id == @org.id
+
+        row = action == :settle ? @store.settleable(order.id) : @store.pending
+        raise Refused, :stale unless row && STATES.fetch(action, []).include?(row.state)
+
+        current = row.receipt
+        raise Refused, :stale unless order == current || cancelled_reservation?(action, current, order)
+
+        role, id = principal(actor)
+        raise Refused, :unauthorized unless role == 'operator' || [role, id] == [row.approver_kind, row.approved_by_id]
+
+        authorize_command!(row, action, Command.new(current, role, id, reason, units, batch_id))
+        raise Refused, :unsettled if row.inflight_batch && %i[ready complete start resume reserve].include?(action)
+
+        row
+      end
+
+      def verify!(row, order, action)
+        expected = @authority.inventory(order, action:)
+        Completeness.new(org: @org, order:, target: @store.generation(row)).verify!(expected, action:)
+      end
+
+      # The predecessor first: it frees the one place of the current
+      # activation, and the check at the commit asks for the successor.
+      def hand_over!(row)
+        @store.active&.update!(superseded_by_id: row.id)
+        row.update!(state: 'completed', finished_at: Time.current)
+      end
 
       # An independent cancellation may have committed without the sender
       # receiving its receipt. Only reconcile the very same outstanding batch.

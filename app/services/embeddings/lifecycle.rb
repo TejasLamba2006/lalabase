@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 # Decide which generation may serve and serialize explicit changes for one tenant.
-# Entry point: resolve, preview, approve, execute, embed, current?
+# Entry point: resolve, preview, approve, execute, embed, current?, read, commit
 module Embeddings
   # Internal only. Reads use a fresh snapshot. Each command owns its commit,
   # including the deferred predecessor check. Never wrap transport in either.
@@ -15,9 +15,11 @@ module Embeddings
     Command = Data.define(:order, :actor_kind, :actor_id, :reason, :units, :batch_id)
     Offer = Data.define(:id, :subject, :tier_key, :selection, :history_size, :price, :seal)
     Route = Data.define(:organisation_id, :role, :activation_id, :generation_id, :target, :package_id,
-                        :order_id, :attempt, :state, :history_size, :reason)
+                        :order_id, :attempt, :state, :history_size, :batch_id, :reason)
     Decision = Data.define(:activation_id, :active, :proposal, :proposal_error, :recipient_change, :order,
                            :approved, :reader, :writer, :build, :action, :gap)
+    ROLES = %i[reader writer build].freeze
+    TRANSFERS = %i[writer build].freeze
     Order = Data.define(:organisation_id, :id, :from_activation_id, :target_generation_id, :state, :attempt,
                         :reserved_units, :limit_units, :inflight_batch, :reason)
 
@@ -34,19 +36,61 @@ module Embeddings
     end
 
     def preview(**options)
-      snapshot { |store| Commands.new(store:).preview(**options) }
+      snapshot(**options.slice(:package_id, :tier_key)) { |store| Commands.new(store:).preview(**options) }
     end
 
     def approve(offer:, actor:)
-      snapshot(write: true) { |store| Commands.new(store:).approve(offer:, actor:) }
+      raise Refused, :invalid_offer unless offer.is_a?(Offer) && offer.subject.is_a?(Subject)
+
+      snapshot(write: :shared, package_id: offer.subject.package_id, tier_key: offer.tier_key) do |store|
+        Commands.new(store:).approve(offer:, actor:)
+      end
     end
 
+    # The two final steps compare the whole stock twice: once beforehand, so
+    # that a visible gap never holds up a change, and once alone, right in
+    # front of the transition that relies on it.
     def execute(action, actor:, order:, **options)
-      snapshot(write: true) { |store| Commands.new(store:).execute(action, actor:, order:, **options) }
+      final = Commands::FINAL.include?(action)
+      snapshot { |store| Commands.new(store:).rehearse(action, actor:, order:) } if final
+      snapshot(write: final ? :exclusive : :shared) { |store| Commands.new(store:).execute(action, actor:, order:, **options) }
     end
 
     def resolve
       snapshot { |store| Resolution.new(store:).decision }
+    end
+
+    # The one way to send while a reservation is outstanding. The ordinary
+    # routes stay closed until that very batch is settled.
+    def reserved_route(order)
+      snapshot do |store|
+        raise Refused, :stale unless order.is_a?(Order) && store.pending&.receipt == order && order.inflight_batch
+
+        route = Resolution.new(store:).route(:build, batch: order.inflight_batch.fetch('id'))
+        raise Refused, route.reason if route.reason
+
+        route
+      end
+    end
+
+    # One consistent look for a route that is still the current one. No
+    # transfer is involved, so no permission to send is asked.
+    def read(route)
+      snapshot do |store|
+        confirm!(store, route)
+        yield store
+      end
+    end
+
+    # Store what an answer brought. The checks in front of the request cannot
+    # speak for the moment of the commit, so the route is resolved again here,
+    # alone with the sources of the organisation.
+    def commit(route)
+      snapshot(write: :exclusive) do |store|
+        raise Refused, :stale unless TRANSFERS.include?(confirm!(store, route).role)
+
+        yield store
+      end
     end
 
     Result = Data.define(:route, :vectors, :total_tokens)
@@ -59,11 +103,8 @@ module Embeddings
     # Used only by the factory, before building the client and again inside
     # the adapter guard. The block must finish before the HTTP request.
     def with_transport_access(route)
-      raise Refused, :stale unless route.is_a?(Route) && !route.reason && %i[reader writer build].include?(route.role)
-
       snapshot do |store|
-        live = Resolution.new(store:).decision.public_send(route.role)
-        raise Refused, :stale unless route == live
+        live = confirm!(store, route)
         raise Refused, :unsupported_adapter unless live.target.provider == AiCredential::PROVIDER_OPENAI_COMPATIBLE
 
         package = store.package(live.package_id)
@@ -88,15 +129,32 @@ module Embeddings
 
     private
 
-    def snapshot(write: false)
+    def confirm!(store, route)
+      raise Refused, :stale unless route.is_a?(Route) && !route.reason && ROLES.include?(route.role)
+
+      live = Resolution.new(store:).route(route.role, batch: route.batch_id)
+      raise Refused, :stale unless route == live
+
+      live
+    end
+
+    # write: nil, :shared (an ordinary command) or :exclusive (a step that
+    # relies on the sources standing still).
+    def snapshot(write: nil, **selection)
       raise Refused, :transaction_open if ApplicationRecord.connection.transaction_open?
 
       Rails.logger.silence do
         ApplicationRecord.uncached do
           ApplicationRecord.transaction(isolation: write ? :read_committed : :repeatable_read) do
-            ApplicationRecord.connection.execute('SET TRANSACTION READ ONLY') unless write
-            org = Organisation.lock(write).find_by(id: @organisation_id) || raise(Refused, :invalid_organisation)
-            ActsAsTenant.with_tenant(org) { yield Store.new(org:, authority: @authority, write:) }
+            case write
+            when nil then ApplicationRecord.connection.execute('SET TRANSACTION READ ONLY')
+            when :shared then Barrier.share(@organisation_id)
+            when :exclusive then Barrier.exclude(@organisation_id)
+            end
+            # Rows that point at the organisation may still be added: the
+            # sources are the business of the lock above.
+            org = Organisation.lock(write ? 'FOR NO KEY UPDATE' : false).find_by(id: @organisation_id) || raise(Refused, :invalid_organisation)
+            ActsAsTenant.with_tenant(org) { yield Store.new(org:, authority: @authority, write: !write.nil?, **selection) }
           end
         end
       end

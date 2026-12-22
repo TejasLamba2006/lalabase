@@ -4,7 +4,13 @@
 # Entry point: target, generation, create_order
 module Embeddings
   class Lifecycle
+    # A write locks in one order: the tenant lock and the organisation (taken
+    # by the caller), packages, tiers and accesses by id, the orders, people.
+    # Rows shared by several tenants are only shared, so that one tenant's
+    # long comparison holds back an edit of its access and nobody else.
     class Store
+      RUNNING = %w[approved building paused ready].freeze
+      SHARED = 'FOR SHARE'
       class Generation < ApplicationRecord
         self.table_name = 'embedding_generations'
         acts_as_tenant :organisation
@@ -26,17 +32,16 @@ module Embeddings
       private_constant :Generation, :Transition
       attr_reader :org, :authority, :active, :pending, :history
 
-      def initialize(org:, authority:, write:)
+      def initialize(org:, authority:, write:, package_id: nil, tier_key: nil)
         @org = org
         @authority = authority
         @write = write
         @history = Transition.where(organisation_id: org.id)
-        @active = history.lock(write).find_by(state: 'completed', superseded_by_id: nil)
-        @pending = history.lock(write).find_by(state: %w[approved building paused ready])
+        load_access(package_id, tier_key)
+        load_orders(lock: true) if write
         raise Refused, :conflict if !active && history.exists?(state: 'completed')
         raise Refused, :conflict if pending && pending.from_activation_id != active&.id
 
-        @packages = {}
         @targets = {}
         @generations = {}
         @authorized = {}
@@ -55,18 +60,14 @@ module Embeddings
 
       def package(id)
         return if id.nil?
-        raise Refused, :unavailable_package unless Lifecycle.uuid?(id)
 
-        @packages[id] ||= begin
-          selected = AiPackage.lock(@write).find_by(id:) || raise(Refused, :unavailable_package)
-          # Withdrawal from the catalogue prevents new choices. Existing
-          # grants still require the exact, live, enabled access.
-          raise Refused, :unavailable_package unless selected.curated?
+        # Withdrawal from the catalogue prevents new choices. Existing
+        # grants still require the exact, live, enabled access.
+        @packages[id].tap { |selected| raise Refused, :unavailable_package unless selected&.curated? }
+      end
 
-          credential = AiCredential.lock(@write).find_by(id: selected.embedding_credential_id)
-          selected.association(:embedding_credential).target = credential
-          selected
-        end
+      def selected_package_id
+        org.ai_package_id unless @packages[org.ai_package_id]&.kind == 'custom'
       end
 
       def target(package_id, retained: nil)
@@ -82,6 +83,12 @@ module Embeddings
 
         credential = package(package_id)&.embedding_credential
         raise Refused, :invalid_model unless credential && !AiPackage.unavailable_vertex_region(credential:, model: target.model)
+      end
+
+      # A cancelled order is no longer the pending one, and may still owe the
+      # outcome of its last transfer.
+      def settleable(id)
+        history.lock(@write).find_by(id:)
       end
 
       def restored_activation(id)
@@ -113,11 +120,11 @@ module Embeddings
       end
 
       def authorized?(kind, id)
-        return Beuser.lock(@write).find_by(id:)&.active_admin? if kind == 'operator'
+        return kept(Beuser).find_by(id:)&.active_admin? if kind == 'operator'
 
-        user = User.lock(@write).find_by(id:, active: true, deleted_at: nil)
-        membership = Membership.lock(@write).active.find_by(organisation_id: org.id, user_id: id)
-        role = Role.lock(@write).find_by(organisation_id: org.id, id: membership.role_id) if membership
+        user = kept(User).find_by(id:, active: true, deleted_at: nil)
+        membership = kept(Membership).active.find_by(organisation_id: org.id, user_id: id)
+        role = kept(Role).find_by(organisation_id: org.id, id: membership.role_id) if membership
         user&.active_for_authentication? && role && AiSettingsPolicy.new(user, org).update?
       end
 
@@ -131,11 +138,7 @@ module Embeddings
         raise Refused, :unavailable_package if package_id && !package(package_id).published?
         raise Refused, :invalid_tier unless package_id && AiPackageTier::KEYS.include?(key)
 
-        tier = AiPackageTier.lock(@write).find_by(ai_package_id: package_id, key:)
-        raise Refused, :invalid_tier unless tier
-
-        tier.association(:chat_credential).target = AiCredential.lock(@write).find_by(id: tier.chat_credential_id)
-        raise Refused, :invalid_tier if tier.chat_failure
+        raise Refused, :invalid_tier unless @tier && [@tier.ai_package_id, @tier.key] == [package_id, key] && !@tier.chat_failure
       end
 
       def create_order(offer)
@@ -149,6 +152,34 @@ module Embeddings
 
       def history_size
         @history_size ||= history.count
+      end
+
+      private
+
+      # The orders name the packages to lock before they are locked themselves.
+      # Under the lock on the organisation nobody else can add or finish one.
+      def load_access(package_id, tier_key)
+        load_orders(lock: false)
+        named = [org.ai_package_id, package_id, *[active, pending].compact.map { |row| row.approval['package_id'] }]
+        @packages = by_id(AiPackage, named)
+        @tier = kept(AiPackageTier).find_by(ai_package_id: package_id, key: tier_key) if @packages.key?(package_id) && tier_key.is_a?(String)
+        accesses = by_id(AiCredential, [*@packages.values.map(&:embedding_credential_id), @tier&.chat_credential_id])
+        @packages.each_value { |row| row.association(:embedding_credential).target = accesses[row.embedding_credential_id] }
+        @tier&.association(:chat_credential)&.target = accesses[@tier.chat_credential_id]
+      end
+
+      def load_orders(lock:)
+        @active = history.lock(lock).find_by(state: 'completed', superseded_by_id: nil)
+        @pending = history.lock(lock).find_by(state: RUNNING)
+      end
+
+      def by_id(model, ids)
+        ids = ids.uniq.select { |id| Lifecycle.uuid?(id) }
+        ids.any? ? kept(model).where(id: ids).order(:id).index_by(&:id) : {}
+      end
+
+      def kept(model)
+        model.lock(@write && SHARED)
       end
     end
   end
