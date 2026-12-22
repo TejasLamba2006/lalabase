@@ -48,12 +48,9 @@ module Embeddings
         ids = Hash.new { |hash, type| hash[type] = [] }
         @lifecycle.read(@route) do |store|
           @approver = store.approver
-          vectors = Vector.of(organisation_id: @organisation_id, generation_id: @route.generation_id)
-          Preflight::Sources.new(organisation: store.org, target: @route.target).each_batch do |batch|
-            batch.select { |input| input.status == :ready }.group_by(&:type).each do |type, inputs|
-              kept = vectors.where(embeddable_type: type, embeddable_id: inputs.map(&:id)).pluck(:embeddable_id, :source_hash).to_h
-              ids[type].concat(inputs.reject { |input| kept[input.id] == input.source_hash }.map(&:id))
-            end
+          Census.new(org: store.org, target: @route.target, generation_ids: [@route.generation_id]).each_group do |type, inputs, kept|
+            hashes = kept.fetch(@route.generation_id)
+            ids[type].concat(inputs.select { |input| input.status == :ready && hashes[input.id] != input.source_hash }.map(&:id))
           end
         end
         ids.transform_values(&:sort)
