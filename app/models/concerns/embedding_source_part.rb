@@ -13,6 +13,19 @@ module EmbeddingSourcePart
     before_destroy :revise_embedding_source, prepend: true
   end
 
+  # The columns that say which text or file belongs to which record.
+  CONTENT = %w[body blob_id record_type record_id].freeze
+
+  def update_columns(attributes)
+    session = Embeddings::SourceChanges.current
+    return super unless session && persisted? && CONTENT.intersect?(attributes.keys.map(&:to_s))
+
+    self.class.transaction do
+      revise_embedding_source
+      super
+    end
+  end
+
   def delete
     session = Embeddings::SourceChanges.current
     return super unless session && persisted?

@@ -145,6 +145,41 @@ RSpec.describe Embeddings::SourceChanges, :chat_wire, :ci_guard do
     end
   end
 
+  # No actor opens these transactions: the row of the source is locked in them
+  # before anything is written.
+  describe 'a row that is locked before it is written', type: :request do
+    let(:token) { create(:personal_access_token, user: admin, organisations: [org], read_only: false) }
+
+    # What the block locks, in order: the organisation first, then the row.
+    def first_locks(&)
+      locks = capture_sql { taking_part(&) }.filter_map do |statement|
+        next :organisation if statement.include?('pg_advisory_xact_lock_shared')
+
+        statement[/FROM "(\w+)".*FOR UPDATE/m, 1]&.to_sym
+      end
+      locks.first(2)
+    end
+
+    it 'waits for the organisation first, at a meeting' do
+      meeting
+      expect(first_locks { Meeting.transaction { meeting.lock_in_project!(project.id) } }).to eq(%i[organisation meetings])
+    end
+
+    it 'waits for the organisation first, at the title of a ticket' do
+      change = Tickets::Change.parse({ title: 'By the rule' }, actor: admin)
+      ticket
+      expect(first_locks { expect(change.write(ticket:, project:)).to be_written }).to eq(%i[organisation tickets])
+    end
+
+    it 'waits for the organisation first, at a ticket over a token' do
+      headers = { 'Authorization' => "Bearer #{token.token}" }
+      ticket
+      locks = first_locks { patch "/api/v1/tickets/#{ticket.id}", params: { ticket: { assignee_ids: [] } }, headers:, as: :json }
+      expect(response).to have_http_status(:ok)
+      expect(locks).to eq(%i[organisation tickets])
+    end
+  end
+
   describe 'through the documentation' do
     it 'withdraws the pages a sync no longer finds' do
       kept = indexed(create(:documentation_page, documentation_set: set))
@@ -219,9 +254,17 @@ RSpec.describe Embeddings::SourceChanges, :chat_wire, :ci_guard do
       end
     end
 
+    # As the maintenance of the references inside a text writes it.
+    it 'answers a formatted text that is written straight into its column' do
+      part = indexed(note)
+      expect_gone(part, standard: 1) { note.content.update_column(:body, '<div>Other words</div>') }
+      expect(looked_at).to eq([[org.id, 'Note', [note.id]]])
+    end
+
     it 'leaves everything alone when a column says nothing about the input' do
       part = indexed(note)
       taking_part do
+        note.content.update_columns(updated_at: 1.day.ago)
         Note.where(id: note.id).update_all(updated_at: 1.day.ago)
         note.reload.update_columns(embeddings_creation_flag: true)
         note.touch

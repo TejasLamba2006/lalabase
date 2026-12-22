@@ -935,13 +935,21 @@ Directory overview (selection):
     statements included) take the tenant lock in front of every row lock, withdraw the vectors
     of all generations in the transaction of the change and tell the participant once after
     the outermost commit. Without a participant they do nothing. `source_changes/tree.rb` says
-    what hangs on what. ⚠️ Not covered: raw SQL (`Demo::Reset`, `Documents::NumberVersions`).
+    what hangs on what. A transaction of its own that locks the row of a source before it
+    changes it calls `SourceChanges.join` first (actors do). ⚠️ Not covered: raw SQL
+    (`Demo::Reset`, `Documents::NumberVersions`) and bulk statements on the tables of Action
+    Text and Active Storage, which are answered for one row at a time.
     ⚠️ The final comparison relies on EVERY writing process taking part.
   * **Writing**: `Writer` (a change), `Build` (an order, one reservation per request), both
     through `Shipment`, which judges an input when it is read, in front of the request and at the
     commit. No transaction and no tenant lock during HTTP. `Claims` are session advisory locks,
     so they need a pooler that keeps the session. What came of a request without an answer
-    is unknown: it is never repeated by itself. It leaves a gap, or a reservation to settle.
+    is unknown: it is never repeated by itself. It leaves a gap, or a reservation to settle. A
+    symbol with a gap is asked for again by the next run that has read its repository.
+  * ⚠️ **Time under the exclusive lock**: every change of the organisation waits for the second
+    look of `ready` and `complete`, which grows with the stock (about a second for 10,000
+    fragments), and for each commit of a build. Both cut only texts that are new to them
+    (`Preflight::Cuts`), and a build sends the parts of one text together.
   * **Queue**: `WorkJob` carries a `Message` (version, organisation, role, activation, generation,
     order and attempt, ids and checksums, no text). It does the work for that place or not at
     all. It trusts nobody: trusted code names a subclass with `#authority`. A job of the

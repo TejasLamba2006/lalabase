@@ -248,6 +248,7 @@ module Tickets
       result = nil
       Current.set(user: @actor) do
         ActiveRecord::Base.transaction do
+          Embeddings::SourceChanges.join(project.organisation_id)
           next unless project.tickets.lock.exists?(id: ticket.id)
 
           result = Actors::SaveTicket.call(project: project, params: { title: @title }, id: ticket.id,
