@@ -56,7 +56,9 @@ module Embeddings
         'Fragment' => Node.new(content: %w[fragmentable_type fragmentable_id version_token plain_text_content])
       }.freeze
 
-      INPUTS = OrganisationReindexer::TARGETS.pluck(:model).freeze
+      # The column whose text a vector is made of, per kind that has one.
+      TEXTS = OrganisationReindexer::TARGETS.to_h { |target| [target.fetch(:model), target.fetch(:text)] }.freeze
+      INPUTS = TEXTS.keys.freeze
       OWNERS = ContentTypes.entries.map(&:model_name).freeze
       TYPES = NODES.keys.index_by { |name| name.constantize.table_name }.freeze
 

@@ -12,15 +12,6 @@ RSpec.describe Embeddings::Lifecycle::Build, :aggregate_failures, :chat_wire, :c
   let(:order) { start(approved) }
   let(:target) { approved.target_generation_id }
 
-  def build_up(with = order)
-    next_operation
-    Embeddings::Lifecycle::Build.call(organisation_id: org.id, authority:, place: described_class::Place.for(with))
-  end
-
-  def refused(reason, &block)
-    expect(&block).to raise_error(Embeddings::Lifecycle::Refused) { |error| expect(error.reason).to eq(reason) }
-  end
-
   def capabilities(texts)
     now = Time.current
     rows = texts.map { |text| { organisation_id: org.id, project_id: project.id, name: text, description: text, created_at: now, updated_at: now } }
@@ -305,17 +296,6 @@ RSpec.describe Embeddings::Lifecycle::Build, :aggregate_failures, :chat_wire, :c
 
   describe 'a source that changes on the way' do
     let!(:ids) { capabilities(%w[one two]) }
-
-    def before_sending(&change)
-      pending_change = change
-      allow(Lalabase::Llm::Factory).to receive(:generation_client).and_wrap_original do |method, *args, &check|
-        once = pending_change
-        pending_change = nil
-        once&.call
-        next_operation
-        method.call(*args, &check)
-      end
-    end
 
     it 'sends the text as it stands, and gives the unused reservation back by a command' do
       order

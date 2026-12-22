@@ -153,4 +153,24 @@ RSpec.shared_context 'generation data' do
   def access_changed(&)
     refused_as(Lalabase::Llm::Factory::MissingCredentialError, :access_changed, &)
   end
+
+  def refused(reason, kind = Embeddings::Lifecycle::Refused, &) = refused_as(kind, reason, &)
+
+  # One run of the build of an order, by default the one the example started.
+  def build_up(with = order)
+    next_operation
+    Embeddings::Lifecycle::Build.call(organisation_id: org.id, authority:, place: Embeddings::Lifecycle::Place.for(with))
+  end
+
+  # Runs once, right after the inputs were read and before anything is sent.
+  def before_sending(&change)
+    pending = change
+    allow(Lalabase::Llm::Factory).to receive(:generation_client).and_wrap_original do |method, *args, &check|
+      once = pending
+      pending = nil
+      once&.call
+      next_operation
+      method.call(*args, &check)
+    end
+  end
 end

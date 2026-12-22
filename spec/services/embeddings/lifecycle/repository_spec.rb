@@ -343,18 +343,13 @@ RSpec.describe ProjectIndexerJob, :aggregate_failures, :chat_wire, :ci_guard, :r
       next_operation
     end
 
-    def build
-      next_operation
-      Embeddings::Lifecycle::Build.call(organisation_id: org.id, authority:, place: Embeddings::Lifecycle::Place.for(@order))
-    end
-
     it 'leaves everything that is missing there to the build' do
       sent = endpoint
       push('b' * 40)
       next_operation
       reindex('c' * 40)
       expect([sent, queued, state]).to eq([[], [], ['ready', 'c' * 40]])
-      build
+      build_up(@order)
       expect(sent.flatten).to match_array([*texts, *signatures])
     end
 
@@ -365,7 +360,7 @@ RSpec.describe ProjectIndexerJob, :aggregate_failures, :chat_wire, :ci_guard, :r
       changed = CodeSymbol.where(name: 'find_all').pluck(:signature)
       expect(sent).to eq([changed])
       expect(filed(target, type: 'CodeSymbol')).to eq(changed.map { |text| hash_of(text) })
-      build
+      build_up(@order)
       expect(sent.flatten.tally).to eq([*texts, *signatures].index_with(1))
     end
 
@@ -386,19 +381,19 @@ RSpec.describe ProjectIndexerJob, :aggregate_failures, :chat_wire, :ci_guard, :r
     it 'stops the handover for symbols that were being read when the build came by, until it is run again' do
       sent = endpoint
       ProjectIndex.where(project_repository_id: repo.id).update_all(status: 'indexing')
-      build
+      build_up(@order)
       expect(sent.flatten).to match_array(texts)
       sent.clear
       index_all
       expect([sent, state.first]).to eq([[], 'ready'])
       expect_refusal(:incomplete) { ready(@order) }
-      build
+      build_up(@order)
       expect(sent.flatten).to match_array(signatures)
       expect(complete(ready(@order))).to be_present
     end
 
     it 'asks for what is left once the other generation serves' do
-      complete(ready(build))
+      complete(ready(build_up(@order)))
       found = CodeSymbol.where(name: 'find')
       Embeddings::Lifecycle::Vector.where(organisation_id: org.id, generation_id: target, embeddable_id: found.ids).delete_all
       sent = endpoint

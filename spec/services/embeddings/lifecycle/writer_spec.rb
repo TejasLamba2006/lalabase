@@ -14,26 +14,10 @@ RSpec.describe Embeddings::Lifecycle::Writer, :aggregate_failures, :chat_wire, :
     Embeddings::Lifecycle::Writer.call(organisation_id: org.id, authority:, type:, ids: records.map(&:id), **)
   end
 
-  def refused(reason, kind = Embeddings::Lifecycle::Refused, &block)
-    expect(&block).to raise_error(kind) { |error| expect(error.reason).to eq(reason) }
-  end
-
   def rewrite(fragment, text)
     ActiveRecord::Base.transaction do
       Ticket.where(id: fragment.fragmentable_id).update_all(title: text)
       Fragment.where(id: fragment.id).update_all(plain_text_content: text)
-    end
-  end
-
-  # Runs once, right after the inputs were read and before anything is sent.
-  def before_sending(&change)
-    pending = change
-    allow(Lalabase::Llm::Factory).to receive(:generation_client).and_wrap_original do |method, *args, &check|
-      once = pending
-      pending = nil
-      once&.call
-      next_operation
-      method.call(*args, &check)
     end
   end
 

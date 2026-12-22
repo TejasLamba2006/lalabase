@@ -23,10 +23,6 @@ RSpec.describe Embeddings::Lifecycle::Retention, :aggregate_failures, :chat_wire
 
   def switch(model) = complete(ready(begin_with(model)))
 
-  def refused(reason, &)
-    expect(&).to raise_error(Embeddings::Lifecycle::Refused) { |error| expect(error.reason).to eq(reason) }
-  end
-
   # Generation id => rows, over all organisations.
   def held = db.select_rows('SELECT generation_id, COUNT(*) FROM embedding_vectors GROUP BY 1').to_h
 

@@ -65,8 +65,8 @@ module Embeddings
       # What is gone meanwhile needs no message.
       def texts(type, ids)
         rows = type.constantize.where(organisation_id: @organisation_id, id: ids).order(:id)
-        source = OrganisationReindexer::TARGETS.find { |target| target.fetch(:model) == type }
-        return rows.pluck(:id, source.fetch(:text)) if source
+        text = SourceChanges::Tree::TEXTS[type]
+        return rows.pluck(:id, text) if text
 
         rows = rows.preload(:rich_text_content) if type == 'Ticket'
         with_work(type, rows.map { |row| [row.id, row.plain_text_version] })

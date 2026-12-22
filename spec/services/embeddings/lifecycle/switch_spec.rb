@@ -59,11 +59,6 @@ RSpec.describe 'The way from one generation to the next', :aggregate_failures, :
     [answering, holders(text), shown]
   end
 
-  def build(order)
-    next_operation
-    Embeddings::Lifecycle::Build.call(organisation_id: org.id, authority:, place: Embeddings::Lifecycle::Place.for(order))
-  end
-
   def choose(package)
     next_operation
     org.update!(ai_package: package)
@@ -74,7 +69,7 @@ RSpec.describe 'The way from one generation to the next', :aggregate_failures, :
 
     first = start(approve)
     expect(stop).to eq([[], ['first'], [nil, 'first', 'first', :ready, { reader: :local }]])
-    first = complete(ready(build(first)))
+    first = complete(ready(build_up(first)))
     expect(stop).to eq([['first'], ['first'], ['first', nil, 'first', :none, { build: :not_started }]])
 
     choose(second)
@@ -92,13 +87,13 @@ RSpec.describe 'The way from one generation to the next', :aggregate_failures, :
     resumed = step(:resume, paused)
     expect(stop).to eq([['first'], ['second'], ['first', 'second', 'second', :ready, {}]])
 
-    prepared = ready(build(resumed))
+    prepared = ready(build_up(resumed))
     expect(saved_texts.map { |text| holders(text) }).to all(include('second'))
     expect(stop).to eq([['first'], ['second'], ['first', 'second', 'second', :complete, {}]])
     unseen = note_text('Nobody passed this on')
     expect_refusal(:incomplete) { complete(prepared) }
     expect(shown).to eq(['first', 'second', 'second', :complete, {}])
-    completed = complete(ready(build(step(:resume, prepared))))
+    completed = complete(ready(build_up(step(:resume, prepared))))
     expect(filed(completed.target_generation_id)).to include(hash_of(unseen.plain_text_content))
     unseen.destroy!
     expect(stop).to eq([['second'], ['second'], ['second', nil, 'second', :none, { build: :not_started }]])
@@ -113,7 +108,7 @@ RSpec.describe 'The way from one generation to the next', :aggregate_failures, :
   it 'goes back by a new activation of the former generation, and builds only what that one lacks' do
     first = activate
     stop
-    completed = complete(ready(build(start(approve(kind: 'selection', package_id: second.id)))))
+    completed = complete(ready(build_up(start(approve(kind: 'selection', package_id: second.id)))))
     choose(second)
     expect(stop).to eq([['second'], ['second'], ['second', nil, 'second', :none, { build: :not_started }]])
     known, missed = saved_texts
@@ -127,7 +122,7 @@ RSpec.describe 'The way from one generation to the next', :aggregate_failures, :
 
     sent.clear
     delta = start(approve(**returning(first, scope: 'delta')))
-    restored = complete(ready(build(delta)))
+    restored = complete(ready(build_up(delta)))
     expect(sent.map(&:first).uniq).to eq(['first'])
     expect(sent.flat_map { |_model, *texts| texts }).to match_array(saved_texts - [known])
     expect(holders(missed)).to eq(%w[first second])

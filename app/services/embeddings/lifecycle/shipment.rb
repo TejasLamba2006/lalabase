@@ -21,7 +21,7 @@ module Embeddings
       # cuts: what earlier shipments of the same pass know of the texts. The look
       # at the commit, with every change waiting, cuts none that stood still.
       def initialize(lifecycle:, type:, ids:, hashes: nil, cuts: Preflight::Cuts.new)
-        raise Refused, :invalid_input unless Preflight::Coverage::TYPES.include?(type) && ids.size <= OrganisationReindexer::BATCH_SIZE
+        raise Refused, :invalid_input unless SourceChanges::Tree::INPUTS.include?(type) && ids.size <= OrganisationReindexer::BATCH_SIZE
 
         @lifecycle = lifecycle
         @type = type
@@ -102,8 +102,7 @@ module Embeddings
 
       # Read in the same snapshot as the verdict, which carries no text.
       def texts(org)
-        source = OrganisationReindexer::TARGETS.find { |target| target.fetch(:model) == @type }
-        found = @type.constantize.where(organisation_id: org.id, id: @inputs.map(&:id)).pluck(:id, source.fetch(:text)).to_h
+        found = @type.constantize.where(organisation_id: org.id, id: @inputs.map(&:id)).pluck(:id, SourceChanges::Tree::TEXTS.fetch(@type)).to_h
         @inputs.map do |input|
           found[input.id].tap { |text| raise Refused, :drifted unless ContentEmbedding.source_hash_for(text) == input.source_hash }
         end

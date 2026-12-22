@@ -55,7 +55,7 @@ module Embeddings
         session = SourceChanges.current
         return yield(returning) unless session
 
-        organisations = attributes.map { |row| row.with_indifferent_access[:organisation_id] }
+        organisations = attributes.map { |row| row.fetch(:organisation_id) { row['organisation_id'] } }
         organisations += [scope_for_create['organisation_id'], ActsAsTenant.current_tenant&.id]
         session.inserted(klass, organisations, changes:) { yield([:id, *Array(returning)].uniq(&:to_s)) }
       end

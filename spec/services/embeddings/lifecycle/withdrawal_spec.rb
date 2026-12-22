@@ -68,15 +68,10 @@ RSpec.describe 'A source that is taken away on the way to the next generation', 
     expect(ContentEmbedding.where(embeddable_id: parts).pluck(:embeddable_id)).to eq(kept.map(&:id))
   end
 
-  def build(order)
-    next_operation
-    Embeddings::Lifecycle::Build.call(organisation_id: org.id, authority:, place: Embeddings::Lifecycle::Place.for(order))
-  end
-
   # The rest of the way, with everything that is still in the queue.
   def arrive(order)
     work_off
-    completed = complete(ready(build(order)))
+    completed = complete(ready(build_up(order)))
     work_off
     expect(standing).to be_empty
     expect_the_old_version_alone_in_the_standard_index
@@ -94,14 +89,14 @@ RSpec.describe 'A source that is taken away on the way to the next generation', 
     answered = wire.on_request
     waiting = [true]
     wire.on_request = ->(call) { answered.call(call).tap { take_away if waiting.pop } }
-    build(order)
+    build_up(order)
     expect(waiting).to be_empty
     expect(standing).to be_empty
     arrive(lifecycle.resolve.order)
   end
 
   it 'stays away when that was after the build, and in a pause' do
-    paused = step(:pause, build(start(approved)), reason: 'operator')
+    paused = step(:pause, build_up(start(approved)), reason: 'operator')
     expect(standing.size).to eq(parts.size * 2)
     take_away
     arrive(step(:resume, paused))
@@ -110,7 +105,7 @@ RSpec.describe 'A source that is taken away on the way to the next generation', 
   it 'stays away when nobody knows yet how the request ended' do
     start(approved)
     wire.status = '500 Internal Server Error'
-    expect_refusal(:transport_error) { build(lifecycle.resolve.order) }
+    expect_refusal(:transport_error) { build_up(lifecycle.resolve.order) }
     wire.status = '200 OK'
     take_away
     unsettled = lifecycle.resolve.order
@@ -119,7 +114,7 @@ RSpec.describe 'A source that is taken away on the way to the next generation', 
   end
 
   it 'stays away when everything was ready to be handed over' do
-    prepared = ready(build(start(approved)))
+    prepared = ready(build_up(start(approved)))
     take_away
     expect_refusal(:unverified) { complete(prepared) }
     work_off
@@ -128,7 +123,7 @@ RSpec.describe 'A source that is taken away on the way to the next generation', 
   end
 
   it 'stays away after the handover, in the generation that serves and in the one before' do
-    complete(ready(build(start(approved))))
+    complete(ready(build_up(start(approved))))
     expect(standing.size).to eq(parts.size * 2)
     take_away
     work_off

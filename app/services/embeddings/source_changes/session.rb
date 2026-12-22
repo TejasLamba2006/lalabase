@@ -102,6 +102,8 @@ module Embeddings
         look_at([[Tree.type_of(rows.klass), rows]], organisation_id, into: @again)
       end
 
+      private
+
       # Kept until the last change of the outermost commit is counted, so what
       # is written several times is told once. A change that is rolled back, a
       # savepoint included, is never told. One whose transaction is over without
@@ -118,8 +120,6 @@ module Embeddings
           tell if @open.empty?
         end
       end
-
-      private
 
       # organisation => type => ids
       def books
