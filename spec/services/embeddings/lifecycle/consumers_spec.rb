@@ -124,6 +124,62 @@ RSpec.describe 'The readers over a generation', :ci_guard, :chat_wire, :real_tra
     end
   end
 
+  # The nearest vectors of all belong to what the person may not open. No text
+  # holds the word that is asked for, so every hit comes from a vector.
+  describe 'the rights of the person asking' do
+    let(:member) { reader_of_tickets(create(:role, organisation: org)) }
+    let(:hidden) { create(:project, organisation: org) }
+
+    before do
+      store_vector(ticket_text('Hidden project', in_project: hidden), direction(1), generation_id: current)
+      store_vector(note_text('Closed area'), direction(2), generation_id: current)
+    end
+
+    def reader_of_tickets(role)
+      create(:membership, organisation: org, role:).user.tap { |user| create(:project_permission, user:, project:, tickets_access: 'read_only') }
+    end
+
+    def comment(text, **)
+      fragment_of(create(:post, organisation: org, ticket: near.fragmentable, user: admin, content: text, **), text)
+    end
+
+    def found(person)
+      next_operation
+      PowerSearchService.new('shipping', org, nil, person, search_index: index).execute.pluck(:title)
+    end
+
+    def context(person)
+      next_operation
+      Lalabase::ProjectRag::Retriever.new(chat: create(:chat, organisation: org, user: person, language: 'en'), query: 'delivery', asker: person,
+                                          search_index: index).call.content.map(&:plain_text_content)
+    end
+
+    it 'narrow the search and the context of the assistant to open projects and areas' do
+      expect(found(member)).to eq(['Delivery dates'])
+      expect(nearest(ask).first(3).map { |hit| hit.record.plain_text_content }).to eq(['Hidden project', 'Closed area', 'Delivery dates'])
+      expect(context(member)).to eq(['Delivery dates', 'Office plants'])
+      ProjectPermission.where(user: member).update_all(tickets_access: 'no_access')
+      expect([found(member), context(member)]).to eq([[], []])
+    end
+
+    it 'show a private comment to its reader in the search, and never to the assistant' do
+      db.execute('DELETE FROM embedding_vectors')
+      store_vector(comment('For one person', is_private: true, visible_to_user: member), direction(3), generation_id: current)
+      colleague = reader_of_tickets(member.memberships.sole.role)
+      expect([found(member).size, found(colleague), found(admin).size]).to eq([1, [], 1])
+      expect([context(member), context(admin)]).to eq([[], []])
+    end
+
+    it 'stop a token at the door of a project outside its reach, before anything is asked' do
+      token = create(:personal_access_token, user: admin, organisations: [org], project_scopes: { org => [hidden] }, read_only: true)
+      next_operation
+      answer = Mcp::ToolCall.new(token:, tool_class: Lalabase::Tools::SearchCodeSymbols, args: { project_id: project.id, query: 'shipping' },
+                                 search_index: index).response
+      expect(answer).to be_error
+      expect(wire.calls).to be_empty
+    end
+  end
+
   # A job reaches the index through a subclass only: nothing in its arguments,
   # in a row or in a setting names one.
   describe 'the jobs' do
