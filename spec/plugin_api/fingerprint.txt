@@ -1,0 +1,10 @@
+# Plugin API under construction
+Lalabase::PluginApi::Error < StandardError
+Lalabase::PluginApi::OrganisationProjects(organisation, projects)
+Lalabase::PluginApi::OrganisationRef(id, name, accent_color)
+Lalabase::PluginApi::OutOfContext < Lalabase::PluginApi::Error
+Lalabase::PluginApi::ProjectSummary(id, name, organisation_id, created_on, tickets)
+reader.project_summaries(organisations: optional)
+Lalabase::PluginApi::SUPPORTED_VERSIONS = ["1.0"]
+Lalabase::PluginApi::TicketCounts(readable, open, parked, done)
+Lalabase::PluginApi::VERSION = "1.0"

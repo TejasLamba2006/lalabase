@@ -97,6 +97,7 @@ class Project < ApplicationRecord
 
   # Archive scopes
   scope :active, -> { where(archived_at: nil) }
+  scope :ordinary, -> { where(system_kind: nil) }
   scope :archived, -> { where.not(archived_at: nil) }
 
   # Scope for optimized loading with attribute definitions

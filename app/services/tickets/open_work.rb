@@ -17,9 +17,10 @@
 # the set it resolved for its unread count (Notification.source_projects_for), so it costs no
 # second resolution. An empty set reads nothing, never the whole organisation.
 #
-# Both readers are relations without order or limit: each caller layers its own on top.
+# open and assigned are relations without order or limit: each caller layers its own on top.
+# counts_by_project returns numbers per project and group (open, parked, done).
 #
-# Entry point: open, assigned, inactive_status_options
+# Entry point: open, assigned, counts_by_project, inactive_status_options
 module Tickets
   class OpenWork
     INACTIVE_SYSTEM_FUNCTIONS = (TicketAttributeDefinition::CLOSED_SYSTEM_FUNCTIONS +
@@ -41,6 +42,23 @@ module Tickets
                 end
     end
 
+    # Count the three groups in one statement, from one read of the status
+    # definitions, so a concurrent status change cannot count a ticket twice.
+    # Case variants can combine closed and backlog on the same value: the CASE
+    # asks for done first, so closed takes precedence.
+    def counts_by_project
+      return {} if project_ids.empty?
+
+      statuses = TicketAttributeDefinition.status_functions_by_project(project_ids)
+      group = Arel::Nodes::Case.new
+                               .when(status_condition(statuses, TicketAttributeDefinition::CLOSED_SYSTEM_FUNCTIONS)).then('done')
+                               .when(status_condition(statuses, TicketAttributeDefinition::BACKLOG_SYSTEM_FUNCTIONS)).then('parked')
+                               .else('open')
+      readable.group(:project_id, :work_state)
+              .pluck(:project_id, group.as('work_state'), Ticket.arel_table[:id].count)
+              .to_h { |id, state, count| [[id, state], count] }
+    end
+
     # Open tickets the user may read and is assigned to.
     def assigned
       open.assigned_to(user)
@@ -53,7 +71,7 @@ module Tickets
       return options unless options.values.any?(&:present?)
 
       inactive = options.transform_values { |values| values.map(&:downcase).uniq }
-      matching = status_scope(inactive) { |tickets, values| tickets.with_status_values(values) }
+      matching = with_statuses(inactive)
       readable.and(matching).distinct.pluck(:project_id, Arel.sql("custom_attributes->>'status'")).each do |id, value|
         options.fetch(id) << value
       end
@@ -70,6 +88,16 @@ module Tickets
 
     def readable
       @readable ||= TicketPolicy::Scope.new(user, Ticket.where(project_id: project_ids)).resolve
+    end
+
+    # The condition for tickets whose status carries one of the functions in their own project.
+    def status_condition(statuses, functions)
+      values = statuses.transform_values { |by_value| by_value.filter_map { |value, fns| value if fns.intersect?(functions) } }
+      with_statuses(values).where_clause.ast
+    end
+
+    def with_statuses(by_project)
+      status_scope(by_project) { |tickets, values| tickets.with_status_values(values) }
     end
 
     # Projects with the same inactive values share a single SQL condition.

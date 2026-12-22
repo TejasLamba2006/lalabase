@@ -5,10 +5,13 @@ class TicketPolicy < ApplicationPolicy
     def resolve
       return scope.all if user.account_admin_in?(organisation)
 
-      project_ids = AccessCheck::ProjectAccessService.accessible_project_ids(
-        user, organisation, action: :read, area: :tickets
-      )
-      scope.where(project_id: project_ids)
+      scope.where(project_id: readable_project_ids)
+    end
+
+    # Projects whose tickets the user may read (every project for an admin). A
+    # project can be readable even when no ticket row shows that right.
+    def readable_project_ids
+      AccessCheck::ProjectAccessService.accessible_project_ids(user, organisation, action: :read, area: :tickets)
     end
   end
 

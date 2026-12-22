@@ -3214,6 +3214,21 @@ A failure the rule does not name answers 500 without its text. Guards:
 (the same trail as MCP), `spec/requests/api/v1/ticket_changes_concurrency_spec.rb`
 (the response against a concurrent move), `spec/services/tickets/change_spec.rb`.
 
+## Plugin API under construction
+
+There is no compatibility guarantee until the changelog announces one.
+Plugin project lists and ticket counts come from one reader,
+`Lalabase::PluginApi::Reader#project_summaries`. It returns immutable values and
+keeps all Active Record objects inside the core. Only the reader sets the tenant
+for each organisation. It asks `ProjectPolicy::Scope` for visible projects,
+`TicketPolicy::Scope` for ticket access and `Tickets::OpenWork` for counts.
+Without ticket access, `tickets` is `nil`. Four zeroes mean a readable, empty list.
+
+Guard: `spec/plugin_api/reader_spec.rb`. The public names and signatures are in
+`spec/plugin_api/fingerprint.txt`, checked by `spec/plugin_api/fingerprint_spec.rb`.
+
+---
+
 ## Admin: Operator Features Enter Only Through Slots
 
 **Binding** (guard spec: `spec/architecture/admin_operator_boundary_guard_spec.rb`; runs through
