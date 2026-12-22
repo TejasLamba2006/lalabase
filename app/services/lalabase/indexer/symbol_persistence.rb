@@ -15,6 +15,9 @@ module Lalabase
       # Rows per statement, where no request has to carry their texts.
       SWAP_SLICE = 1000
 
+      # What the extractor says about a symbol. Two that agree in all of it are the same.
+      EXTRACTED = %i[symbol_type name qualified_name file_path start_line end_line signature language metadata].freeze
+
       module_function
 
       # @param repo [ProjectRepository]
@@ -75,7 +78,9 @@ module Lalabase
       # The rows alone, in one transaction with the state of the index that vouches
       # for them. For a run beside which somebody else writes the vectors
       # (Embeddings::SourceChanges): the files were read before, nothing in here
-      # leaves the process, and two runs of one repository take turns.
+      # leaves the process, and two runs of one repository take turns. A symbol that
+      # is still the same keeps its row, and with it the vector: reading a repository
+      # again asks nobody for what is there.
       #
       # @param file_paths [Array<String>, nil] replace these files alone, which are
       #   the difference to the commit `base`
@@ -89,11 +94,19 @@ module Lalabase
 
             old = CodeSymbol.where(project_repository_id: index.project_repository_id)
             old = old.where(file_path: file_paths) if file_paths
-            old.delete_all
-            rows_for(index.project_repository, symbols).each_slice(SWAP_SLICE) { |rows| CodeSymbol.insert_all(rows) }
+            gone, added = difference(old, rows_for(index.project_repository, symbols))
+            gone.each_slice(SWAP_SLICE) { |ids| CodeSymbol.where(id: ids).delete_all }
+            added.each_slice(SWAP_SLICE) { |rows| CodeSymbol.insert_all(rows) }
             index.update!(state)
           end
         end
+      end
+
+      # The ids that go and the rows that come. The same symbol can stand in a file twice.
+      def difference(old, rows)
+        stock = old.pluck(:id, *EXTRACTED).group_by { |_, *values| values }.transform_values { |same| same.map(&:first) }
+        added = rows.reject { |row| stock[row.values_at(*EXTRACTED).map(&:as_json)]&.shift }
+        [stock.values.flatten, added]
       end
 
       def rows_for(repo, symbols)
@@ -102,14 +115,7 @@ module Lalabase
             id: SecureRandom.uuid,
             organisation_id: repo.organisation_id,
             project_repository_id: repo.id,
-            symbol_type: sym[:symbol_type],
-            name: sym[:name],
-            qualified_name: sym[:qualified_name],
-            file_path: sym[:file_path],
-            start_line: sym[:start_line],
-            end_line: sym[:end_line],
-            signature: sym[:signature],
-            language: sym[:language],
+            **EXTRACTED.index_with { |attribute| sym[attribute] },
             metadata: sym[:metadata] || {}
           }
         end
