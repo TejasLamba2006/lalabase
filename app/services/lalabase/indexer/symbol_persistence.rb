@@ -80,7 +80,7 @@ module Lalabase
       # (Embeddings::SourceChanges): the files were read before, nothing in here
       # leaves the process, and two runs of one repository take turns. A symbol that
       # is still the same keeps its row, and with it the vector: reading a repository
-      # again asks nobody for what is there.
+      # again asks nobody for what is there. It asks for what is still missing.
       #
       # @param file_paths [Array<String>, nil] replace these files alone, which are
       #   the difference to the commit `base`
@@ -94,19 +94,21 @@ module Lalabase
 
             old = CodeSymbol.where(project_repository_id: index.project_repository_id)
             old = old.where(file_path: file_paths) if file_paths
-            gone, added = difference(old, rows_for(index.project_repository, symbols))
+            kept, gone, added = difference(old, rows_for(index.project_repository, symbols))
             gone.each_slice(SWAP_SLICE) { |ids| CodeSymbol.where(id: ids).delete_all }
             added.each_slice(SWAP_SLICE) { |rows| CodeSymbol.insert_all(rows) }
+            Embeddings::SourceChanges.look_again(CodeSymbol, kept, index.organisation_id)
             index.update!(state)
           end
         end
       end
 
-      # The ids that go and the rows that come. The same symbol can stand in a file twice.
+      # The ids that stay, the ids that go and the rows that come. The same symbol can
+      # stand in a file twice.
       def difference(old, rows)
         stock = old.pluck(:id, *EXTRACTED).group_by { |_, *values| values }.transform_values { |same| same.map(&:first) }
-        added = rows.reject { |row| stock[row.values_at(*EXTRACTED).map(&:as_json)]&.shift }
-        [stock.values.flatten, added]
+        kept, added = rows.map { |row| stock[row.values_at(*EXTRACTED).map(&:as_json)]&.shift || row }.partition { |found| found.is_a?(String) }
+        [kept, stock.values.flatten, added]
       end
 
       def rows_for(repo, symbols)

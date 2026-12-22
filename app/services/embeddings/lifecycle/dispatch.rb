@@ -34,10 +34,16 @@ module Embeddings
 
       def messages(type, ids)
         inputs = texts(type, ids).map { |id, text| [id, ContentEmbedding.source_hash_for(text)] }
-        groups = SourceChanges::Tree::OWNERS.include?(type) ? inputs.map { |input| [input] } : [inputs]
+        groups = SourceChanges::Tree::OWNERS.include?(type) ? inputs.map { |input| [input] } : [inputs - filed(type, ids)]
         groups.reject(&:empty?).map do |group|
           Message.new(organisation_id: @organisation_id, role: @place ? 'writer' : 'local', place: @place, work: 'content', type:, inputs: group)
         end
+      end
+
+      # What has its vector already, for instance a symbol that was only read again.
+      def filed(type, ids)
+        Vector.of(organisation_id: @organisation_id, generation_id: @place.generation_id)
+              .where(embeddable_type: type, embeddable_id: ids).pluck(:embeddable_id, :source_hash)
       end
 
       # What is gone meanwhile needs no message.

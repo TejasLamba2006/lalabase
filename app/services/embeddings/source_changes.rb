@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 # Lets trusted code take part in every change of what a search index is made from.
-# Entry point: with, current, join, pass_on
+# Entry point: with, current, join, look_again, pass_on
 module Embeddings
   # A vector outlives its source unless somebody removes it in the transaction
   # that changes the source. The writes of the application call no such code by
@@ -38,6 +38,13 @@ module Embeddings
     # organisation comes first, always.
     def join(organisation_id = ActsAsTenant.current_tenant&.id)
       current&.join(organisation_id)
+    end
+
+    # Rows that stay as they are when somebody has their origin read again. Who
+    # takes part looks for what is still missing for them. Nothing else ever
+    # brings back work that was given up.
+    def look_again(klass, ids, organisation_id)
+      current&.deliver(organisation_id, klass.name, ids) if ids.any?
     end
 
     # A repository changed outside: it was connected, somebody pushed, or a

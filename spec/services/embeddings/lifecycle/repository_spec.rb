@@ -14,13 +14,14 @@ RSpec.describe ProjectIndexerJob, :aggregate_failures, :chat_wire, :ci_guard, :r
   let(:github) { instance_double(Lalabase::Github::Client) }
   let!(:repo) { create(:project_repository, project:).tap { next_operation } }
   let(:vision) { { content: 'What it is for', language: 'en' } }
+  let(:unreachable) { [] }
   let(:capabilities) { [{ name: 'Mail', description: 'Sends mail', key_modules: [] }, { name: 'Search', description: 'Finds things', key_modules: [] }] }
 
   before do
     commits = -> { commit }
     allow(Lalabase::Indexer::GitCloner).to receive(:new) do
       instance_double(Lalabase::Indexer::GitCloner).tap do |cloner|
-        allow(cloner).to receive(:call) { |&block| block.call(checkout) }
+        allow(cloner).to receive(:call) { |&block| unreachable.any? ? raise('the host does not answer') : block.call(checkout) }
         allow(cloner).to receive(:cloned_commit) { commits.call }
       end
     end
@@ -90,6 +91,15 @@ RSpec.describe ProjectIndexerJob, :aggregate_failures, :chat_wire, :ci_guard, :r
       expect_covered
     end
 
+    it 'puts no symbol into the queue again that has its vector' do
+      endpoint
+      index_all
+      CodeSymbol.find_by!(name: 'find').then { |symbol| Embeddings::Lifecycle::Vector.where(organisation_id: org.id, embeddable_id: symbol.id).delete_all }
+      taking_part { ProjectIndexerJob.new.perform(ProjectRepository.find(repo.id)) }
+      asked = messages.select { |message| message['type'] == 'CodeSymbol' }.flat_map { |message| message['inputs'].map(&:first) }
+      expect(CodeSymbol.where(id: asked).pluck(:name)).to eq(['find'])
+    end
+
     it 'replaces what changed since the last run, and asks for nothing that is there' do
       sent = endpoint
       index_all
@@ -147,6 +157,31 @@ RSpec.describe ProjectIndexerJob, :aggregate_failures, :chat_wire, :ci_guard, :r
       expect(stored(current, type: 'CodeSymbol')).to eq({})
       expect(calls).to eq(4)
       expect(queued).to eq([])
+    end
+
+    it 'brings what was put off until nobody waited any more along with the next good run' do
+      sent = endpoint
+      taking_part { ProjectIndexerJob.new.perform(repo) }
+      unreachable << true
+      expect { taking_part { ProjectIndexerJob.new.perform(ProjectRepository.find(repo.id)) } }.to raise_error('the host does not answer')
+      work_off
+      texts = signatures
+      expect([texts.size, state.first, stored(current, type: 'CodeSymbol'), sent.flatten & texts]).to eq([3, 'failed', {}, []])
+      unreachable.clear
+      index_all
+      expect(sent.flatten.tally.slice(*texts)).to eq(texts.index_with(1))
+      expect_covered
+    end
+
+    it 'asks once more for what a request without an answer left open, when somebody has the files read again' do
+      wire.on_request = ->(_call) { raise Errno::ECONNRESET }
+      index_all
+      sent = endpoint
+      index_all
+      expect(sent).to eq([signatures])
+      expect_covered
+      index_all
+      expect(sent.size).to eq(1)
     end
 
     it 'reads the repository without anybody to write for, and sends nothing' do
