@@ -799,7 +799,12 @@ module Lalabase
       end
 
       def generation_request(provider, route, input)
-        return provider.embed_batch_with_usage(texts: input, model: route.target.model) if input.is_a?(Array)
+        if input.is_a?(Array)
+          # A repeated or missing position would file a vector under the wrong text.
+          return provider.embed_batch_with_usage(texts: input, model: route.target.model) do |positions|
+            raise ::Embeddings::Lifecycle::Refused, :invalid_answer unless positions == [*0...input.size]
+          end
+        end
 
         result = provider.embed_with_usage(text: input, model: route.target.model)
         { embeddings: [result.fetch(:embedding)], total_tokens: result.fetch(:total_tokens) }

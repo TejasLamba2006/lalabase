@@ -1,0 +1,135 @@
+# frozen_string_literal: true
+
+# The `search_index:` of the readers over the generation that may serve now.
+# Entry point: embed, nearest, vectors, covers?
+module Embeddings
+  class Lifecycle
+    # Built by trusted code for one organisation, together with the authority
+    # that vouches for its access. It answers from the activated generation or
+    # refuses. It never reads the vectors of the standard index.
+    class SearchIndex
+      # What a reader gets for its text. The values serve a similarity and
+      # nothing else: which generation they belong to is known to the index that
+      # issued them, by identity. A copy, an array or an object somebody put
+      # together has no entry there.
+      class Query
+        delegate :empty?, :length, to: :@values
+
+        def initialize(values:)
+          @values = values.freeze
+        end
+
+        def to_a = @values
+
+        def inspect = '#<Query>'
+      end
+      private_constant :Query
+
+      Issued = Data.define(:route, :shown)
+      private_constant :Issued
+
+      def initialize(organisation_id:, authority:)
+        @organisation_id = organisation_id
+        @lifecycle = Lifecycle.new(organisation_id:, authority:)
+        @issued = {}.compare_by_identity
+      end
+
+      def embed(text, organisation, provider: nil)
+        raise ArgumentError, 'a generation is searched through its own access' if provider
+
+        serving(organisation) do
+          route = @lifecycle.resolve.reader
+          raise Refused, route.reason if route.reason
+
+          answer = @lifecycle.embed(route:, input: text.to_s[0, Lalabase::QueryEmbedding::MAX_QUERY_LENGTH])
+          query = Query.new(values: Answer.vectors!(answer, inputs: 1, dims: route.target.dims).first)
+          @issued[query] = Issued.new(route, Set.new)
+          query
+        end
+      end
+
+      # The rows are loaded here, never handed out as a statement that could
+      # run after the permission ended. Loading them takes a moment, so what is
+      # returned is asked for once more, in a transaction of its own.
+      def nearest(embeddable_type:, organisation:, query_vector:, limit:, scope: nil, with_vectors: false)
+        serving(organisation) do
+          issued = issued!(query_vector)
+          options = { embeddable_type:, query_vector: query_vector.to_a, limit:, scope:, with_vectors: }
+          hits = read(issued) { |org, place| Neighbors.call(organisation: org, **place, **options) }
+          next hits if hits.empty?
+
+          confirmed = held(issued, scope || embeddable_type.constantize.all, hits.map { |hit| hit.record.id }, &:ids).to_set
+          hits.select { |hit| confirmed.include?(hit.record.id) }.each { |hit| issued.shown << hit.record.id }
+        end
+      end
+
+      # Vectors of records found by any means, also by words alone. A record
+      # that nearest returned for this query and that has no vector any more
+      # was withdrawn in between. The caller's list then mixes two states.
+      def vectors(embeddable_type:, organisation:, ids:, query_vector:)
+        serving(organisation) do
+          issued = issued!(query_vector)
+          sources = embeddable_type.constantize.all
+          found = held(issued, sources, ids) { |rows| rows.pluck(:id, 'embedding_vectors.embedding') }.to_h
+          remaining = held(issued, sources, ids, &:ids)
+          raise Refused, :stale unless (ids.to_set & issued.shown).subset?(remaining.to_set)
+
+          found.slice(*remaining).transform_values { |vector| vector_type.deserialize(vector) }
+        end
+      end
+
+      # Whether every source in the scope has a vector here. Without that, no
+      # hit means "not compared" as well as "nothing similar".
+      def covers?(embeddable_type:, organisation:, query_vector:, scope: nil)
+        serving(organisation) do
+          sources = scope || embeddable_type.constantize.all
+          read(issued!(query_vector)) do |org, place|
+            readable = Readable.call(sources: sources.klass.all, org:, **place)
+            sources.where(organisation_id: org.id).where.not(id: readable.select(:id)).none?
+          end
+        end
+      end
+
+      private
+
+      def issued!(query)
+        @issued.fetch(query) { raise Refused, :unbound_query }
+      end
+
+      def read(issued)
+        route = issued.route
+        @lifecycle.read(route) { |store| yield store.org, { generation_id: route.generation_id, dims: route.target.dims } }
+      end
+
+      # Which of these records may still answer. The block loads its rows
+      # inside the transaction.
+      def held(issued, sources, ids)
+        bare = sources.except(:includes, :preload, :eager_load, :order, :limit, :offset).where(id: ids)
+        read(issued) { |org, place| yield Readable.call(sources: bare, org:, **place) }
+      end
+
+      def vector_type
+        ContentEmbedding.type_for_attribute('embedding')
+      end
+
+      # The errors the readers already know, each with its local way out.
+      def serving(organisation)
+        raise Refused, :invalid_organisation unless organisation&.id == @organisation_id
+
+        yield
+      rescue Refused => e
+        raise reader_error(e.reason), cause: nil
+      end
+
+      def reader_error(reason)
+        case reason
+        when :ai_disabled then Lalabase::Llm::AiDisabledError.new
+        when :quota then Lalabase::Llm::QuotaExceededError.new
+        when :transport_error, :invalid_answer then Lalabase::Llm::Provider::Error.new('Semantic search did not answer')
+        when :local then Lalabase::Llm::Factory::MissingCredentialError.new(reason: :not_configured)
+        else Lalabase::Llm::Factory::MissingCredentialError.new(reason: :access_changed)
+        end
+      end
+    end
+  end
+end

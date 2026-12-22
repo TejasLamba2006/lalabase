@@ -9,15 +9,9 @@ module Embeddings
     class Completeness
       Evidence = Data.define(:order, :action, :fingerprint)
 
-      class Vector < ApplicationRecord
-        self.table_name = 'embedding_vectors'
-        acts_as_tenant :organisation
-      end
-      private_constant :Vector
-
       def initialize(org:, order:, target:)
         @order = order
-        @vectors = Vector.where(organisation_id: org.id, generation_id: order.target_generation_id).readonly
+        @vectors = Vector.of(organisation_id: org.id, generation_id: order.target_generation_id).readonly
         @sources = Preflight::Sources.new(organisation: org, target:)
         @coverage = Preflight::Coverage.new
         @expected = Hash.new(0)
