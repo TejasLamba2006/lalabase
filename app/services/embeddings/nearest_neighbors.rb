@@ -87,6 +87,10 @@ module Embeddings
                           'content_embeddings.embedding_dims = ? AND ' \
                           'content_embeddings.indexed'
 
+    # The table the vectors come from. A subclass that reads another one names
+    # it here and answers #dims and #readable for it.
+    VECTORS = 'content_embeddings'
+
     # @return [Array<Hit>] ascending by distance
     def self.call(**kwargs)
       new(**kwargs).call
@@ -132,20 +136,9 @@ module Embeddings
     def relation
       # Check at execution, even when the caller prepared this search before
       # an opt-out or a switch. Never validate dimensions against a stale row.
-      @space = ::Lalabase::Llm::Factory.search_space_for(@organisation, vector: @input_vector)
+      open_space
       @query_vector = coerce_query_vector(@input_vector)
-      (@scope || klass.all)
-        # M1: unconditional INNER JOIN — the one structural guarantee of this seam.
-        .joins("INNER JOIN content_embeddings ON content_embeddings.embeddable_id = #{klass.table_name}.id")
-        .where(INDEX_PREDICATE_SQL, @embeddable_type, dims)
-        # Provenance + tenant filters. NOT part of the partial predicate: the
-        # index is global, these narrow it afterwards (idx_content_embeddings_org_space
-        # supports them).
-        .where(content_embeddings: {
-                 embedding_provider: @space[:embedding_provider],
-                 embedding_model: @space[:embedding_model],
-                 organisation_id: @organisation.id
-               })
+      readable(@scope || klass.all)
         # Defense-in-depth on the source table, independent of acts_as_tenant's
         # default scope — house style of the call sites this seam replaced.
         .where(klass.table_name => { organisation_id: @organisation.id })
@@ -157,6 +150,26 @@ module Embeddings
     end
 
     private
+
+    def open_space
+      @space = ::Lalabase::Llm::Factory.search_space_for(@organisation, vector: @input_vector)
+    end
+
+    # The rows of the vector table a hit may come from, joined to their source.
+    def readable(sources)
+      sources
+        # M1: unconditional INNER JOIN — the one structural guarantee of this seam.
+        .joins("INNER JOIN content_embeddings ON content_embeddings.embeddable_id = #{klass.table_name}.id")
+        .where(INDEX_PREDICATE_SQL, @embeddable_type, dims)
+        # Provenance + tenant filters. NOT part of the partial predicate: the
+        # index is global, these narrow it afterwards (idx_content_embeddings_org_space
+        # supports them).
+        .where(content_embeddings: {
+                 embedding_provider: @space[:embedding_provider],
+                 embedding_model: @space[:embedding_model],
+                 organisation_id: @organisation.id
+               })
+    end
 
     def klass
       @klass ||= @embeddable_type.constantize
@@ -182,14 +195,14 @@ module Embeddings
       @order_expression ||= begin
         literal = klass.connection.quote("[#{@query_vector.join(',')}]")
         cast = INDEX_CAST_TYPE.fetch(dims)
-        "(content_embeddings.embedding::#{cast}(#{dims})) #{operator} #{literal}::#{cast}(#{dims})"
+        "(#{self.class::VECTORS}.embedding::#{cast}(#{dims})) #{operator} #{literal}::#{cast}(#{dims})"
       end
     end
 
     def select_list
       list = ["#{klass.table_name}.*", "#{order_expression} AS #{DISTANCE_ALIAS}"]
       # Only on demand: the vector is ~12 KB per candidate row.
-      list << "content_embeddings.embedding AS #{VECTOR_ALIAS}" if @with_vectors
+      list << "#{self.class::VECTORS}.embedding AS #{VECTOR_ALIAS}" if @with_vectors
       list
     end
 

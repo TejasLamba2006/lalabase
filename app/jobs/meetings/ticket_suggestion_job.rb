@@ -37,7 +37,7 @@ module Meetings
               interrupt(run)
             elsif run.queued?
               claimed = MeetingTicketSuggestionRun.where(id: run.id, status: :queued).update_all(status: 'running', updated_at: Time.current)
-              Meetings::TicketSuggestionService.call(meeting: meeting, run: run.reload) if claimed == 1
+              Meetings::TicketSuggestionService.call(meeting: meeting, run: run.reload, **search_options) if claimed == 1
             end
           ensure
             interrupt(run) if run.reload.running?
@@ -45,7 +45,7 @@ module Meetings
         elsif instance_of?(TicketSuggestionJob) && !MeetingTicketSuggestionRun.where(meeting: meeting).exists?
           # Already queued pre-migration jobs retain their original signature.
           # A legacy delivery must never replace a newer, explicitly bound result.
-          Meetings::TicketSuggestionService.call(meeting: meeting, legacy_job_id: job_id)
+          Meetings::TicketSuggestionService.call(meeting: meeting, legacy_job_id: job_id, **search_options)
         else
           clear_abandoned_flag(meeting)
         end
@@ -58,6 +58,13 @@ module Meetings
     end
 
     private
+
+    # Which index the search of this run uses, as `search_index:`. Nothing means
+    # the standard one. Only a subclass written for another index answers here:
+    # neither an argument of the job nor a setting can.
+    def search_options
+      {}
+    end
 
     def with_execution_lock(run)
       key = Digest::SHA256.hexdigest("meeting-ticket-run:#{run.id}")[0, 15].to_i(16)

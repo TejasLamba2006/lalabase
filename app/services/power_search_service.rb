@@ -19,11 +19,12 @@ class PowerSearchService
     'MeetingAnalysis' => :meeting_analysis
   }.freeze
 
-  def initialize(query, organisation, project_id = nil, current_user = nil)
+  def initialize(query, organisation, project_id = nil, current_user = nil, search_index: Embeddings::StandardIndex)
     @query        = query
     @organisation = organisation
     @project_id   = project_id
     @current_user = current_user
+    @search_index = search_index
   end
 
   # True when the semantic layer was expected but unavailable (AI off, quota
@@ -39,7 +40,7 @@ class PowerSearchService
     # flag so the UI can note the missing semantic ranking.
     @semantic_degraded = false
     question_embedding = begin
-      Lalabase::QueryEmbedding.embed(@query, @organisation)
+      @search_index.embed(@query, @organisation)
     rescue Lalabase::Llm::QuotaExceededError
       Rails.logger.debug { 'PowerSearchService: AI quota exhausted — full-text search only.' }
       @semantic_degraded = true
@@ -82,7 +83,8 @@ class PowerSearchService
       semantic_weight: weights[:semantic_weight],
       limit: LIMIT,
       similarity_threshold: SIMILARITY_THRESHOLD,
-      project_id: @project_id
+      project_id: @project_id,
+      search_index: @search_index
     )
 
     results = combined_search.call
@@ -153,14 +155,11 @@ class PowerSearchService
   def sidecar_vectors_for(fragments, vector)
     return {} if fragments.empty?
 
-    # :active — the SAME space the query embedding came from (#execute above). Having
-    # both resolutions in one class is exactly why they must not drift: a similarity
-    # between a target-space vector and an active-space query would be a meaningless
-    # number, not an error.
-    space = Lalabase::Llm::Factory.search_space_for(@organisation, vector: vector)
-    ContentEmbedding.where(embeddable_type: 'Fragment', embeddable_id: fragments.map(&:id),
-                           organisation_id: @organisation.id, indexed: true, **space)
-                    .pluck(:embeddable_id, :embedding).to_h
+    # The SAME index the query embedding came from (#execute above), never a second
+    # one: a similarity between vectors of two spaces is a meaningless number, not
+    # an error.
+    @search_index.vectors(embeddable_type: 'Fragment', organisation: @organisation,
+                          ids: fragments.map(&:id), query_vector: vector)
   rescue Lalabase::Llm::Factory::MissingCredentialError, Lalabase::Llm::AiDisabledError
     raise # Discard semantic-only results too.
   rescue StandardError => e
