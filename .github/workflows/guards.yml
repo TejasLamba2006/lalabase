@@ -919,6 +919,7 @@ jobs:
           spec/services/embeddings/legacy_generation_isolation_spec.rb
           spec/services/embeddings/lifecycle/access_spec.rb
           spec/services/embeddings/lifecycle/barrier_spec.rb
+          spec/services/embeddings/lifecycle/build_spec.rb
           spec/services/embeddings/lifecycle/commands_spec.rb
           spec/services/embeddings/lifecycle/concurrency_spec.rb
           spec/services/embeddings/lifecycle/consumers_spec.rb

@@ -128,6 +128,11 @@ module Embeddings
         user&.active_for_authentication? && role && AiSettingsPolicy.new(user, org).update?
       end
 
+      # Whoever approved the open order. Their rights are asked with each command.
+      def approver
+        (pending.approver_kind == 'operator' ? Beuser : User).find_by(id: pending.approved_by_id) || raise(Refused, :unauthorized)
+      end
+
       def tariff(package_id)
         credential = package(package_id)&.embedding_credential
         [credential.embedding_cost_per_1m_cents, credential.included_in_quota?] if credential
