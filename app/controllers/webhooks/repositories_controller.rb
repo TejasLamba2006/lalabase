@@ -85,7 +85,7 @@ module Webhooks
     # delivery recorded: GitHub's redelivery of it would be answered as a duplicate, and
     # the push never indexed.
     def enqueue_reindex(repo, after_sha, delivery)
-      enqueued = RepoReindexJob.perform_later(repo, after_sha: after_sha)
+      enqueued = Embeddings::SourceChanges.pass_on(RepoReindexJob, repo, after_sha: after_sha)
     ensure
       WebhookDelivery.where(id: delivery).delete_all if delivery && !enqueued
     end

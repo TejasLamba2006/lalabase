@@ -9,9 +9,11 @@ module Embeddings
       INDEX_FIELDS = %w[last_indexed_commit status layer_1_status layer_1_files_done layer_1_files_total]
                      .map { |field| "project_indexes.#{field}" }.freeze
 
-      def initialize(organisation:, findings:)
+      # symbols: the ids asked about, when it is not the whole stock.
+      def initialize(organisation:, findings:, symbols: nil)
         @organisation = organisation
         @findings = findings
+        @symbols = symbols
         @unverified_repositories = Set.new
       end
 
@@ -53,6 +55,10 @@ module Embeddings
           end
         end
 
+        check_visions unless @symbols
+      end
+
+      def check_visions
         indexes = ProjectIndex.where(organisation_id: @organisation.id).joins(project_repository: :project)
         visions = ProjectLayer4Vision.where(organisation_id: @organisation.id).select(:project_id)
         missing = indexes.where(layer_4_status: 'ready').where.not(project_repositories: { project_id: visions })
@@ -72,16 +78,23 @@ module Embeddings
         scan = runs.where(incremental: false).select(:status, :commit_sha, :files_count, :symbols_added)
         local = CodeSymbol.where(organisation_id: @organisation.id)
                           .where('code_symbols.project_repository_id = project_repositories.id').select('COUNT(*)')
-        ProjectRepository.where(organisation_id: @organisation.id).joins(:project).left_joins(:project_index)
-                         .joins("LEFT JOIN LATERAL (#{latest.to_sql}) latest ON TRUE")
-                         .joins("LEFT JOIN LATERAL (#{inventory.to_sql}) inventory ON TRUE")
-                         .joins("LEFT JOIN LATERAL (#{scan.to_sql}) scan ON TRUE")
-                         .select(:id, *INDEX_FIELDS, "(#{local.to_sql}) AS local_symbols",
-                                 'latest.id IS DISTINCT FROM inventory.id AS manual_noop',
-                                 'latest.commit_sha AS run_revision', 'inventory.commit_sha AS source_revision',
-                                 'inventory.files_count', 'inventory.symbols_added', 'inventory.symbols_removed', 'inventory.incremental',
-                                 'scan.status AS scan_status', 'scan.commit_sha AS scan_revision',
-                                 'scan.files_count AS scan_files', 'scan.symbols_added AS scan_symbols')
+        repositories.joins(:project).left_joins(:project_index)
+                    .joins("LEFT JOIN LATERAL (#{latest.to_sql}) latest ON TRUE")
+                    .joins("LEFT JOIN LATERAL (#{inventory.to_sql}) inventory ON TRUE")
+                    .joins("LEFT JOIN LATERAL (#{scan.to_sql}) scan ON TRUE")
+                    .select(:id, *INDEX_FIELDS, "(#{local.to_sql}) AS local_symbols",
+                            'latest.id IS DISTINCT FROM inventory.id AS manual_noop',
+                            'latest.commit_sha AS run_revision', 'inventory.commit_sha AS source_revision',
+                            'inventory.files_count', 'inventory.symbols_added', 'inventory.symbols_removed', 'inventory.incremental',
+                            'scan.status AS scan_status', 'scan.commit_sha AS scan_revision',
+                            'scan.files_count AS scan_files', 'scan.symbols_added AS scan_symbols')
+      end
+
+      def repositories
+        scope = ProjectRepository.where(organisation_id: @organisation.id)
+        return scope unless @symbols
+
+        scope.where(id: CodeSymbol.where(organisation_id: @organisation.id, id: @symbols).select(:project_repository_id))
       end
 
       # A silent push and a missing history entry can look identical. An

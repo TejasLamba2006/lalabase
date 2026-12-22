@@ -34,6 +34,7 @@
 #
 class DocumentationSet < ApplicationRecord
   acts_as_tenant(:organisation)
+  include EmbeddingSource
 
   # Live sync state carried on the set itself (ProjectIndex live-state pattern).
   SYNC_STATUSES = %w[never_synced syncing ready failed].freeze

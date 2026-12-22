@@ -283,7 +283,8 @@ class ChatResponseJob < ApplicationJob
       # The tools run under the ASKER's rights, the same principal the content
       # retrieval is gated on. nil (empty history) is fail-closed in the Runner:
       # a tool declaring requires_actor? is refused before it touches data.
-      asker: asker
+      asker: asker,
+      **search_options
     )
 
     # The gate must close BEFORE the first token leaves. Chatpost#gated_streaming?
@@ -800,7 +801,8 @@ class ChatResponseJob < ApplicationJob
     Lalabase::ProjectRag::Retriever.new(
       chat: chat,
       query: last_user_post.content.to_s,
-      asker: asker
+      asker: asker,
+      **search_options
     ).call
   # Quota exhausted on the embedding side: degrade to a context-free reply (the
   # chat itself still runs if it's on a non-quota/BYOK provider). Info, not warn —
@@ -822,6 +824,13 @@ class ChatResponseJob < ApplicationJob
   rescue StandardError => e
     Rails.logger.error "ChatResponseJob: unexpected RAG error: #{e.class}"
     unavailable_context
+  end
+
+  # Which index the search of this run uses, as `search_index:`. Nothing means
+  # the standard one. Only a subclass written for another index answers here:
+  # neither an argument of the job nor a setting can.
+  def search_options
+    {}
   end
 
   def unavailable_context

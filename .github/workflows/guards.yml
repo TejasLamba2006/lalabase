@@ -917,15 +917,11 @@ jobs:
           spec/services/embeddings/nearest_neighbors_spec.rb
           spec/services/embeddings/pending_embeddings_spec.rb
           spec/services/embeddings/legacy_generation_isolation_spec.rb
-          spec/services/embeddings/lifecycle/access_spec.rb
-          spec/services/embeddings/lifecycle/commands_spec.rb
-          spec/services/embeddings/lifecycle/concurrency_spec.rb
-          spec/services/embeddings/lifecycle/handoff_spec.rb
-          spec/services/embeddings/lifecycle/resolution_spec.rb
-          spec/services/embeddings/lifecycle/transport_spec.rb
+          spec/services/embeddings/lifecycle/
           spec/services/embeddings/preflight_spec.rb
           spec/services/embeddings/preflight/destination_spec.rb
           spec/services/embeddings/preflight/estimate_spec.rb
+          spec/services/embeddings/preflight/cuts_spec.rb
           spec/services/embeddings/preflight/sources_spec.rb
           spec/services/embeddings/content_types_spec.rb
           spec/services/ai_sync_status_service_spec.rb

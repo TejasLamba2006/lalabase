@@ -126,7 +126,7 @@ module Organisations
                                      name: @repository.full_name)
       end
 
-      RepoReindexJob.perform_later(@repository, trigger: 'manual', triggered_by_user_id: current_user.id)
+      Embeddings::SourceChanges.pass_on(RepoReindexJob, @repository, trigger: 'manual', triggered_by_user_id: current_user.id)
       redirect_to repositories_path,
                   notice: t('flash.project_repositories.reindex.started', name: @repository.full_name)
     end

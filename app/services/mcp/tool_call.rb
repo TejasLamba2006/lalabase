@@ -49,10 +49,11 @@ module Mcp
     # it); the MCP SDK then wraps it as a JSON-RPC internal error (-32603).
     class AuthorizationNotPerformedError < StandardError; end
 
-    def initialize(token:, tool_class:, args:)
+    def initialize(token:, tool_class:, args:, search_index: Embeddings::StandardIndex)
       @token = token
       @tool_class = tool_class
       @args = (args || {}).symbolize_keys
+      @search_index = search_index
     end
 
     # @return [MCP::Tool::Response]
@@ -232,12 +233,12 @@ module Mcp
       if project.nil?
         Lalabase::Tools::Context.new(
           actor: @token.user, organisation: nil, project: nil, chat: nil,
-          authorization: recorder, reach: @token.reach, token: @token
+          authorization: recorder, reach: @token.reach, token: @token, search_index: @search_index
         )
       else
         Lalabase::Tools::Context.new(
           actor: @token.user, organisation: project.organisation, project: project, chat: nil,
-          authorization: recorder, token: @token
+          authorization: recorder, token: @token, search_index: @search_index
         )
       end
     end

@@ -39,6 +39,7 @@
 #
 class DocumentationSyncRun < ApplicationRecord
   acts_as_tenant(:organisation)
+  include EmbeddingSource
 
   STATUSES = %w[ready failed].freeze
   TRIGGERS = %w[manual polling webhook].freeze

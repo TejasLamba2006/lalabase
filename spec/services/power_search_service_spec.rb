@@ -174,7 +174,8 @@ RSpec.describe PowerSearchService, type: :service do
           semantic_weight: a_kind_of(Float),
           limit: 15,
           similarity_threshold: 0.81,
-          project_id: project.id
+          project_id: project.id,
+          search_index: Embeddings::StandardIndex
         )
       end
     end

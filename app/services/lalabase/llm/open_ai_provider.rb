@@ -252,6 +252,9 @@ module Lalabase
       # OpenAI accepts an array as input and returns embeddings in the same order.
       # Returns as many vectors as +texts+, each dimension-guarded (embedding v2
       # PR 2) so a bulk write can't stamp a triple onto a mis-sized vector.
+      #
+      # @yieldparam positions [Array] the `index` each returned vector names, for a
+      #   caller that has to know that every text got exactly one vector.
       def embed_batch_with_usage(texts:, model: nil)
         return { embeddings: [], total_tokens: 0 } if texts.empty?
 
@@ -262,6 +265,7 @@ module Lalabase
         data = response['data'] || []
         # API guarantees order matches input order — but be defensive and sort by index.
         sorted = data.sort_by { |row| row['index'].to_i }
+        yield sorted.pluck('index') if block_given?
         { embeddings: sorted.map { |row| row['embedding'] }.each { |vector| guard_dimensions(vector) },
           total_tokens: response.dig('usage', 'total_tokens').to_i }
       end

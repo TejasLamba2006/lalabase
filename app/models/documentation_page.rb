@@ -37,6 +37,7 @@
 # display cache built once at sync time so browsing never re-renders markdown.
 class DocumentationPage < ApplicationRecord
   acts_as_tenant(:organisation)
+  include EmbeddingSource
 
   belongs_to :documentation_set
 

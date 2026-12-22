@@ -58,6 +58,7 @@ class Ticket < ApplicationRecord
   include TicketTrackable
   include CustomAttributable
   acts_as_tenant(:organisation)
+  include EmbeddingSource
 
   belongs_to :project
   has_many :posts, dependent: :destroy

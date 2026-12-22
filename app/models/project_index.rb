@@ -37,6 +37,7 @@ class ProjectIndex < ApplicationRecord
   LAYER_STATUSES = %w[pending indexing ready failed].freeze
 
   acts_as_tenant(:organisation)
+  include EmbeddingSource
 
   belongs_to :project_repository
 

@@ -245,6 +245,23 @@ RSpec.describe Embeddings::Lifecycle, :ci_guard, :real_transactions, :chat_wire 
     expect(wire.calls.size).to eq(1)
   end
 
+  it 'takes a batch in any order and refuses one with a position repeated, missing or unknown' do
+    activate
+    route = lifecycle.resolve.writer
+    vectors = [0.1, 0.2, 0.3].map { |value| Array.new(1536, value) }
+    answer = lambda do |*positions|
+      data = positions.map { |position| { index: position, embedding: vectors[position.to_i % 3] } }
+      wire.on_request = ->(_call) { { data:, usage: { prompt_tokens: 3, total_tokens: 3 } } }
+      send_input(route, %w[one two three])
+    end
+
+    expect(answer.call(2, 0, 1).vectors).to eq(vectors)
+    [[0, 0, 1], [0, 1, 1], [0, 1], [0, 1, 2, 3], [1, 2, 3], [nil, 1, 2]].each do |positions|
+      expect_refusal(:invalid_answer) { answer.call(*positions) }
+    end
+    expect(wire.calls.size).to eq(7)
+  end
+
   it 'keeps the free writer active while a priced build is only approved' do
     a = activate
     next_package = publish('other')

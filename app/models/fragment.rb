@@ -30,6 +30,7 @@ class Fragment < ApplicationRecord
   include PgSearch::Model
 
   acts_as_tenant(:organisation)
+  include EmbeddingSource
 
   belongs_to :fragmentable, polymorphic: true
 

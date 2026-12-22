@@ -41,6 +41,7 @@ class CodeSymbol < ApplicationRecord
   LANGUAGES    = %w[ruby javascript typescript python go rust].freeze
 
   acts_as_tenant(:organisation)
+  include EmbeddingSource
 
   belongs_to :project_repository
 
@@ -75,8 +76,8 @@ class CodeSymbol < ApplicationRecord
   #   - organisation_id as explicit defense-in-depth on top of the repo filter,
   #     independent of acts_as_tenant's default scope.
   # Returns an Array (not a Relation): both consumers materialize immediately.
-  def self.semantic_search(organisation:, repo_ids:, embedding:, limit:)
-    Embeddings::NearestNeighbors.call(
+  def self.semantic_search(organisation:, repo_ids:, embedding:, limit:, search_index: Embeddings::StandardIndex)
+    search_index.nearest(
       embeddable_type: 'CodeSymbol', organisation: organisation,
       query_vector: embedding, limit: limit,
       scope: where(project_repository_id: repo_ids)

@@ -31,6 +31,7 @@ class Document < ApplicationRecord
   # Trackable removed - we only want project activities
 
   acts_as_tenant(:organisation)
+  include EmbeddingSource
   include OneLineText
   belongs_to :project
   belongs_to :creator, class_name: 'User'
