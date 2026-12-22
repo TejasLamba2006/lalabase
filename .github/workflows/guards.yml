@@ -921,6 +921,7 @@ jobs:
           spec/services/embeddings/preflight_spec.rb
           spec/services/embeddings/preflight/destination_spec.rb
           spec/services/embeddings/preflight/estimate_spec.rb
+          spec/services/embeddings/preflight/cuts_spec.rb
           spec/services/embeddings/preflight/sources_spec.rb
           spec/services/embeddings/content_types_spec.rb
           spec/services/ai_sync_status_service_spec.rb
