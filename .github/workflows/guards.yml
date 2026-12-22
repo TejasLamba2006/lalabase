@@ -934,6 +934,7 @@ jobs:
           spec/services/embeddings/lifecycle/source_changes_concurrency_spec.rb
           spec/services/embeddings/lifecycle/source_changes_spec.rb
           spec/services/embeddings/lifecycle/status_spec.rb
+          spec/services/embeddings/lifecycle/switch_spec.rb
           spec/services/embeddings/lifecycle/transport_spec.rb
           spec/services/embeddings/lifecycle/work_job_spec.rb
           spec/services/embeddings/lifecycle/work_queue_spec.rb
