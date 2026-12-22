@@ -18,8 +18,9 @@ module Embeddings
       end
 
       # Once after the outermost commit: these records need a new look.
-      # `sources` are type => ids. Must not raise, the change is written.
-      def deliver(_organisation_id, _sources)
+      # `sources` are type => ids. `again` are those that stayed what they were,
+      # see SourceChanges.look_again. Must not raise, the change is written.
+      def deliver(_organisation_id, _sources, again: {})
         raise NotImplementedError
       end
 

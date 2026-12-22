@@ -16,7 +16,8 @@ module Embeddings
         @participant = participant
         @held = {}.compare_by_identity
         @open = {}.compare_by_identity
-        @changed = Hash.new { |all, organisation_id| all[organisation_id] = Hash.new { |types, type| types[type] = Set.new } }
+        @changed = books
+        @again = books
       end
 
       def join(*organisation_ids)
@@ -98,14 +99,14 @@ module Embeddings
       end
 
       def look_again(rows, organisation_id)
-        look_at([[Tree.type_of(rows.klass), rows]], organisation_id)
+        look_at([[Tree.type_of(rows.klass), rows]], organisation_id, into: @again)
       end
 
       # Kept until the last change of the outermost commit is counted, so what
       # is written several times is told once. A change that is rolled back, a
       # savepoint included, is never told. One whose transaction is over without
       # an answer was cut off by an error after the commit, and is not waited for.
-      def deliver(organisation_id, type, ids)
+      def deliver(organisation_id, type, ids, into: @changed)
         transaction = ApplicationRecord.current_transaction
         change = [organisation_id, type, ids]
         @open.delete_if { |_, earlier| earlier.closed? }
@@ -113,12 +114,17 @@ module Embeddings
         transaction.after_rollback { @open.delete(change) }
         transaction.after_commit do
           @open.delete(change)
-          @changed[organisation_id][type].merge(ids)
+          into[organisation_id][type].merge(ids)
           tell if @open.empty?
         end
       end
 
       private
+
+      # organisation => type => ids
+      def books
+        Hash.new { |all, organisation_id| all[organisation_id] = Hash.new { |types, type| types[type] = Set.new } }
+      end
 
       def rebind(type, ids, organisation_id, changes)
         return remove(type, ids, organisation_id, {}) if changes.key?('organisation_id')
@@ -137,9 +143,12 @@ module Embeddings
       end
 
       def tell
-        changed = @changed.to_h { |organisation_id, types| [organisation_id, types.transform_values(&:to_a)] }
-        @changed.clear
-        changed.each { |organisation_id, sources| @participant.deliver(organisation_id, sources) }
+        changed, again = [@changed, @again].map do |all|
+          all.to_h { |organisation_id, types| [organisation_id, types.transform_values(&:to_a)] }.tap { all.clear }
+        end
+        (changed.keys | again.keys).each do |organisation_id|
+          @participant.deliver(organisation_id, changed.fetch(organisation_id, {}), again: again.fetch(organisation_id, {}))
+        end
       end
 
       # Anything but the plain value that opens counts as closed, so does an
@@ -162,9 +171,9 @@ module Embeddings
         look_at(branch, organisation_id)
       end
 
-      def look_at(branch, organisation_id)
+      def look_at(branch, organisation_id, into: @changed)
         branch.flat_map { |type, rows| named(type, rows) }.group_by(&:first).each do |type, pairs|
-          deliver(organisation_id, type, pairs.map(&:last).uniq.sort)
+          deliver(organisation_id, type, pairs.map(&:last).uniq.sort, into:)
         end
       end
 

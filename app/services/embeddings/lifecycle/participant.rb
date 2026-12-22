@@ -38,11 +38,11 @@ module Embeddings
 
       # The change is written. Whatever goes wrong from here on is a gap in the
       # index, and never a reason to call the change itself failed.
-      def deliver(organisation_id, sources)
-        Dispatch.call(organisation_id:, authority: @authority, jobs: @jobs, sources:) if @jobs
+      def deliver(organisation_id, sources, again: {})
+        Dispatch.call(organisation_id:, authority: @authority, jobs: @jobs, sources:, again:) if @jobs
       rescue StandardError => e
         Rails.error.report(Refused.new(:undelivered), handled: true, severity: :warning, source: 'embeddings.deliver',
-                                                      context: { error: e.class.name, types: sources.keys.sort })
+                                                      context: { error: e.class.name, types: (sources.keys | again.keys).sort })
       end
 
       def accept(job, repository, arguments)

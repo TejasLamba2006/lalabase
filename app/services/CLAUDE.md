@@ -948,6 +948,8 @@ Directory overview (selection):
     is unknown: it is never repeated by itself. It leaves a gap, or a reservation to settle. The
     next run of a repository asks again for every gap of its symbols and of the vision and the
     capabilities of its project, also when it finds no difference (`SymbolPersistence.swap`).
+    While an order is under way what is missing in its target is left to it, and such a run
+    brings along only what changed (`Dispatch`).
   * ⚠️ **A repository last read as a difference cannot prove its number of symbols**
     (`symbol_count_unverified`, a rule of Preflight), so `ready` and `complete` refuse until it
     is read in full. Short of connecting it again nothing lets anybody ask for that yet.

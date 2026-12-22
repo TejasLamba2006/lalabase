@@ -326,6 +326,73 @@ RSpec.describe ProjectIndexerJob, :aggregate_failures, :chat_wire, :ci_guard, :r
     end
   end
 
+  # An order was approved for what it counted, and one worker carries it out.
+  describe 'a run while another generation is being built' do
+    let(:second) { publish('second') }
+    let(:target) { @order.target_generation_id }
+    let(:texts) { ['What it is for', 'Sends mail', 'Finds things'] }
+
+    before do
+      scan_batches_apart
+      endpoint
+      index_all
+      next_operation
+      org.update!(ai_package: second)
+      next_operation
+      @order = start(approve(kind: 'selection', package_id: second.id))
+      next_operation
+    end
+
+    def build
+      next_operation
+      Embeddings::Lifecycle::Build.call(organisation_id: org.id, authority:, place: Embeddings::Lifecycle::Place.for(@order))
+    end
+
+    it 'leaves everything that is missing there to the build' do
+      sent = endpoint
+      push('b' * 40)
+      next_operation
+      reindex('c' * 40)
+      expect([sent, queued, state]).to eq([[], [], ['ready', 'c' * 40]])
+      build
+      expect(sent.flatten).to match_array([*texts, *signatures])
+    end
+
+    it 'brings along what it changed, and nothing else' do
+      sent = endpoint
+      source('app/search.rb', 'find_all')
+      push('b' * 40, { filename: 'app/search.rb', status: 'modified' })
+      changed = CodeSymbol.where(name: 'find_all').pluck(:signature)
+      expect(sent).to eq([changed])
+      expect(filed(target, type: 'CodeSymbol')).to eq(changed.map { |text| hash_of(text) })
+      build
+      expect(sent.flatten.tally).to eq([*texts, *signatures].index_with(1))
+    end
+
+    it 'brings along what a full run changed, and no symbol that stayed' do
+      sent = endpoint
+      source('app/search.rb', 'find_all')
+      index_all
+      expect(sent).to eq([CodeSymbol.where(name: 'find_all').pluck(:signature)])
+    end
+
+    it 'leaves it to the build that is paused as well' do
+      step(:pause, @order, reason: 'operator')
+      allow(github).to receive(:changed_files).and_return([])
+      taking_part { RepoReindexJob.new.perform(ProjectRepository.find(repo.id), after_sha: 'b' * 40) }
+      expect([messages, state]).to eq([[], ['ready', 'b' * 40]])
+    end
+
+    it 'asks for what is left once the other generation serves' do
+      complete(ready(build))
+      found = CodeSymbol.where(name: 'find')
+      Embeddings::Lifecycle::Vector.where(organisation_id: org.id, generation_id: target, embeddable_id: found.ids).delete_all
+      sent = endpoint
+      push('b' * 40)
+      expect(sent).to eq([found.pluck(:signature)])
+    end
+  end
+
   describe 'what the queue gets' do
     it 'is one message for a repository that is connected, after the commit' do
       connected = nil

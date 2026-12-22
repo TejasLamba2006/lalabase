@@ -41,8 +41,8 @@ module Embeddings
     end
 
     # Rows that stay as they are when somebody has their origin read again. Who
-    # takes part looks for what is still missing for them. Nothing else ever
-    # brings back work that was given up.
+    # takes part looks for what is still missing for them, unless that is under
+    # way already. Nothing else ever brings back work that was given up.
     def look_again(rows, organisation_id)
       current&.look_again(rows, organisation_id)
     end

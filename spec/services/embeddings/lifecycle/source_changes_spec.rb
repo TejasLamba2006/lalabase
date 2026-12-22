@@ -12,10 +12,15 @@ RSpec.describe Embeddings::SourceChanges, :chat_wire, :ci_guard do
 
   let(:generations) { [generation(org), generation(org, embedding_model: 'second')] }
   let(:looked_at) { [] }
+  let(:unchanged) { [] }
   let(:participant) do
     seen = looked_at
+    same = unchanged
     Class.new(Embeddings::Lifecycle::Participant) do
-      define_method(:deliver) { |organisation_id, sources| sources.each { |type, ids| seen << [organisation_id, type, ids.sort] } }
+      define_method(:deliver) do |organisation_id, sources, again:|
+        sources.each { |type, ids| seen << [organisation_id, type, ids.sort] }
+        again.each { |type, ids| same << [organisation_id, type, ids.sort] }
+      end
     end.new(authority:)
   end
 
@@ -415,6 +420,19 @@ RSpec.describe Embeddings::SourceChanges, :chat_wire, :ci_guard do
         end
       end
       expect(looked_at).to contain_exactly([org.id, 'Note', [note.id]], [org.id, 'MeetingAnalysis', [analysis.id]])
+    end
+
+    it 'tells what changed apart from what only is to be looked at again' do
+      symbols = Array.new(2) { |n| indexed_symbol("def call_#{n}", repo:) }
+      taking_part do
+        CodeSymbol.transaction do
+          described.look_again(CodeSymbol.where(project_repository_id: repo.id), org.id)
+          symbols.first.update!(signature: 'def other')
+        end
+        described.look_again(CodeSymbol.where(id: symbols.last.id), org.id)
+      end
+      expect(looked_at).to eq([[org.id, 'CodeSymbol', [symbols.first.id]]])
+      expect(unchanged).to eq([[org.id, 'CodeSymbol', symbols.map(&:id).sort], [org.id, 'CodeSymbol', [symbols.last.id]]])
     end
 
     it 'still tells of the next one when the work after a commit was broken off' do

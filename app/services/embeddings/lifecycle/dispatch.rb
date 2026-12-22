@@ -8,6 +8,10 @@ module Embeddings
     # there is closed: whether anything may be sent is asked when the work is
     # done. A record is worked on without a place as well, its words are
     # searched in any case. An input of its own is not.
+    #
+    # While a generation is being built, nearly everything is missing in it. That
+    # belongs to its order, which was approved for it and has one worker. What
+    # changed goes there beside the order, and what stayed the same does not.
     class Dispatch
       # Inputs of their own that are read at once. What is open among them goes
       # out together, so a few gaps in many symbols are one request.
@@ -16,16 +20,18 @@ module Embeddings
 
       def self.call(**) = new(**).call
 
-      # sources: type => ids
-      def initialize(organisation_id:, authority:, jobs:, sources:)
+      # sources: type => ids that changed. again: those that only may have a gap.
+      def initialize(organisation_id:, authority:, jobs:, sources:, again: {})
         @organisation_id = organisation_id
         @lifecycle = Lifecycle.new(organisation_id:, authority:)
         @jobs = jobs
         @sources = sources
+        @again = again
       end
 
       def call
         @place = @lifecycle.place
+        @sources = @sources.merge(@again) { |_, changed, same| changed | same } unless @place&.order_id
         ActsAsTenant.with_tenant(Organisation.find(@organisation_id)) do
           @sources.sort.each do |type, ids|
             next unless @place || owner?(type)
