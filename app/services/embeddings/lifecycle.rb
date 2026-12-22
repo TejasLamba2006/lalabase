@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 # Decide which generation may serve and serialize explicit changes for one tenant.
-# Entry point: resolve, preview, approve, execute, embed, current?, read, commit
+# Entry point: resolve, status, preview, approve, execute, embed, current?, read, commit, discard
 module Embeddings
   # Internal only. Reads use a fresh snapshot. Each command owns its commit,
   # including the deferred predecessor check. Never wrap transport in either.
@@ -77,6 +77,23 @@ module Embeddings
 
     def resolve
       snapshot { |store| Resolution.new(store:).decision }
+    end
+
+    # What stands and what would answer. Looking changes nothing.
+    def status
+      snapshot { |store| Status.new(store:).report }
+    end
+
+    # Removes the vectors of one generation that was cancelled, in slices so
+    # that a large stock does not hold up the changes of the sources.
+    # @return [Integer] rows removed
+    def discard(generation_id:)
+      removed = 0
+      loop do
+        slice = snapshot(write: :exclusive) { |store| Retention.new(store:).discard(generation_id) }
+        removed += slice
+        return removed if slice < Retention::SLICE
+      end
     end
 
     # Where a change is written, whether or not the way there is open now.
