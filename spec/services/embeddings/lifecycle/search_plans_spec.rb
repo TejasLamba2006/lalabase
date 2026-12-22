@@ -58,13 +58,15 @@ RSpec.describe Embeddings::Lifecycle::Neighbors, :ci_guard, :chat_wire, :real_tr
     SQL
   end
 
-  # Make the planner take the ANN index although the stock is small.
-  def through_the_index
-    db.execute('SET enable_sort = off; SET enable_seqscan = off')
+  # Make the planner take the ANN index although the stock is small. Whether
+  # such a scan goes on once its candidates are used up is a setting whose
+  # default differs between versions of pgvector (on since 1.0), so it is named.
+  def through_the_index(iterative: 'off')
+    db.execute("SET enable_sort = off; SET enable_seqscan = off; SET hnsw.iterative_scan = #{iterative}")
     tables.each { |table| db.execute("ANALYZE #{table}") }
     yield
   ensure
-    db.execute('RESET enable_sort; RESET enable_seqscan')
+    db.execute('RESET enable_sort; RESET enable_seqscan; RESET hnsw.iterative_scan')
   end
 
   [768, 1024, 1536, 3072].product(names.keys).each do |dims, type|
@@ -110,6 +112,11 @@ RSpec.describe Embeddings::Lifecycle::Neighbors, :ci_guard, :chat_wire, :real_tr
 
         expect(hits.map { |hit| hit.record.id }).to eq(exact(type, permitted, current, question, 4))
         expect(hits.map(&:distance)).to eq(hits.map(&:distance).sort)
+        # A scan that goes on by itself is enough, and answers the same.
+        continued = nil
+        sent = through_the_index(iterative: 'strict_order') { statements { continued = nearest(query, type:, scope:, limit: 4) } }
+        expect(sent.size).to eq(1)
+        expect(continued.map { |hit| hit.record.id }).to eq(hits.map { |hit| hit.record.id })
         everything = nearest(query, type:, limit: 12).map { |hit| hit.record.id }
         expect(everything).to eq(exact(type, own, current, question, 12))
       end
