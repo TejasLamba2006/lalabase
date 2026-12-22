@@ -403,7 +403,6 @@ class EmbeddingProcessingService
   # back: the owner is read again under its lock, and the swap is one transaction.
   def swap_fragments
     record.class.transaction do
-      Embeddings::SourceChanges.join(record.organisation_id)
       record.lock!
       write_fragments unless superseded_version? || opted_out? || record.plain_text_version.blank?
     end

@@ -244,7 +244,6 @@ class Meeting < ApplicationRecord
   # that answers false treats the meeting as gone from that project. Call it
   # inside the write's transaction. Guard: spec/architecture/meeting_lock_guard_spec.rb.
   def lock_in_project!(authorized_project_id)
-    Embeddings::SourceChanges.join(organisation_id)
     lock!
     project_id == authorized_project_id
   end

@@ -147,9 +147,7 @@ RSpec.describe Embeddings::SourceChanges, :chat_wire, :ci_guard do
 
   # No actor opens these transactions: the row of the source is locked in them
   # before anything is written.
-  describe 'a row that is locked before it is written', type: :request do
-    let(:token) { create(:personal_access_token, user: admin, organisations: [org], read_only: false) }
-
+  describe 'a row that is locked before it is written' do
     # What the block locks, in order: the organisation first, then the row.
     def first_locks(&)
       locks = capture_sql { taking_part(&) }.filter_map do |statement|
@@ -165,18 +163,44 @@ RSpec.describe Embeddings::SourceChanges, :chat_wire, :ci_guard do
       expect(first_locks { Meeting.transaction { meeting.lock_in_project!(project.id) } }).to eq(%i[organisation meetings])
     end
 
+    # What a job stores about the suggested tickets of a meeting.
+    { 'its suggestions' => ->(meeting) { Meetings::TicketSuggestionService.new(meeting:).send(:persist_run, []) },
+      'no suggestion' => ->(meeting) { Meetings::TicketSuggestionService.new(meeting:).send(:persist_no_source) },
+      'an error' => ->(meeting) { Meetings::TicketSuggestionService.new(meeting:).send(:record_error, 'words') },
+      'that it was given up' => ->(meeting) { Meetings::TicketSuggestionJob.new.send(:clear_abandoned_flag, meeting) },
+      'a run that failed' => lambda do |meeting|
+        MeetingTicketSuggestionRun.create!(meeting:, organisation: meeting.organisation, project_id: meeting.project_id, meeting_title: 'T',
+                                           project_title: 'P', job_id: SecureRandom.uuid, status: :running).mark_failed!
+      end }.each do |name, step|
+      it "waits for the organisation first, at a meeting that is told #{name}" do
+        meeting.update!(suggestions_creation_flag: true)
+        expect(first_locks { step.call(meeting) }).to eq(%i[organisation meetings])
+      end
+    end
+
+    it 'waits for the organisation first, at every kind of source and what it hangs on' do
+      [ticket, post, post_file, ticket_file, note, meeting, analysis, version, document, page, set, repo, project].each do |row|
+        table = row.class.table_name.to_sym
+        expect([table, first_locks { row.with_lock { nil } }]).to eq([table, [:organisation, table]])
+      end
+    end
+
     it 'waits for the organisation first, at the title of a ticket' do
       change = Tickets::Change.parse({ title: 'By the rule' }, actor: admin)
       ticket
       expect(first_locks { expect(change.write(ticket:, project:)).to be_written }).to eq(%i[organisation tickets])
     end
 
-    it 'waits for the organisation first, at a ticket over a token' do
-      headers = { 'Authorization' => "Bearer #{token.token}" }
-      ticket
-      locks = first_locks { patch "/api/v1/tickets/#{ticket.id}", params: { ticket: { assignee_ids: [] } }, headers:, as: :json }
-      expect(response).to have_http_status(:ok)
-      expect(locks).to eq(%i[organisation tickets])
+    describe 'over a token', type: :request do
+      let(:token) { create(:personal_access_token, user: admin, organisations: [org], read_only: false) }
+
+      it 'waits for the organisation first, at a ticket' do
+        headers = { 'Authorization' => "Bearer #{token.token}" }
+        ticket
+        locks = first_locks { patch "/api/v1/tickets/#{ticket.id}", params: { ticket: { assignee_ids: [] } }, headers:, as: :json }
+        expect(response).to have_http_status(:ok)
+        expect(locks).to eq(%i[organisation tickets])
+      end
     end
   end
 
@@ -342,6 +366,17 @@ RSpec.describe Embeddings::SourceChanges, :chat_wire, :ci_guard do
       end
     end
 
+    it 'withdraws the files of a comment that becomes private in any other way as well' do
+      [->(row) { row.update!(is_private: true) }, ->(row) { Post.where(id: row.id).update_all(is_private: true) }, ->(row) { row.update_columns(is_private: true) }]
+        .each do |change|
+          words = create(:post, organisation: org, ticket:, user: admin, content: 'Words', visible_to_user: admin)
+          file = indexed(create(:post_document, organisation: org, post: words, plain_text_version: 'File'))
+          indexed(words)
+          taking_part { change.call(words) }
+          expect([left(file), left(words.fragments.sole)]).to eq([[[0, 0]], [[2, 1]]])
+        end
+    end
+
     it 'withdraws the text of a file that is taken off' do
       expect_gone(indexed(ticket_file), standard: 1) { ticket_file.ticket_document_file.purge }
     end
@@ -349,6 +384,15 @@ RSpec.describe Embeddings::SourceChanges, :chat_wire, :ci_guard do
 
   describe 'subtasks' do
     let(:child) { create(:ticket, organisation: org, project:, parent: ticket, content: nil) }
+
+    it 'takes the subtasks along when the project of their parent alone changes' do
+      [->(to) { Ticket.where(id: ticket.id).update_all(project_id: to.id) }, ->(to) { ticket.update_columns(project_id: to.id) }].each do |move|
+        input = indexed(create(:ticket, organisation: org, project:, parent: ticket, content: nil))
+        taking_part { move.call(create(:project, organisation: org)) }
+        expect(left(input)).to eq([[0, 1]])
+        expect(looked_at.flat_map(&:last)).to include(input.fragmentable_id)
+      end
+    end
 
     it 'looks at the subtasks again when their parent goes' do
       inputs = [indexed(child)]

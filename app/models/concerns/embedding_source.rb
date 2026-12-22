@@ -20,6 +20,13 @@ module EmbeddingSource
     RELATIONS.each { |relation| relation_delegate_class(relation).include(Embeddings::SourceChanges::BulkWrites) }
   end
 
+  # A row that is locked before it is changed: the lock of the organisation comes
+  # first here as well. Also behind #with_lock.
+  def lock!(*)
+    join_source_changes if Embeddings::SourceChanges.current && self.class.connection.transaction_open?
+    super
+  end
+
   def update_columns(attributes)
     session = Embeddings::SourceChanges.current
     changes = Embeddings::SourceChanges::BulkWrites.changes(self.class, attributes) if session

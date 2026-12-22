@@ -35,7 +35,6 @@ module Actors
       with_error_mapping do
         with_actor_context do
           ActiveRecord::Base.transaction do
-            Embeddings::SourceChanges.join
             @meeting.lock!
             allowed = MeetingPolicy.new(@current_user, @meeting).update? &&
                       ProjectPolicy.new(@current_user, @meeting.project).area_access?(:tickets, :write)
