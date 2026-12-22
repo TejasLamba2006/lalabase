@@ -15,6 +15,9 @@ module Lalabase
       # Rows per statement, where no request has to carry their texts.
       SWAP_SLICE = 1000
 
+      # What a model wrote about the whole project, once.
+      PROJECT_TEXTS = [ProjectLayer4Vision, ProjectCapability].freeze
+
       # What the extractor says about a symbol. Two that agree in all of it are the same.
       EXTRACTED = %i[symbol_type name qualified_name file_path start_line end_line signature language metadata].freeze
 
@@ -80,35 +83,40 @@ module Lalabase
       # (Embeddings::SourceChanges): the files were read before, nothing in here
       # leaves the process, and two runs of one repository take turns. A symbol that
       # is still the same keeps its row, and with it the vector: reading a repository
-      # again asks nobody for what is there. It asks for what is still missing.
+      # again asks nobody for what is there. It asks for what is still missing in all
+      # of the repository, whichever files changed: an indexed one is read in
+      # differences from then on, and nobody edits a symbol.
       #
       # @param file_paths [Array<String>, nil] replace these files alone, which are
-      #   the difference to the commit `base`
+      #   the difference to the commit `base`. An empty one replaces nothing.
+      # @param standing [Array<Class>] the texts of the project that were there before
+      #   this run. What it wrote itself is on its way already.
+      # @yieldreturn [Hash] what the index vouches for from now on, asked under its lock
       # @return [Boolean] false when another run has moved the index on from `base`
-      def swap(index:, symbols:, state:, file_paths: nil, base: nil)
+      def swap(index:, symbols: [], file_paths: nil, base: nil, standing: PROJECT_TEXTS)
         ActsAsTenant.with_tenant(index.organisation) do
           CodeSymbol.transaction do
-            Embeddings::SourceChanges.join(index.organisation_id)
             index.lock!
             next false if file_paths && index.last_indexed_commit != base
 
-            old = CodeSymbol.where(project_repository_id: index.project_repository_id)
-            old = old.where(file_path: file_paths) if file_paths
-            kept, gone, added = difference(old, rows_for(index.project_repository, symbols))
+            repo = index.project_repository
+            stock = CodeSymbol.where(project_repository_id: repo.id)
+            gone, added = difference(file_paths ? stock.where(file_path: file_paths) : stock, rows_for(repo, symbols))
             gone.each_slice(SWAP_SLICE) { |ids| CodeSymbol.where(id: ids).delete_all }
             added.each_slice(SWAP_SLICE) { |rows| CodeSymbol.insert_all(rows) }
-            Embeddings::SourceChanges.look_again(CodeSymbol, kept, index.organisation_id)
-            index.update!(state)
+            [stock, *standing.map { |text| text.where(project_id: repo.project_id) }].each do |rows|
+              Embeddings::SourceChanges.look_again(rows, index.organisation_id)
+            end
+            index.update!(yield)
           end
         end
       end
 
-      # The ids that stay, the ids that go and the rows that come. The same symbol can
-      # stand in a file twice.
+      # The ids that go and the rows that come. The same symbol can stand in a file twice.
       def difference(old, rows)
         stock = old.pluck(:id, *EXTRACTED).group_by { |_, *values| values }.transform_values { |same| same.map(&:first) }
-        kept, added = rows.map { |row| stock[row.values_at(*EXTRACTED).map(&:as_json)]&.shift || row }.partition { |found| found.is_a?(String) }
-        [kept, stock.values.flatten, added]
+        added = rows.reject { |row| stock[row.values_at(*EXTRACTED).map(&:as_json)]&.shift }
+        [stock.values.flatten, added]
       end
 
       def rows_for(repo, symbols)

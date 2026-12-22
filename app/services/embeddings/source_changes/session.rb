@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 # Answers each change of a source while somebody takes part.
-# Entry point: join, revise, revise_all, revise_part, inserted, deliver
+# Entry point: join, revise, revise_all, revise_part, inserted, look_again
 module Embeddings
   module SourceChanges
     # The order of every change: the lock of the organisation, then what is
@@ -95,6 +95,10 @@ module Embeddings
         join(organisation_id)
         withdraw(organisation_id, Tree.parts(type, Tree.rows(type, organisation_id).where(id:), organisation_id))
         deliver(organisation_id, type, [id]) if renewed
+      end
+
+      def look_again(rows, organisation_id)
+        look_at([[Tree.type_of(rows.klass), rows]], organisation_id)
       end
 
       # Kept until the last change of the outermost commit is counted, so what

@@ -58,6 +58,12 @@ RSpec.describe ProjectIndexerJob, :aggregate_failures, :chat_wire, :ci_guard, :r
     pass_on(RepoReindexJob, after_sha: sha)
   end
 
+  # A person asks for it, and the host names this commit.
+  def reindex(sha, *changed)
+    allow(github).to receive_messages(latest_commit_sha: sha, changed_files: changed)
+    pass_on(RepoReindexJob, trigger: 'manual', triggered_by_user_id: admin.id)
+  end
+
   def symbols = CodeSymbol.where(project_repository_id: repo.id).order(:file_path, :start_line).pluck(:name)
   def signatures = CodeSymbol.order(:id).pluck(:signature)
   def state = ProjectIndex.where(project_repository_id: repo.id).pick(:status, :last_indexed_commit)
@@ -98,6 +104,17 @@ RSpec.describe ProjectIndexerJob, :aggregate_failures, :chat_wire, :ci_guard, :r
       taking_part { ProjectIndexerJob.new.perform(ProjectRepository.find(repo.id)) }
       asked = messages.select { |message| message['type'] == 'CodeSymbol' }.flat_map { |message| message['inputs'].map(&:first) }
       expect(CodeSymbol.where(id: asked).pluck(:name)).to eq(['find'])
+    end
+
+    it 'packs a few gaps in many symbols together' do
+      endpoint
+      source('app/search.rb', *Array.new(8) { |n| "find_#{n}" })
+      index_all
+      gaps = CodeSymbol.order(:id).ids.values_at(0, 4, 9)
+      Embeddings::Lifecycle::Vector.where(organisation_id: org.id, embeddable_id: gaps).delete_all
+      stub_const('Embeddings::Lifecycle::Dispatch::ROOM', 2)
+      taking_part { ProjectIndexerJob.new.perform(ProjectRepository.find(repo.id)) }
+      expect(messages.map { |message| message['inputs'].map(&:first) }).to eq([gaps.first(2), gaps.last(1)])
     end
 
     it 'replaces what changed since the last run, and asks for nothing that is there' do
@@ -178,10 +195,10 @@ RSpec.describe ProjectIndexerJob, :aggregate_failures, :chat_wire, :ci_guard, :r
       index_all
       sent = endpoint
       index_all
-      expect(sent).to eq([signatures])
+      expect(sent.flatten).to match_array(['What it is for', 'Sends mail', 'Finds things', *signatures])
       expect_covered
       index_all
-      expect(sent.size).to eq(1)
+      expect(sent.flatten.size).to eq(6)
     end
 
     it 'reads the repository without anybody to write for, and sends nothing' do
@@ -240,12 +257,71 @@ RSpec.describe ProjectIndexerJob, :aggregate_failures, :chat_wire, :ci_guard, :r
       expect(state).to eq(['failed', 'a' * 40])
     end
 
+    it 'asks for nothing when there is no difference, and moves the commit on' do
+      sent = endpoint
+      push('b' * 40)
+      expect(state).to eq(['ready', 'b' * 40])
+      reindex('c' * 40)
+      expect(state).to eq(['ready', 'c' * 40])
+      expect(sent).to eq([])
+      expect(ProjectIndexRun.order(:created_at).pluck(:trigger, :status, :files_count).last).to eq(['manual', 'ready', 0])
+    end
+
     it 'has the symbols of a repository that moves to another project looked at again' do
       elsewhere = create(:project, organisation: org)
       sent = endpoint
       taking_part { ProjectRepository.find(repo.id).update!(project: elsewhere) }
       work_off
       expect(sent.flatten).to match_array(signatures)
+      expect_covered
+    end
+  end
+
+  # A repository that is indexed is read in differences from then on.
+  describe 'what an earlier run was left without' do
+    let(:texts) { ['What it is for', 'Sends mail', 'Finds things'] }
+
+    before do
+      wire.on_request = ->(_call) { raise Errno::ECONNRESET }
+      index_all
+      expect([state, db.select_value('SELECT COUNT(*) FROM embedding_vectors')]).to eq([['ready', commit], 0])
+      next_operation
+    end
+
+    it 'is asked for again by a person who has nothing new to read' do
+      sent = endpoint
+      reindex(commit)
+      expect(sent.flatten).to match_array([*texts, *signatures])
+      expect_covered
+      reindex(commit)
+      expect(sent.flatten.size).to eq(6)
+    end
+
+    it 'is asked for again by a push without a difference' do
+      sent = endpoint
+      push('b' * 40)
+      expect(sent.flatten).to match_array([*texts, *signatures])
+      expect_covered
+    end
+
+    it 'is asked for again by a push that changes another file' do
+      sent = endpoint
+      source('app/search.rb', 'find_all')
+      push('b' * 40, { filename: 'app/search.rb', status: 'modified' })
+      expect(symbols).to eq(%w[send_mail keep_mail find_all])
+      expect(sent.flatten).to match_array([*texts, *signatures])
+      expect_covered
+    end
+
+    it 'is asked for again by the push after one that failed' do
+      unreachable << true
+      expect { push('b' * 40, { filename: 'app/search.rb', status: 'modified' }) }.to raise_error('the host does not answer')
+      expect(state).to eq(['failed', commit])
+      unreachable.clear
+      endpoint
+      source('app/search.rb', 'find_all')
+      push('c' * 40, { filename: 'app/search.rb', status: 'modified' })
+      expect(state).to eq(['ready', 'c' * 40])
       expect_covered
     end
   end
@@ -332,6 +408,40 @@ RSpec.describe ProjectIndexerJob, :aggregate_failures, :chat_wire, :ci_guard, :r
       expect(symbols).to eq(%w[send_mail keep_mail of_late_push])
       expect(state.last).to eq('d' * 40)
       expect_covered
+    end
+
+    # The revert has the files of the commit the index stood at when it was asked.
+    { 'the host' => { after_sha: 'c' * 40 }, 'a person' => { trigger: 'manual' } }.each do |name, arguments|
+      it "reads everything again when a push came in between, for a revert that #{name} tells of" do
+        asked = Queue.new
+        release = Queue.new
+        allow(github).to receive(:latest_commit_sha).and_return('c' * 40)
+        allow(github).to receive(:changed_files) do |head:, **|
+          next [{ filename: 'app/search.rb', status: 'modified' }] unless head == 'c' * 40
+
+          asked << true
+          release.pop
+          []
+        end
+        by = Embeddings::Lifecycle::Participant.new(authority:, jobs: GenerationWork)
+        record = ProjectRepository.find(repo.id)
+        revert, pid = in_thread(:revert, tenant: org) { Embeddings::SourceChanges.with(by) { RepoReindexJob.new.perform(record, **arguments) } }
+        Timeout.timeout(20) { asked.pop }
+        source('app/search.rb', 'find_all')
+        next_operation
+        taking_part { RepoReindexJob.new.perform(ProjectRepository.find(repo.id), after_sha: 'b' * 40) }
+        expect([state, symbols.last]).to eq([['ready', 'b' * 40], 'find_all'])
+        source('app/search.rb', 'find')
+        commit.replace('c' * 40)
+        release << true
+        values_of(revert)
+        next_operation
+        work_off
+        expect([state, symbols.last]).to eq([['ready', 'c' * 40], 'find'])
+        expect_covered
+      ensure
+        stop([revert], [pid], release)
+      end
     end
 
     it 'never files the symbols of one commit under another one' do

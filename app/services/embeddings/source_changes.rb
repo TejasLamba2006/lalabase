@@ -43,8 +43,8 @@ module Embeddings
     # Rows that stay as they are when somebody has their origin read again. Who
     # takes part looks for what is still missing for them. Nothing else ever
     # brings back work that was given up.
-    def look_again(klass, ids, organisation_id)
-      current&.deliver(organisation_id, klass.name, ids) if ids.any?
+    def look_again(rows, organisation_id)
+      current&.look_again(rows, organisation_id)
     end
 
     # A repository changed outside: it was connected, somebody pushed, or a

@@ -68,10 +68,14 @@ class ProjectIndexerJob < ApplicationJob
                   error_message: nil)
     project = repo.project
 
+    standing = Lalabase::Indexer::SymbolPersistence::PROJECT_TEXTS
     cloner = Lalabase::Indexer::GitCloner.new(repo)
     cloner.call do |path|
       scan = Lalabase::Indexer::RepoScanner.new(path).call
-      return false if first_repo_for_project?(project) && !generate_layer_4_and_3(project, repo.organisation, scan, &check_access)
+      if first_repo_for_project?(project)
+        standing = []
+        return false unless generate_layer_4_and_3(project, repo.organisation, scan, &check_access)
+      end
       return false unless generate_layer_1(repo, index, path, &check_access)
     end
 
@@ -80,7 +84,7 @@ class ProjectIndexerJob < ApplicationJob
     state = { status: 'ready', layer_4_status: 'ready', layer_3_status: 'ready',
               layer_1_status: 'ready', last_indexed_at: Time.current,
               last_indexed_commit: cloner.cloned_commit }
-    vectors_elsewhere? ? Lalabase::Indexer::SymbolPersistence.swap(index:, symbols: @symbols, state:) : index.update!(state)
+    vectors_elsewhere? ? Lalabase::Indexer::SymbolPersistence.swap(index:, symbols: @symbols, standing:) { state } : index.update!(state)
     # Make it visible if the HEAD commit could NOT be captured (rev-parse
     # failed → nil): the index is 'ready', but the next push degrades again to a
     # full reindex for lack of a baseline. Silently this would be hard to

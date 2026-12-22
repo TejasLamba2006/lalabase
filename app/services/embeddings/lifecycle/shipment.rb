@@ -11,7 +11,7 @@ module Embeddings
     class Shipment
       ATTEMPTS = 3
 
-      # Looked at again with the next run that has read their repository.
+      # Looked at again with the next run of their repository.
       PENDING = :revision_unverified
 
       # The inputs that have the vector of their current text.

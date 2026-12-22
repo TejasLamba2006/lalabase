@@ -9,6 +9,11 @@ module Embeddings
     # done. A record is worked on without a place as well, its words are
     # searched in any case. An input of its own is not.
     class Dispatch
+      # Inputs of their own that are read at once. What is open among them goes
+      # out together, so a few gaps in many symbols are one request.
+      SLICE = 1000
+      ROOM = OrganisationReindexer::BATCH_SIZE
+
       def self.call(**) = new(**).call
 
       # sources: type => ids
@@ -23,9 +28,9 @@ module Embeddings
         @place = @lifecycle.place
         ActsAsTenant.with_tenant(Organisation.find(@organisation_id)) do
           @sources.sort.each do |type, ids|
-            next unless @place || SourceChanges::Tree::OWNERS.include?(type)
+            next unless @place || owner?(type)
 
-            ids.sort.each_slice(OrganisationReindexer::BATCH_SIZE) { |slice| @jobs.enqueue_all(messages(type, slice)) }
+            ids.sort.each_slice(owner?(type) ? ROOM : SLICE) { |slice| @jobs.enqueue_all(messages(type, slice)) }
           end
         end
       end
@@ -34,16 +39,21 @@ module Embeddings
 
       def messages(type, ids)
         inputs = texts(type, ids).map { |id, text| [id, ContentEmbedding.source_hash_for(text)] }
-        groups = SourceChanges::Tree::OWNERS.include?(type) ? inputs.map { |input| [input] } : [inputs - filed(type, ids)]
-        groups.reject(&:empty?).map do |group|
+        inputs.reject! { |input| filed.include?([type, *input]) } unless owner?(type)
+        inputs.each_slice(owner?(type) ? 1 : ROOM).map do |group|
           Message.new(organisation_id: @organisation_id, role: @place ? 'writer' : 'local', place: @place, work: 'content', type:, inputs: group)
         end
       end
 
+      def owner?(type) = SourceChanges::Tree::OWNERS.include?(type)
+
       # What has its vector already, for instance a symbol that was only read again.
-      def filed(type, ids)
-        Vector.of(organisation_id: @organisation_id, generation_id: @place.generation_id)
-              .where(embeddable_type: type, embeddable_id: ids).pluck(:embeddable_id, :source_hash)
+      # Asked for all kinds together, in parts.
+      def filed
+        @filed ||= @sources.slice(*SourceChanges::Tree::INPUTS).then do |inputs|
+          vectors = Vector.of(organisation_id: @organisation_id, generation_id: @place.generation_id).where(embeddable_type: inputs.keys)
+          inputs.values.flatten.each_slice(SLICE).flat_map { |ids| vectors.where(embeddable_id: ids).pluck(:embeddable_type, :embeddable_id, :source_hash) }.to_set
+        end
       end
 
       # What is gone meanwhile needs no message.

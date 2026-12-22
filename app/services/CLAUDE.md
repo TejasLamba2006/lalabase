@@ -935,8 +935,9 @@ Directory overview (selection):
     statements included) take the tenant lock in front of every row lock, withdraw the vectors
     of all generations in the transaction of the change and tell the participant once after
     the outermost commit. Without a participant they do nothing. `source_changes/tree.rb` says
-    what hangs on what. A transaction of its own that locks the row of a source before it
-    changes it calls `SourceChanges.join` first (actors do). ⚠️ Not covered: raw SQL
+    what hangs on what. `lock!` and `with_lock` of a source take the tenant lock first by
+    themselves. A transaction that locks rows through a relation (`.lock`) calls
+    `SourceChanges.join` in front of it (`BaseActor` does). ⚠️ Not covered: raw SQL
     (`Demo::Reset`, `Documents::NumberVersions`) and bulk statements on the tables of Action
     Text and Active Storage, which are answered for one row at a time.
     ⚠️ The final comparison relies on EVERY writing process taking part.
@@ -944,8 +945,12 @@ Directory overview (selection):
     through `Shipment`, which judges an input when it is read, in front of the request and at the
     commit. No transaction and no tenant lock during HTTP. `Claims` are session advisory locks,
     so they need a pooler that keeps the session. What came of a request without an answer
-    is unknown: it is never repeated by itself. It leaves a gap, or a reservation to settle. A
-    symbol with a gap is asked for again by the next run that has read its repository.
+    is unknown: it is never repeated by itself. It leaves a gap, or a reservation to settle. The
+    next run of a repository asks again for every gap of its symbols and of the vision and the
+    capabilities of its project, also when it finds no difference (`SymbolPersistence.swap`).
+  * ⚠️ **A repository last read as a difference cannot prove its number of symbols**
+    (`symbol_count_unverified`, a rule of Preflight), so `ready` and `complete` refuse until it
+    is read in full. Short of connecting it again nothing lets anybody ask for that yet.
   * ⚠️ **Time under the exclusive lock**: every change of the organisation waits for the second
     look of `ready` and `complete`, which grows with the stock (about a second for 10,000
     fragments), and for each commit of a build. Both cut only texts that are new to them

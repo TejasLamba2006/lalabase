@@ -78,10 +78,8 @@ class RepoReindexJob < ApplicationJob
       # history even when there was nothing to do; a push stays silent (a no-op
       # push would only be noise).
       if changed.empty?
-        # A previous attempt can have stopped before touching any layer.
-        # An empty diff cannot repair an incomplete layer.
-        index.assign_attributes(status: 'ready', error_message: nil) if index.status == 'failed' && [index.layer_1_status, index.layer_3_status, index.layer_4_status].all?('ready')
-        index.update!(last_indexed_commit: after_sha)
+        return full_reindex(repo, trigger) unless advance(index, after_sha)
+
         record_noop_run(repo, after_sha, triggered_by_user_id) if trigger == 'manual'
         return
       end
@@ -94,6 +92,21 @@ class RepoReindexJob < ApplicationJob
 
   def valid_commit_sha?(sha)
     sha.to_s.match?(COMMIT_SHA_PATTERN)
+  end
+
+  # @return [Boolean] false when the empty diff was taken from a commit the index has
+  #   left meanwhile. Only a run with somebody taking part looks (SymbolPersistence.swap).
+  def advance(index, after_sha)
+    return index.update!(unchanged(index, after_sha)) unless vectors_elsewhere?
+
+    Lalabase::Indexer::SymbolPersistence.swap(index:, file_paths: [], base: index.last_indexed_commit) { unchanged(index, after_sha) }
+  end
+
+  # A previous attempt can have stopped before touching any layer.
+  # An empty diff cannot repair an incomplete layer.
+  def unchanged(index, after_sha)
+    settled = index.status == 'failed' && [index.layer_1_status, index.layer_3_status, index.layer_4_status].all?('ready')
+    { last_indexed_commit: after_sha, **(settled ? { status: 'ready', error_message: nil } : {}) }
   end
 
   # Delegate to a full re-index, preserving the original trigger so the run history
@@ -192,9 +205,10 @@ class RepoReindexJob < ApplicationJob
       # Files and commit change together there. A difference to a commit that is no
       # longer the last one says nothing, like one that could not be read.
       if vectors_elsewhere?
-        moved_on = !Lalabase::Indexer::SymbolPersistence.swap(index:, symbols: new_symbols, file_paths: clear_paths, base:,
-                                                              state: { **state, last_indexed_at: Time.current })
-        return full_reindex(repo, trigger) if moved_on
+        swapped = Lalabase::Indexer::SymbolPersistence.swap(index:, symbols: new_symbols, file_paths: clear_paths, base:) do
+          { **state, last_indexed_at: Time.current }
+        end
+        return full_reindex(repo, trigger) unless swapped
 
         next
       end
