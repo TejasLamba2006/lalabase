@@ -391,6 +391,7 @@ class EmbeddingProcessingService
     # transactional, and one line to rule out.
     return tokens.first if tokens.size == 1 && existing.map(&:plain_text_content).sort == texts.sort
 
+    @renewed = true
     new_version_token = create_version_token
     texts.each { |fragment_text| create_fragment(fragment_text, new_version_token) }
     delete_old_fragments(new_version_token)
@@ -415,8 +416,10 @@ class EmbeddingProcessingService
   def hand_over(version_token)
     written = Embeddings::SourceChanges.current.write(record.organisation_id, 'Fragment', fragments_of(version_token).ids)
     return if purge_if_opted_out_or_gone?
+    return mark_embeddings_as_successful if written
 
-    written ? mark_embeddings_as_successful : pause_embeddings
+    # Work without a place of its own says nothing about vectors that are there.
+    pause_embeddings unless written.nil? && !@renewed
   end
 
   # Reuse the catch-up rules for each transfer without loading the entire

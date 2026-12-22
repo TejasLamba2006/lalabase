@@ -102,7 +102,7 @@ class RepoReindexJob < ApplicationJob
   # connector (initial) or nobody, and a manual full fallback is a rare edge (no
   # baseline commit / head-resolve failure) — not worth widening that job's contract.
   def full_reindex(repo, trigger)
-    ProjectIndexerJob.perform_later(repo, trigger: trigger)
+    Embeddings::SourceChanges.pass_on(ProjectIndexerJob, repo, trigger: trigger)
   end
 
   # Resolve the connected repo's default-branch HEAD for a manual reindex (no push

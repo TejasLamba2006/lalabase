@@ -17,18 +17,20 @@ module Embeddings
         raise NotImplementedError
       end
 
-      # After the outermost commit: these records need a new look.
-      def deliver(_organisation_id, _type, _ids)
+      # Once after the outermost commit: these records need a new look.
+      # `sources` are type => ids. Must not raise, the change is written.
+      def deliver(_organisation_id, _sources)
         raise NotImplementedError
       end
 
-      # A job of the standard index is about to be enqueued. True when it was
-      # taken over and must not be.
-      def accept(_job)
+      # A run over a repository that changed is asked for. True when it was
+      # taken over, false when the job itself has to be enqueued.
+      def accept(_job, _repository, _arguments)
         raise NotImplementedError
       end
 
-      # Now, outside a transaction. True when each of them has its vector.
+      # Now, outside a transaction. True when each of them has its vector, nil
+      # when that is not for this work to say.
       def write(_organisation_id, _type, _ids)
         raise NotImplementedError
       end
