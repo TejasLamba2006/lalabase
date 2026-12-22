@@ -6,8 +6,9 @@ module Embeddings
   class Lifecycle
     # One pass over the inputs that are missing when it begins, one build per
     # organisation at a time. A later change comes the ordinary way, and a gap
-    # that is left is shown and stops the handover. Nothing starts a second
-    # pass by itself.
+    # that is left is shown and stops the handover: so are the symbols of a
+    # repository that was being read just then. Nothing starts a second pass by
+    # itself, whoever runs the order gives it again.
     #
     # Every request takes a reservation first, and the vectors commit together
     # with its settlement. A request whose outcome is unknown or useless keeps

@@ -949,7 +949,8 @@ Directory overview (selection):
     next run of a repository asks again for every gap of its symbols and of the vision and the
     capabilities of its project, also when it finds no difference (`SymbolPersistence.swap`).
     While an order is under way what is missing in its target is left to it, and such a run
-    brings along only what changed (`Dispatch`).
+    brings along only what changed (`Dispatch`). Symbols of a repository that is being read
+    while the build passes stay a gap that stops the handover until the build is run again.
   * ⚠️ **A repository last read as a difference cannot prove its number of symbols**
     (`symbol_count_unverified`, a rule of Preflight), so `ready` and `complete` refuse until it
     is read in full. Short of connecting it again nothing lets anybody ask for that yet.

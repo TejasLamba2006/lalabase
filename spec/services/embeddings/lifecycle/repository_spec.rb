@@ -383,6 +383,20 @@ RSpec.describe ProjectIndexerJob, :aggregate_failures, :chat_wire, :ci_guard, :r
       expect([messages, state]).to eq([[], ['ready', 'b' * 40]])
     end
 
+    it 'stops the handover for symbols that were being read when the build came by, until it is run again' do
+      sent = endpoint
+      ProjectIndex.where(project_repository_id: repo.id).update_all(status: 'indexing')
+      build
+      expect(sent.flatten).to match_array(texts)
+      sent.clear
+      index_all
+      expect([sent, state.first]).to eq([[], 'ready'])
+      expect_refusal(:incomplete) { ready(@order) }
+      build
+      expect(sent.flatten).to match_array(signatures)
+      expect(complete(ready(@order))).to be_present
+    end
+
     it 'asks for what is left once the other generation serves' do
       complete(ready(build))
       found = CodeSymbol.where(name: 'find')
