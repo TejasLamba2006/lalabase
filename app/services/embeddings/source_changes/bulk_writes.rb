@@ -10,9 +10,12 @@ module Embeddings
     module BulkWrites
       # A collection proxy runs update_all as a relation of its own, and with it
       # touch_all and update_counters. This sends it through the relation of its
-      # association, where BulkWrites answers it.
+      # association, where BulkWrites answers it, and unloads the proxy after
+      # it as Rails does.
       module Proxy
-        delegate :update_all, to: :scope
+        def update_all(updates)
+          scope.update_all(updates).tap { reset }
+        end
       end
 
       UPDATE = ActiveRecord::Relation.instance_method(:update_all)

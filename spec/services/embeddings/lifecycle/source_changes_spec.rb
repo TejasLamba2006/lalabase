@@ -91,6 +91,22 @@ RSpec.describe Embeddings::SourceChanges, :chat_wire, :ci_guard do
       expect(statements.call.grep(/embedding_vectors|pg_advisory/)).to be_empty
       expect(described.current).to be_nil
     end
+
+    # As Rails leaves it: the loaded rows are read again after the write. The
+    # same rows are loaded once per write on purpose.
+    it 'leaves an association that was loaded to be read again after update_all, touch_all and update_counters' do
+      notes = project.notes
+      writes = [->(rows) { rows.update_all(title: 'Other') }, ->(rows) { rows.touch_all }, ->(rows) { rows.update_counters(lock_version: 1) }]
+      note
+      Prosopite.pause do
+        writes.each do |write|
+          notes.load
+          write.call(notes)
+          expect(notes).not_to be_loaded
+        end
+        expect(notes.map(&:title)).to eq(['Other'])
+      end
+    end
   end
 
   describe 'through the actors' do
