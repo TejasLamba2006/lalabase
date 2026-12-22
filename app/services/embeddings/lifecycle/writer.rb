@@ -21,11 +21,15 @@ module Embeddings
         @ids = ids.uniq.sort
         @place = place
         @hashes = hashes
+        @pending = false
       end
 
       # @return [Array<String>] the inputs that have the vector of their current text
       def call
-        @ids.each_slice(OrganisationReindexer::BATCH_SIZE).flat_map { |ids| write(ids) }
+        written = @ids.each_slice(OrganisationReindexer::BATCH_SIZE).flat_map { |ids| write(ids) }
+        raise Deferred, :pending if @pending
+
+        written
       end
 
       private
@@ -36,6 +40,7 @@ module Embeddings
         Claims.hold(names: ids.map { |id| [route.generation_id, @type, id] }) do |claims|
           send_once(shipment, route, claims)
         end
+        @pending ||= shipment.pending?
         shipment.done
       rescue Deferred
         raise

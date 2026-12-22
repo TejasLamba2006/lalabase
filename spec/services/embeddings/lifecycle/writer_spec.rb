@@ -119,6 +119,16 @@ RSpec.describe Embeddings::Lifecycle::Writer, :aggregate_failures, :chat_wire, :
       expect(sent.size).to eq(1)
     end
 
+    it 'has the symbols of a repository that is being read come back later' do
+      symbol = indexed_symbol('signature')
+      sent = endpoint
+      ProjectIndex.update_all(status: 'indexing')
+      refused(:pending, Embeddings::Lifecycle::Deferred) { write(symbol) }
+      expect(sent).to eq([])
+      ProjectIndex.update_all(status: 'ready')
+      expect(write(symbol)).to eq([symbol.id])
+    end
+
     it 'leaves out an input whose text is no longer the one the work was meant for' do
       part = ticket_text('text')
       sent = endpoint

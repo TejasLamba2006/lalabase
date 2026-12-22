@@ -12,13 +12,15 @@ module Embeddings
       # content: columns the row's own input is made of
       # release: column => the one value with which the row's own input may be found
       # gate:    the same for everything below the row
-      Node = Data.define(:above, :pointer, :content, :release, :gate) do
-        def initialize(above: {}, pointer: [], content: [], release: {}, gate: {}) = super
+      # state:   columns that vouch for what stands beside the row. They take
+      #          nothing away, and still may not change under a final comparison.
+      Node = Data.define(:above, :pointer, :content, :release, :gate, :state) do
+        def initialize(above: {}, pointer: [], content: [], release: {}, gate: {}, state: []) = super
 
         # The row stands elsewhere, and everything below it with it.
         def place = above.keys + pointer
 
-        def columns = [*place, *content, *release.keys, *gate.keys, 'organisation_id']
+        def columns = [*place, *content, *release.keys, *gate.keys, *state, 'organisation_id']
       end
 
       OPT_IN = { 'create_embeddings' => true }.freeze
@@ -27,6 +29,9 @@ module Embeddings
       NODES = {
         'Project' => Node.new,
         'ProjectRepository' => Node.new(above: { 'project_id' => 'Project' }),
+        'ProjectIndex' => Node.new(above: { 'project_repository_id' => 'ProjectRepository' },
+                                   state: %w[status layer_1_status layer_4_status last_indexed_commit]),
+        'ProjectIndexRun' => Node.new(above: { 'project_repository_id' => 'ProjectRepository' }),
         'CodeSymbol' => Node.new(above: { 'project_repository_id' => 'ProjectRepository' }, content: %w[signature]),
         'ProjectCapability' => Node.new(above: { 'project_id' => 'Project' }, content: %w[description]),
         'ProjectLayer4Vision' => Node.new(above: { 'project_id' => 'Project' }, content: %w[content]),
@@ -39,7 +44,9 @@ module Embeddings
         # Only the version in front is embedded.
         'Document' => Node.new(above: { 'project_id' => 'Project' }, pointer: %w[current_version_id]),
         'DocumentVersion' => Node.new(above: { 'document_id' => 'Document' }, content: TEXT, release: OPT_IN),
-        'DocumentationSet' => Node.new(above: { 'project_id' => 'Project', 'project_repository_id' => 'ProjectRepository' }),
+        'DocumentationSet' => Node.new(above: { 'project_id' => 'Project', 'project_repository_id' => 'ProjectRepository' },
+                                       state: %w[last_synced_commit]),
+        'DocumentationSyncRun' => Node.new(above: { 'documentation_set_id' => 'DocumentationSet' }),
         'DocumentationPage' => Node.new(above: { 'documentation_set_id' => 'DocumentationSet' },
                                         content: %w[markdown_body git_blob_sha], release: { 'removed_at' => nil }),
         'Meeting' => Node.new(above: { 'project_id' => 'Project' }, content: TEXT + %w[notes transcript], release: OPT_IN),

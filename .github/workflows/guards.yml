@@ -925,6 +925,7 @@ jobs:
           spec/services/embeddings/lifecycle/consumers_spec.rb
           spec/services/embeddings/lifecycle/content_spec.rb
           spec/services/embeddings/lifecycle/handoff_spec.rb
+          spec/services/embeddings/lifecycle/repository_spec.rb
           spec/services/embeddings/lifecycle/resolution_spec.rb
           spec/services/embeddings/lifecycle/search_index_spec.rb
           spec/services/embeddings/lifecycle/search_plans_spec.rb

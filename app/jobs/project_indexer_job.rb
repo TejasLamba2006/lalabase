@@ -77,9 +77,10 @@ class ProjectIndexerJob < ApplicationJob
 
     # last_indexed_commit FIX: without it EVERY first push webhook falls back to a
     # full reindex (RepoReindexJob can't diff against an empty base).
-    index.update!(status: 'ready', layer_4_status: 'ready', layer_3_status: 'ready',
-                  layer_1_status: 'ready', last_indexed_at: Time.current,
-                  last_indexed_commit: cloner.cloned_commit)
+    state = { status: 'ready', layer_4_status: 'ready', layer_3_status: 'ready',
+              layer_1_status: 'ready', last_indexed_at: Time.current,
+              last_indexed_commit: cloner.cloned_commit }
+    vectors_elsewhere? ? Lalabase::Indexer::SymbolPersistence.swap(index:, symbols: @symbols, state:) : index.update!(state)
     # Make it visible if the HEAD commit could NOT be captured (rev-parse
     # failed → nil): the index is 'ready', but the next push degrades again to a
     # full reindex for lack of a baseline. Silently this would be hard to
@@ -139,7 +140,7 @@ class ProjectIndexerJob < ApplicationJob
 
   def persist_vision(project, organisation, chat_provider, embed_provider, scan, &check_access)
     result = Lalabase::Indexer::VisionGenerator.new(provider: chat_provider, scan: scan).call
-    embedding = embed_provider.embed(text: result[:content])
+    embedding = embed_provider&.embed(text: result[:content])
     # A saved vision makes the next run skip both generators. If access
     # changed in flight, leave it retryable and skip the capabilities chat.
     return false unless check_access.call
@@ -155,14 +156,7 @@ class ProjectIndexerJob < ApplicationJob
         language: result[:language],
         auto_generated: true
       )
-      ContentEmbedding.create!(
-        organisation: organisation,
-        embeddable: vision,
-        **Lalabase::Indexer::EmbeddingColumns.from(embed_provider),
-        embedding: embedding,
-        source_hash: ContentEmbedding.source_hash_for(result[:content]),
-        indexed: true, embedded_at: Time.current
-      )
+      store_vector(vision, result[:content], embedding, embed_provider)
     end
     true
   rescue ActiveRecord::RecordNotUnique
@@ -182,7 +176,7 @@ class ProjectIndexerJob < ApplicationJob
     # duplicates side by side.
     unique_capabilities = result[:capabilities].uniq { |cap| cap[:name].to_s.downcase }
     unique_capabilities.each do |cap|
-      embedding = embed_provider.embed(text: cap[:description])
+      embedding = embed_provider&.embed(text: cap[:description])
       # Capability + its sidecar row (triple + source_hash) in ONE transaction (m1);
       # the per-iteration rescue stays OUTSIDE it so a name conflict rolls BOTH back
       # and skips.
@@ -195,14 +189,7 @@ class ProjectIndexerJob < ApplicationJob
           key_modules: cap[:key_modules],
           auto_generated: true
         )
-        ContentEmbedding.create!(
-          organisation: organisation,
-          embeddable: capability,
-          **Lalabase::Indexer::EmbeddingColumns.from(embed_provider),
-          embedding: embedding,
-          source_hash: ContentEmbedding.source_hash_for(cap[:description]),
-          indexed: true, embedded_at: Time.current
-        )
+        store_vector(capability, cap[:description], embedding, embed_provider)
       end
     rescue ActiveRecord::RecordNotUnique
       # A concurrent job persisted a capability with the same name first. By
@@ -210,6 +197,20 @@ class ProjectIndexerJob < ApplicationJob
       # the sidecar references the fresh Capability UUID, so its triple can't pre-exist.
       Rails.logger.info "ProjectIndexerJob: Capability #{cap[:name]} already exists for project #{project.id}, skipping"
     end
+  end
+
+  # Nothing to store where somebody else writes the vectors (#vectors_elsewhere?).
+  def store_vector(record, text, embedding, embed_provider)
+    return unless embed_provider
+
+    ContentEmbedding.create!(
+      organisation: record.organisation,
+      embeddable: record,
+      **Lalabase::Indexer::EmbeddingColumns.from(embed_provider),
+      embedding: embedding,
+      source_hash: ContentEmbedding.source_hash_for(text),
+      indexed: true, embedded_at: Time.current
+    )
   end
 
   # ------------------------------------------------------------------ Layer 1 --
@@ -220,6 +221,7 @@ class ProjectIndexerJob < ApplicationJob
     return false unless check_access.call
 
     index.update!(layer_1_files_total: total, layer_1_files_done: 0)
+    return read_layer_1(index, walker) if vectors_elsewhere?
 
     embed_provider = embedding_provider(repo.organisation)
 
@@ -254,6 +256,21 @@ class ProjectIndexerJob < ApplicationJob
       Lalabase::Indexer::SymbolPersistence.persist(repo:, embed_provider:, symbols: pending_symbols) if pending_symbols.any?
       index.update_columns(layer_1_files_done: files_done)
     end
+    true
+  end
+
+  # Only reads. The rows are swapped at the end of the run, together with the commit
+  # they belong to, so no transaction is open while files are read. What is kept
+  # until then is the text of the signatures, no vector.
+  def read_layer_1(index, walker)
+    files_done = 0
+    @symbols = []
+    walker.each_file_symbols do |symbols, _rel_path|
+      @symbols.concat(symbols)
+      files_done += 1
+      index.update_columns(layer_1_files_done: files_done) if (files_done % LAYER_1_PROGRESS_FILES).zero?
+    end
+    index.update_columns(layer_1_files_done: files_done)
     true
   end
 end

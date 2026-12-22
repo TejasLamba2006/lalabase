@@ -159,6 +159,8 @@ class RepoReindexJob < ApplicationJob
   # convention as JobSupport#record_index_run).
   def reindex(repo, index, after_sha, changed, trigger, triggered_by_user_id, &check_access)
     started_at = Time.current
+    base = index.last_indexed_commit
+    state = { status: 'ready', layer_1_status: 'ready', last_indexed_commit: after_sha }
     index.update!(status: 'stale', layer_1_status: 'indexing', error_message: nil)
 
     # `removed` files are cleared but not re-inserted (balanced-swap note below);
@@ -187,6 +189,16 @@ class RepoReindexJob < ApplicationJob
       added_count = new_symbols.size
       return false unless check_access.call
 
+      # Files and commit change together there. A difference to a commit that is no
+      # longer the last one says nothing, like one that could not be read.
+      if vectors_elsewhere?
+        moved_on = !Lalabase::Indexer::SymbolPersistence.swap(index:, symbols: new_symbols, file_paths: clear_paths, base:,
+                                                              state: { **state, last_indexed_at: Time.current })
+        return full_reindex(repo, trigger) if moved_on
+
+        next
+      end
+
       # Atomic per-repo swap: purge the touched paths' old symbols and insert the
       # freshly extracted ones together, so a mid-flight embed failure rolls back
       # to the previous symbol set instead of leaving a half-updated index.
@@ -202,8 +214,7 @@ class RepoReindexJob < ApplicationJob
       end
     end
 
-    index.update!(status: 'ready', layer_1_status: 'ready',
-                  last_indexed_at: Time.current, last_indexed_commit: after_sha)
+    index.update!(**state, last_indexed_at: Time.current) unless vectors_elsewhere?
 
     record_index_run(repo: repo, trigger: trigger, status: 'ready', started_at: started_at,
                      incremental: true, commit_sha: after_sha, files_count: changed.size,

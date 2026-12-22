@@ -98,8 +98,17 @@ module Lalabase
             .truncate(2000)
       end
 
+      # Whoever takes part in the changes of the sources writes the vectors as well,
+      # and decides alone where to. The jobs then write the texts, and they neither
+      # ask nor pay for an address of their own.
+      def vectors_elsewhere?
+        Embeddings::SourceChanges.current.present?
+      end
+
       # Keep the same configured writer across the layers of one repository run.
       def embedding_provider(organisation)
+        return if vectors_elsewhere?
+
         # :configured — indexing WRITES, so it fills the target space (PR 6a).
         @embedding_provider ||= Lalabase::Llm::Factory.for_feature(
           :repository_indexing, organisation, lane: :embedding, space: :configured
@@ -113,7 +122,11 @@ module Lalabase
         @embedding_provider = nil
         started_at = Time.current
         lambda do
-          if @embedding_provider
+          if vectors_elsewhere?
+            # The chat of the first layers still needs the AI to be switched on.
+            allowed = Organisation.uncached { Organisation.where(id: repo.organisation_id).pick(:ai_enabled) }
+            raise Lalabase::Llm::AiDisabledError, AI_DISABLED_ERROR_MESSAGE unless allowed
+          elsif @embedding_provider
             @embedding_provider.verify_indexing_access!(repo.organisation)
           else
             embedding_provider(repo.organisation).default_embedding_model

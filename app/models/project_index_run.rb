@@ -40,6 +40,7 @@
 #
 class ProjectIndexRun < ApplicationRecord
   acts_as_tenant(:organisation)
+  include EmbeddingSource
 
   belongs_to :project_repository
   belongs_to :triggered_by_user, class_name: 'User', optional: true

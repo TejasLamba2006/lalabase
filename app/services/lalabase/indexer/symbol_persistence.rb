@@ -12,6 +12,9 @@ module Lalabase
       # refuse to insert in that case.
       class EmbeddingCountMismatch < StandardError; end
 
+      # Rows per statement, where no request has to carry their texts.
+      SWAP_SLICE = 1000
+
       module_function
 
       # @param repo [ProjectRepository]
@@ -37,22 +40,7 @@ module Lalabase
         # Pre-generate the CodeSymbol UUIDs client-side so each sidecar row can point
         # at its symbol deterministically — no reliance on insert_all RETURNING order
         # (embedding v2 PR 2, §3.4b).
-        rows = symbols.map do |sym|
-          {
-            id: SecureRandom.uuid,
-            organisation_id: repo.organisation_id,
-            project_repository_id: repo.id,
-            symbol_type: sym[:symbol_type],
-            name: sym[:name],
-            qualified_name: sym[:qualified_name],
-            file_path: sym[:file_path],
-            start_line: sym[:start_line],
-            end_line: sym[:end_line],
-            signature: sym[:signature],
-            language: sym[:language],
-            metadata: sym[:metadata] || {}
-          }
-        end
+        rows = rows_for(repo, symbols)
         # Sidecar rows, one per symbol, keyed to the pre-generated UUID; source_hash
         # over the EXACT signature that was embedded (== row[:signature]). The vector
         # comes from `embeddings`, which is index-aligned with `rows` (both derive
@@ -82,6 +70,49 @@ module Lalabase
           end
         end
         rows.size
+      end
+
+      # The rows alone, in one transaction with the state of the index that vouches
+      # for them. For a run beside which somebody else writes the vectors
+      # (Embeddings::SourceChanges): the files were read before, nothing in here
+      # leaves the process, and two runs of one repository take turns.
+      #
+      # @param file_paths [Array<String>, nil] replace these files alone, which are
+      #   the difference to the commit `base`
+      # @return [Boolean] false when another run has moved the index on from `base`
+      def swap(index:, symbols:, state:, file_paths: nil, base: nil)
+        ActsAsTenant.with_tenant(index.organisation) do
+          CodeSymbol.transaction do
+            Embeddings::SourceChanges.join(index.organisation_id)
+            index.lock!
+            next false if file_paths && index.last_indexed_commit != base
+
+            old = CodeSymbol.where(project_repository_id: index.project_repository_id)
+            old = old.where(file_path: file_paths) if file_paths
+            old.delete_all
+            rows_for(index.project_repository, symbols).each_slice(SWAP_SLICE) { |rows| CodeSymbol.insert_all(rows) }
+            index.update!(state)
+          end
+        end
+      end
+
+      def rows_for(repo, symbols)
+        symbols.map do |sym|
+          {
+            id: SecureRandom.uuid,
+            organisation_id: repo.organisation_id,
+            project_repository_id: repo.id,
+            symbol_type: sym[:symbol_type],
+            name: sym[:name],
+            qualified_name: sym[:qualified_name],
+            file_path: sym[:file_path],
+            start_line: sym[:start_line],
+            end_line: sym[:end_line],
+            signature: sym[:signature],
+            language: sym[:language],
+            metadata: sym[:metadata] || {}
+          }
+        end
       end
     end
   end

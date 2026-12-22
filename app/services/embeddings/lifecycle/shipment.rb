@@ -11,6 +11,9 @@ module Embeddings
     class Shipment
       ATTEMPTS = 3
 
+      # Judged again after the run that is reading their repository.
+      PENDING = :revision_unverified
+
       # The inputs that have the vector of their current text.
       attr_reader :done
 
@@ -27,6 +30,9 @@ module Embeddings
 
       # Whether anything may have left this process.
       def sent? = @sent
+
+      # Whether an input was left out that a run under way may bring back.
+      def pending? = @pending
 
       # True when something has to be sent.
       def pack(route)
@@ -81,8 +87,9 @@ module Embeddings
       end
 
       def judge(org, route)
-        batches = Preflight::Sources.new(organisation: org, target: route.target, only: { @type => @ids }).each_batch
-        batches.flat_map { |batch| batch.select { |input| input.status == :ready } }.index_by(&:id)
+        inputs = Preflight::Sources.new(organisation: org, target: route.target, only: { @type => @ids }).each_batch.to_a.flatten
+        @pending = inputs.any? { |input| input.reason == PENDING }
+        inputs.select { |input| input.status == :ready }.index_by(&:id)
       end
 
       def existing(org, route)
