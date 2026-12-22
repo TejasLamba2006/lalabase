@@ -51,6 +51,9 @@ module LockWaits
       e
     ensure
       started.close
+      # `connection` keeps it for the whole thread. One that is left behind is set
+      # up again by the reaper of the pool, in the middle of a later example.
+      ActiveRecord::Base.connection_pool.release_connection
     end
     pid = Timeout.timeout(10) { started.pop } || raise(thread.value)
     [thread, pid]
