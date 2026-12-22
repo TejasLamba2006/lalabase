@@ -227,7 +227,7 @@ class UnconfirmedSignupPurgeJob < ApplicationJob
   # seeded -- any of them means somebody worked here.
   def untouched?(organisation)
     ActsAsTenant.with_tenant(organisation) do
-      organisation.projects.where(system_kind: nil).none? &&
+      organisation.projects.ordinary.none? &&
         Document.none? && TimeSession.none? && Chat.none? && Meeting.none?
     end
   end
