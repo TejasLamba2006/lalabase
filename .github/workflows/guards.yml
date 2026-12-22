@@ -925,6 +925,7 @@ jobs:
           spec/services/embeddings/lifecycle/consumers_spec.rb
           spec/services/embeddings/lifecycle/content_spec.rb
           spec/services/embeddings/lifecycle/handoff_spec.rb
+          spec/services/embeddings/lifecycle/old_work_spec.rb
           spec/services/embeddings/lifecycle/repository_spec.rb
           spec/services/embeddings/lifecycle/resolution_spec.rb
           spec/services/embeddings/lifecycle/search_index_spec.rb
@@ -932,6 +933,8 @@ jobs:
           spec/services/embeddings/lifecycle/source_changes_concurrency_spec.rb
           spec/services/embeddings/lifecycle/source_changes_spec.rb
           spec/services/embeddings/lifecycle/transport_spec.rb
+          spec/services/embeddings/lifecycle/work_job_spec.rb
+          spec/services/embeddings/lifecycle/work_queue_spec.rb
           spec/services/embeddings/lifecycle/writer_concurrency_spec.rb
           spec/services/embeddings/lifecycle/writer_spec.rb
           spec/services/embeddings/preflight_spec.rb

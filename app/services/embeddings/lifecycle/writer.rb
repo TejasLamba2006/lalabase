@@ -15,12 +15,14 @@ module Embeddings
 
       # place: what the work was meant for. It is done there or not at all.
       # hashes: input id => hash of the text it was meant for.
-      def initialize(organisation_id:, authority:, type:, ids:, place: nil, hashes: nil)
+      # before_sending: called in front of a request, outside of any transaction.
+      def initialize(organisation_id:, authority:, type:, ids:, place: nil, hashes: nil, before_sending: nil)
         @lifecycle = Lifecycle.new(organisation_id:, authority:)
         @type = type
         @ids = ids.uniq.sort
         @place = place
         @hashes = hashes
+        @before_sending = before_sending
         @pending = false
       end
 
@@ -64,6 +66,7 @@ module Embeddings
         begin
           return unless shipment.pack(route)
 
+          @before_sending&.call
           shipment.deliver(route) { claims.held! }
         rescue Refused => e
           raise if e.reason != :drifted || shipment.sent? || (tries += 1) >= Shipment::ATTEMPTS

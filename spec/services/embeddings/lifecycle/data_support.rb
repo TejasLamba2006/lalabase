@@ -11,7 +11,13 @@ RSpec.shared_context 'generation data' do
   let(:project) { create(:project, organisation: org) }
   let(:index) { search_index }
 
-  before { authority.allow_delivery = true }
+  before do
+    authority.allow_delivery = true
+    # No example reaches a repository host. One that reads files brings them along.
+    [Lalabase::Indexer::GitCloner, Lalabase::Github::Client].each do |outside|
+      allow(outside).to receive(:new).and_raise("#{outside} is closed in these examples")
+    end
+  end
 
   # Work that was meant for the place that is written now, or for another one.
   def meant_for(place = Embeddings::Lifecycle::Place.of(lifecycle.resolve.writer))

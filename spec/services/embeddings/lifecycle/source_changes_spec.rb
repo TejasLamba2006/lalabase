@@ -15,7 +15,7 @@ RSpec.describe Embeddings::SourceChanges, :chat_wire, :ci_guard do
   let(:participant) do
     seen = looked_at
     Class.new(Embeddings::Lifecycle::Participant) do
-      define_method(:deliver) { |organisation_id, type, ids| seen << [organisation_id, type, ids.sort] }
+      define_method(:deliver) { |organisation_id, sources| sources.each { |type, ids| seen << [organisation_id, type, ids.sort] } }
     end.new(authority:)
   end
 
@@ -251,6 +251,39 @@ RSpec.describe Embeddings::SourceChanges, :chat_wire, :ci_guard do
       taking_part { Indexing::IndexEverything.call(organisation: org) }
       expect(opted_out.reload.create_embeddings).to be(true)
       expect(left(part)).to eq([[2, 1]])
+      expect(looked_at).to eq([[org.id, 'Note', [opted_out.id]]])
+    end
+  end
+
+  describe 'what is let into the index' do
+    it 'tells of a new record, and leaves its fragments to the work on it' do
+      taking_part { fragment_of(note) }
+      expect(looked_at).to eq([[org.id, 'Note', [note.id]]])
+    end
+
+    it 'tells of a record that is opened, and withdraws nothing for it' do
+      analysis.update!(is_private: true)
+      part = indexed(analysis)
+      taking_part { analysis.update!(is_private: false) }
+      expect(left(part)).to eq([[2, 1]])
+      expect(looked_at).to eq([[org.id, 'MeetingAnalysis', [analysis.id]]])
+    end
+
+    it 'tells of the files below a comment that is opened' do
+      post.update!(is_private: true, visible_to_user_id: admin.id)
+      post_file
+      taking_part { post.update!(is_private: false, visible_to_user_id: nil) }
+      expect(looked_at).to eq([[org.id, 'PostDocument', [post_file.id]]])
+    end
+
+    it 'says nothing about a change that lets nobody in' do
+      page
+      analysis
+      taking_part { analysis.update!(include_in_search: false) }
+      taking_part { page.update!(removed_at: Time.current) }
+      expect(looked_at).to eq([])
+      taking_part { page.update!(removed_at: nil) }
+      expect(looked_at).to eq([[org.id, 'DocumentationPage', [page.id]]])
     end
   end
 
@@ -283,6 +316,32 @@ RSpec.describe Embeddings::SourceChanges, :chat_wire, :ci_guard do
   end
 
   describe 'one transaction' do
+    it 'tells of everything once and together, after its last statement' do
+      rows = [note, analysis]
+      taking_part do
+        Note.transaction do
+          rows.first.update!(content: 'One')
+          next_operation
+          Note.transaction(requires_new: true) { rows.first.update!(content: 'Two') }
+          rows.last.update!(content: 'Other')
+          expect(looked_at).to eq([])
+        end
+      end
+      expect(looked_at).to contain_exactly([org.id, 'Note', [note.id]], [org.id, 'MeetingAnalysis', [analysis.id]])
+    end
+
+    it 'still tells of the next one when the work after a commit was broken off' do
+      analysis
+      note
+      taking_part do
+        allow(note).to receive(:committed!).and_raise('broken')
+        expect { note.update!(content: 'One') }.to raise_error('broken')
+        next_operation
+        analysis.update!(content: 'Other')
+      end
+      expect(looked_at).to eq([[org.id, 'MeetingAnalysis', [analysis.id]]])
+    end
+
     it 'brings the rows back with the source when a later step fails' do
       part = indexed(note)
       taking_part do

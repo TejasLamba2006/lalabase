@@ -22,7 +22,11 @@ module Embeddings
     # What a piece of work was meant for. A return to an earlier generation is
     # another activation, a start over is another attempt.
     Place = Data.define(:activation_id, :generation_id, :order_id, :attempt) do
-      def self.of(route) = new(**route.to_h.slice(*members))
+      # An order that is merely approved is no place yet.
+      def self.of(route)
+        place = new(**route.to_h.slice(*members))
+        route.state == 'approved' ? place.with(order_id: nil, attempt: nil) : place
+      end
 
       # The build an order asks for.
       def self.for(order)
@@ -73,6 +77,11 @@ module Embeddings
 
     def resolve
       snapshot { |store| Resolution.new(store:).decision }
+    end
+
+    # Where a change is written, whether or not the way there is open now.
+    def place
+      snapshot { |store| Resolution.new(store:).place }
     end
 
     # The one way to send while a reservation is outstanding. The ordinary

@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 # Keep the proposed configuration separate from active and approved generation routes.
-# Entry point: decision, route
+# Entry point: decision, route, place
 module Embeddings
   class Lifecycle
     class Resolution
@@ -24,6 +24,14 @@ module Embeddings
         Decision.new(activation_id: @active&.id, active: @source, proposal: @proposal, proposal_error: @proposal_error,
                      recipient_change: @source&.compare(@proposal), order: @pending&.receipt, approved: @target,
                      reader:, writer:, build:, action: action, gap: @gap || @pending&.state == 'paused')
+      end
+
+      def place
+        row = started? ? @pending : @active
+        return unless row
+
+        order = { order_id: @pending.id, attempt: @pending.attempt } if started?
+        Place.new(activation_id: @active&.id, generation_id: row.target_generation_id, order_id: nil, attempt: nil).with(**order.to_h)
       end
 
       # An outstanding reservation closes the ordinary way. It opens only to
@@ -63,11 +71,10 @@ module Embeddings
       def destination(role, batch)
         raise Refused, :wrong_batch if batch && !reserved?(role, batch)
 
-        started = @pending && @pending.state != 'approved'
         if role == :reader
           raise Refused, :local unless @active
-          raise Refused, :source_withdrawn if started && !@pending.approval.fetch('keep_source')
-        elsif started
+          raise Refused, :source_withdrawn if started? && !@pending.approval.fetch('keep_source')
+        elsif started?
           raise Refused, :paused if @pending.state == 'paused'
           raise Refused, :unsettled if @pending.inflight_batch && batch.nil?
 
@@ -83,6 +90,8 @@ module Embeddings
         end
         [@active, @source]
       end
+
+      def started? = @pending.present? && @pending.state != 'approved'
 
       def reserved?(role, batch)
         role == :build && @pending&.inflight_batch&.values_at('id', 'attempt') == [batch, @pending&.attempt]

@@ -1,22 +1,18 @@
 # frozen_string_literal: true
 
 require 'rails_helper'
-require_relative 'data_support'
+require_relative 'work_support'
 
 # The two jobs that read a repository, with files the real walker reads.
 RSpec.describe ProjectIndexerJob, :aggregate_failures, :chat_wire, :ci_guard, :real_transactions do
-  include_context 'generation data'
-
-  around { |example| with_test_queue_adapter { example.run } }
+  include_context 'generation work'
 
   let!(:activation) { activate }
   let(:current) { activation.target_generation_id }
   let(:checkout) { Pathname.new(Dir.mktmpdir('synthetic-repository-')) }
   let(:commit) { 'a' * 40 }
-  let(:looked_at) { [] }
-  let(:failures) { [] }
   let(:github) { instance_double(Lalabase::Github::Client) }
-  let(:repo) { create(:project_repository, project:).tap { next_operation } }
+  let!(:repo) { create(:project_repository, project:).tap { next_operation } }
   let(:vision) { { content: 'What it is for', language: 'en' } }
   let(:capabilities) { [{ name: 'Mail', description: 'Sends mail', key_modules: [] }, { name: 'Search', description: 'Finds things', key_modules: [] }] }
 
@@ -48,38 +44,17 @@ RSpec.describe ProjectIndexerJob, :aggregate_failures, :chat_wire, :ci_guard, :r
     file.write(methods.map { |name| "def #{name}\nend\n" }.join)
   end
 
-  def participant
-    seen = looked_at
-    Class.new(Embeddings::Lifecycle::Participant) do
-      define_method(:deliver) { |_organisation_id, type, ids| seen << [type, ids] }
-    end.new(authority:, place: Embeddings::Lifecycle::Place.of(lifecycle.resolve.writer))
+  # Each run comes out of the queue, and so does everything it brings along.
+  def pass_on(job, record = repo, **arguments)
+    taking_part { Embeddings::SourceChanges.pass_on(job, record, **arguments) }
+    work_off
   end
 
-  # The job, and then what it told, each on its own like the jobs that follow it.
-  def taking_part(by = participant, &)
-    next_operation
-    Embeddings::SourceChanges.with(by, &)
-  ensure
-    work_off(by)
-  end
-
-  def work_off(by)
-    while (type, ids = looked_at.shift)
-      next_operation
-      failures << type unless by.write(org.id, type, ids)
-    end
-  rescue Lalabase::Llm::Provider::Error
-    failures << type
-    retry
-  ensure
-    next_operation
-  end
-
-  def index_all = taking_part { ProjectIndexerJob.new.perform(repo) }
+  def index_all = pass_on(ProjectIndexerJob)
 
   def push(sha, *changed)
     allow(github).to receive(:changed_files).and_return(changed)
-    taking_part { RepoReindexJob.new.perform(repo, after_sha: sha) }
+    pass_on(RepoReindexJob, after_sha: sha)
   end
 
   def symbols = CodeSymbol.where(project_repository_id: repo.id).order(:file_path, :start_line).pluck(:name)
@@ -107,24 +82,26 @@ RSpec.describe ProjectIndexerJob, :aggregate_failures, :chat_wire, :ci_guard, :r
 
     it 'sends nothing itself: every text is stored before its vector is asked for' do
       sent = endpoint
-      by = participant
-      next_operation
-      Embeddings::SourceChanges.with(by) { ProjectIndexerJob.new.perform(repo) }
+      taking_part { ProjectIndexerJob.new.perform(repo) }
       expect(sent).to eq([])
       expect(state).to eq(['ready', commit])
-      expect(looked_at.map(&:first)).to eq(%w[ProjectLayer4Vision ProjectCapability ProjectCapability CodeSymbol])
-      work_off(by)
+      expect(messages.map { |message| [message['type'], message['inputs'].size] }).to eq([['ProjectLayer4Vision', 1], *[['ProjectCapability', 1]] * 2, ['CodeSymbol', 3]])
+      work_off
       expect_covered
     end
 
-    it 'replaces every symbol together with its vector on the next run' do
-      endpoint
+    it 'replaces what changed since the last run, and asks for nothing that is there' do
+      sent = endpoint
       index_all
-      old = CodeSymbol.ids
-      source('app/search.rb', 'find', 'find_all')
+      old = CodeSymbol.pluck(:name, :id).to_h
+      sent.clear
       index_all
-      expect(symbols).to eq(%w[send_mail keep_mail find find_all])
-      expect(CodeSymbol.where(id: old)).to be_empty
+      expect([sent, CodeSymbol.pluck(:name, :id).to_h]).to eq([[], old])
+      source('app/search.rb', 'found', 'find', 'find')
+      index_all
+      expect(symbols).to eq(%w[send_mail keep_mail found find find])
+      expect(CodeSymbol.where(id: old.values).pluck(:name)).to match_array(%w[send_mail keep_mail])
+      expect(sent).to eq([CodeSymbol.where.not(id: old.values).order(:id).pluck(:signature)])
       expect_covered
     end
 
@@ -132,6 +109,7 @@ RSpec.describe ProjectIndexerJob, :aggregate_failures, :chat_wire, :ci_guard, :r
       endpoint
       index_all
       taking_part { ProjectLayer4Vision.sole.update!(content: 'By hand', auto_generated: false, edited_by_user: admin) }
+      work_off
       vision[:content] = 'Again by a model'
       index_all
       expect(ProjectLayer4Vision.sole.content).to eq('By hand')
@@ -168,27 +146,24 @@ RSpec.describe ProjectIndexerJob, :aggregate_failures, :chat_wire, :ci_guard, :r
       expect(symbols.size).to eq(3)
       expect(stored(current, type: 'CodeSymbol')).to eq({})
       expect(calls).to eq(4)
-      expect(failures).to eq(%w[ProjectLayer4Vision ProjectCapability ProjectCapability CodeSymbol])
+      expect(queued).to eq([])
     end
 
     it 'reads the repository without anybody to write for, and sends nothing' do
       sent = endpoint
-      by = participant
-      by.instance_variable_set(:@place, nil)
-      taking_part(by) { ProjectIndexerJob.new.perform(repo) }
+      taking_part(jobs: nil) { ProjectIndexerJob.new.perform(repo) }
       expect(symbols.size).to eq(3)
-      expect(sent).to eq([])
-      expect(ContentEmbedding.count).to eq(0)
+      expect([sent, queued(GenerationWork), ContentEmbedding.count]).to eq([[], [], 0])
     end
 
     it 'stops with the marker when the AI is switched off during the run' do
-      endpoint
-      by = participant
+      sent = endpoint
       allow(Lalabase::Indexer::VisionGenerator).to receive(:new) do
         Organisation.where(id: org.id).update_all(ai_enabled: false)
         instance_double(Lalabase::Indexer::VisionGenerator, call: vision)
       end
-      taking_part(by) { ProjectIndexerJob.new.perform(repo) }
+      index_all
+      expect(sent).to eq([])
       expect(ProjectIndex.sole).to have_attributes(status: 'failed', error_message: ProjectIndexerJob::AI_DISABLED_ERROR_MESSAGE)
       expect([ProjectLayer4Vision.count, CodeSymbol.count]).to eq([0, 0])
     end
@@ -234,8 +209,73 @@ RSpec.describe ProjectIndexerJob, :aggregate_failures, :chat_wire, :ci_guard, :r
       elsewhere = create(:project, organisation: org)
       sent = endpoint
       taking_part { ProjectRepository.find(repo.id).update!(project: elsewhere) }
+      work_off
       expect(sent.flatten).to match_array(signatures)
       expect_covered
+    end
+  end
+
+  describe 'what the queue gets' do
+    it 'is one message for a repository that is connected, after the commit' do
+      connected = nil
+      taking_part do
+        ProjectRepository.transaction do
+          connected = create(:project_repository, project:, connected_by_user: admin)
+          expect(messages).to eq([])
+        end
+      end
+      expect(messages).to eq([{ 'v' => 1, 'organisation_id' => org.id, 'role' => 'local', 'activation_id' => nil, 'generation_id' => nil, 'order_id' => nil,
+                                'attempt' => nil, 'work' => 'index', 'type' => 'ProjectRepository', 'inputs' => [[connected.id, nil]],
+                                'options' => { 'trigger' => 'initial', 'user_id' => nil } }])
+      expect(queued.pluck('job_class', 'queue_name')).to eq([%w[GenerationWork indexing]])
+      expect(ProjectIndexerJob).not_to have_received(:perform_later).with(connected)
+    end
+
+    it 'names the commit of a push, and nothing that is none' do
+      taking_part do
+        Embeddings::SourceChanges.pass_on(RepoReindexJob, repo, after_sha: 'b' * 40)
+        Embeddings::SourceChanges.pass_on(RepoReindexJob, repo, after_sha: '--upload-pack=words')
+        Embeddings::SourceChanges.pass_on(RepoReindexJob, repo, trigger: 'manual', triggered_by_user_id: admin.id)
+      end
+      expect(messages.map { |message| [message['inputs'].sole.last, *message['options'].values] })
+        .to eq([['b' * 40, 'push', nil], [nil, 'push', nil], [nil, 'manual', admin.id]])
+    end
+
+    it 'reads a repository once more for a message that arrives twice, and sends nothing for it' do
+      sent = endpoint
+      taking_part { Embeddings::SourceChanges.pass_on(ProjectIndexerJob, repo) }
+      entry = take(GenerationWork).sole
+      work(entry)
+      work_off
+      before = [CodeSymbol.order(:id).ids, sent.size]
+      work(entry)
+      work_off
+      expect([CodeSymbol.order(:id).ids, sent.size]).to eq(before)
+    end
+
+    it 'does nothing for a repository that is gone, or of another organisation' do
+      foreign = create(:organisation, code_indexing_enabled: true)
+      GenerationWork.grants[foreign.id] = GenerationGrants.new(foreign)
+      taking_part { Embeddings::SourceChanges.pass_on(ProjectIndexerJob, repo) }
+      entry = take(GenerationWork).sole
+      work(JSON.parse(entry.to_json.gsub(org.id, foreign.id)))
+      ProjectRepository.find(repo.id).destroy!
+      work(entry)
+      expect(Lalabase::Indexer::GitCloner).not_to have_received(:new)
+      expect(CodeSymbol.count).to eq(0)
+    end
+
+    it 'keeps an old job what it was: it reads, and nothing is sent for what it found' do
+      sent = endpoint
+      jobs = [ProjectIndexerJob.new(repo), RepoReindexJob.new(repo, after_sha: 'b' * 40)]
+      allow(github).to receive(:changed_files).and_return([{ filename: 'app/search.rb', status: 'modified' }])
+      jobs.each do |job|
+        work(JSON.parse(job.serialize.to_json))
+        source('app/search.rb', 'find_all')
+      end
+      expect(symbols).to eq(%w[send_mail keep_mail find_all])
+      expect(state).to eq(['ready', 'b' * 40])
+      expect([sent, queued(GenerationWork), stored(current, type: 'CodeSymbol'), ContentEmbedding.count]).to eq([[], [], {}, 0])
     end
   end
 
@@ -248,13 +288,14 @@ RSpec.describe ProjectIndexerJob, :aggregate_failures, :chat_wire, :ci_guard, :r
     it 'reads everything again when the difference was taken from a commit that is no longer the last one' do
       source('app/search.rb', 'of_late_push')
       allow(Lalabase::Indexer::Symbols::Walker).to receive(:new).and_wrap_original do |method, *args|
-        ProjectIndex.where(project_repository_id: repo.id).update_all(last_indexed_commit: 'c' * 40)
+        ProjectIndex.where(project_repository_id: repo.id, last_indexed_commit: 'a' * 40).update_all(last_indexed_commit: 'c' * 40)
         method.call(*args)
       end
+      commit.replace('d' * 40)
       push('b' * 40, { filename: 'app/search.rb', status: 'modified' })
-      expect(ProjectIndexerJob).to have_received(:perform_later).with(repo, trigger: 'push')
-      expect(symbols).to eq(%w[send_mail keep_mail find])
-      expect(state.last).to eq('c' * 40)
+      expect(ProjectIndexRun.order(:created_at).pluck(:trigger, :incremental, :commit_sha)).to eq([['initial', false, 'a' * 40], ['push', false, 'd' * 40]])
+      expect(symbols).to eq(%w[send_mail keep_mail of_late_push])
+      expect(state.last).to eq('d' * 40)
       expect_covered
     end
 
@@ -274,7 +315,7 @@ RSpec.describe ProjectIndexerJob, :aggregate_failures, :chat_wire, :ci_guard, :r
       hold(CodeSymbol, :insert_all, :first, ready, release)
       runs = letters.keys.map do |name|
         next_operation
-        by = participant
+        by = Embeddings::Lifecycle::Participant.new(authority:, jobs: GenerationWork)
         record = ProjectRepository.find(repo.id)
         in_thread(name) { Embeddings::SourceChanges.with(by) { ProjectIndexerJob.new.perform(record) } }.tap do
           Timeout.timeout(20) { ready.pop } if name == :first
@@ -283,7 +324,7 @@ RSpec.describe ProjectIndexerJob, :aggregate_failures, :chat_wire, :ci_guard, :r
       expect(waiting_statement(runs.last.last)).to include('project_indexes')
       release << true
       values_of(*runs.map(&:first))
-      work_off(participant)
+      work_off
       expect(state).to eq(['ready', 'c' * 40])
       expect(symbols).to eq(%w[send_mail keep_mail of_second])
       expect_covered
