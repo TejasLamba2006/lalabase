@@ -355,8 +355,8 @@ GEM
     parser (3.3.14.0)
       ast (~> 2.4.1)
       racc
-    pdf-reader (2.16.0)
-      Ascii85 (>= 1.0, < 3.0, != 2.0.0)
+    pdf-reader (2.17.0)
+      Ascii85 (>= 1.0, < 4.0, != 2.0.0)
       afm (>= 0.2.1, < 2)
       hashery (~> 2.0)
       ttfunk
@@ -582,7 +582,7 @@ GEM
       oppen (~> 1.0)
       sorbet-runtime
       zeitwerk
-    rubyzip (3.7.1)
+    rubyzip (3.9.0)
     securerandom (0.4.1)
     selenium-webdriver (4.55.0)
       base64 (~> 0.2)
@@ -721,7 +721,7 @@ DEPENDENCIES
   net-http (~> 0.11.1)
   ostruct
   parser (~> 3.3)
-  pdf-reader (~> 2.16.0)
+  pdf-reader (~> 2.17.0)
   pg (~> 1.7)
   pg_query
   pg_search
@@ -745,7 +745,7 @@ DEPENDENCIES
   ruby-openai (~> 8.3)
   ruby-vips (~> 2.3)
   ruby_tree_sitter (~> 2.1)
-  rubyzip (~> 3.7)
+  rubyzip (~> 3.9)
   selenium-webdriver
   shoulda-matchers
   simplecov
