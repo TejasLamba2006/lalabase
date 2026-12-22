@@ -13,25 +13,27 @@ module Embeddings
       # Changes of users queue behind it for that long.
       PATIENCE = '5s'
 
+      SHARED = 'SELECT pg_advisory_xact_lock_shared(hashtextextended(?, 0))'
+      ALONE = 'SELECT pg_advisory_xact_lock(hashtextextended(?, 0))'
+
       module_function
 
       # Several organisations always in the same order.
       def share(*organisation_ids)
-        organisation_ids.uniq.sort.each { |id| take('pg_advisory_xact_lock_shared', id) }
+        organisation_ids.uniq.sort.each { |id| take(SHARED, id) }
       end
 
       def exclude(organisation_id)
         connection = ApplicationRecord.connection
         connection.execute("SET LOCAL lock_timeout = #{connection.quote(PATIENCE)}")
-        take('pg_advisory_xact_lock', organisation_id)
+        take(ALONE, organisation_id)
       end
 
-      def take(function, organisation_id)
+      def take(statement, organisation_id)
         connection = ApplicationRecord.connection
         raise Refused, :transaction_required unless connection.transaction_open?
 
-        key = connection.quote("embedding_sources:#{organisation_id}")
-        connection.execute("SELECT #{function}(hashtextextended(#{key}, 0))")
+        connection.execute(ApplicationRecord.sanitize_sql_array([statement, "embedding_sources:#{organisation_id}"]))
       end
       private_class_method :take
     end
