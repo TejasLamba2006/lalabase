@@ -80,6 +80,17 @@ RSpec.describe LockWaits do
     end
   end
 
+  # The view does not read the columns of one backend at one moment: a row can
+  # name the statement before the one that waits. A spec that asked for a lock
+  # was red that way on 2026-12-22, with a plain read as its answer.
+  it 'answers with a statement only once it was read twice in a row' do
+    readings = ['SELECT 1', 'SELECT pg_advisory_lock(1)', nil, 'SELECT pg_advisory_lock(2)', 'SELECT pg_advisory_lock(2)']
+    allow(ActiveRecord::Base.connection).to receive(:select_value) { readings.shift }
+
+    expect(waiting_statement(1)).to eq('SELECT pg_advisory_lock(2)')
+    expect(readings).to be_empty
+  end
+
   # A run prints nothing itself (an example may expect what it raised), so the
   # scaffolding has to say it: an example whose run died before its lock fails
   # with "execution expired", and nobody could tell why from the log.

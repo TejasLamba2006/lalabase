@@ -80,7 +80,10 @@ module LockWaits
   end
 
   # The statement the backend `pid` waits in for a lock, or nil when it did not
-  # wait within `within` seconds.
+  # wait within `within` seconds. It counts once it was read twice in a row: the
+  # view does not read the columns of a backend at one moment, so a single row
+  # can name the statement before the one that waits. When the time is over, the
+  # last reading stands.
   def waiting_statement(pid, within: 10)
     lock_wait(pid, 'query', within)
   end
@@ -165,14 +168,16 @@ module LockWaits
     )
     deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + within
     connection = ActiveRecord::Base.connection
+    read = nil
     # The same statement again and again is what an N+1 looks like.
     Prosopite.pause do
       ActiveRecord::Base.uncached do
         loop do
           connection.execute('SELECT pg_stat_clear_snapshot()') if connection.transaction_open?
-          found = connection.select_value(sql)
-          return found if found
-          return nil if Process.clock_gettime(Process::CLOCK_MONOTONIC) >= deadline
+          before = read
+          read = connection.select_value(sql)
+          return read if read && (column != 'query' || read == before)
+          return read if Process.clock_gettime(Process::CLOCK_MONOTONIC) >= deadline
 
           sleep 0.01
         end
