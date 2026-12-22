@@ -201,6 +201,7 @@ class EmbeddingProcessingService
   def purge_fragments_with_sidecar
     scope = record.send(fragment_association)
     ActiveRecord::Base.transaction do
+      Embeddings::SourceChanges.join(record.organisation_id)
       ContentEmbedding.purge_for(embeddable_type: 'Fragment', embeddable_ids: scope.select(:id))
       scope.delete_all
     end
@@ -219,6 +220,7 @@ class EmbeddingProcessingService
 
     begin
       ActiveRecord::Base.transaction do
+        Embeddings::SourceChanges.join(record.organisation_id)
         # 1. Lock the relevant fragments
         all_fragments = record.send(fragment_association)
                               .where.not(organisation_id: nil)

@@ -41,6 +41,7 @@ class DocumentVersion < ApplicationRecord
 
   # Multi-tenant support
   acts_as_tenant(:organisation)
+  include EmbeddingSource
 
   has_one_attached :document_version_file
 

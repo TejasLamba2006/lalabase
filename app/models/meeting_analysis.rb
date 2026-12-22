@@ -35,6 +35,7 @@
 #
 class MeetingAnalysis < ApplicationRecord
   acts_as_tenant(:organisation)
+  include EmbeddingSource
 
   belongs_to :meeting
   belongs_to :creator, class_name: 'User', optional: true

@@ -31,6 +31,7 @@ class Project < ApplicationRecord
   include OneLineText
 
   acts_as_tenant(:organisation)
+  include EmbeddingSource
   belongs_to :archived_by, class_name: 'User', optional: true
 
   has_many :ticket_attribute_definitions, dependent: :destroy

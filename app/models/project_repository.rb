@@ -42,6 +42,7 @@ class ProjectRepository < ApplicationRecord
   WEBHOOK_SECRET_BYTES = 32
 
   acts_as_tenant(:organisation)
+  include EmbeddingSource
 
   encrypts :access_token, deterministic: false
   encrypts :webhook_secret, deterministic: false

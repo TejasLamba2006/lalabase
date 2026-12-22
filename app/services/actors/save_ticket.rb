@@ -38,6 +38,7 @@ module Actors
           files = checked_files
 
           ActiveRecord::Base.transaction do
+            Embeddings::SourceChanges.join
             if check_current_user
               assignee_ids = @ticket_params[:assignee_ids]
               attributes = @ticket_params.except(*SYNCED_KEYS)

@@ -41,6 +41,7 @@ class CodeSymbol < ApplicationRecord
   LANGUAGES    = %w[ruby javascript typescript python go rust].freeze
 
   acts_as_tenant(:organisation)
+  include EmbeddingSource
 
   belongs_to :project_repository
 
