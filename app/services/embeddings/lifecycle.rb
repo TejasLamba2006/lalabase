@@ -10,12 +10,25 @@ module Embeddings
       def reason = message.to_sym
     end
 
+    # Nothing left this process. The same work may be tried again later.
+    class Deferred < Refused; end
+
     Subject = Data.define(:organisation_id, :from_activation_id, :kind, :approver_kind, :approved_by_id, :package_id,
                           :target, :tariff, :scope, :keep_source, :restore_activation_id, :restore_generation_id)
     Command = Data.define(:order, :actor_kind, :actor_id, :reason, :units, :batch_id)
     Offer = Data.define(:id, :subject, :tier_key, :selection, :history_size, :price, :seal)
     Route = Data.define(:organisation_id, :role, :activation_id, :generation_id, :target, :package_id,
                         :order_id, :attempt, :state, :history_size, :batch_id, :reason)
+    # What a piece of work was meant for. A return to an earlier generation is
+    # another activation, a start over is another attempt.
+    Place = Data.define(:activation_id, :generation_id, :order_id, :attempt) do
+      def self.of(route) = new(**route.to_h.slice(*members))
+
+      # The build an order asks for.
+      def self.for(order)
+        new(activation_id: order.from_activation_id, generation_id: order.target_generation_id, order_id: order.id, attempt: order.attempt)
+      end
+    end
     Decision = Data.define(:activation_id, :active, :proposal, :proposal_error, :recipient_change, :order,
                            :approved, :reader, :writer, :build, :action, :gap)
     ROLES = %i[reader writer build].freeze
@@ -95,8 +108,10 @@ module Embeddings
 
     Result = Data.define(:route, :vectors, :total_tokens)
 
-    def embed(route:, input:)
-      result = Lalabase::Llm::Factory.embed_generation(self, route:, input:)
+    # The block is the caller's own last question. It is asked in front of each
+    # physical request, in the look at the database that confirmed the route.
+    def embed(route:, input:, &)
+      result = Lalabase::Llm::Factory.embed_generation(self, route:, input:, &)
       Result.new(route, result.fetch(:embeddings), result.fetch(:total_tokens))
     end
 

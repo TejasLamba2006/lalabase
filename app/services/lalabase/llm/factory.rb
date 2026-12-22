@@ -783,11 +783,11 @@ module Lalabase
       class RotatedBeforeSend < StandardError; end
       private_constant :RotatedBeforeSend
 
-      def embed_generation(lifecycle, route:, input:)
+      def embed_generation(lifecycle, route:, input:, &)
         result = begin
-          generation_request(generation_client(lifecycle, route), route, input)
+          generation_request(generation_client(lifecycle, route, &), route, input)
         rescue RotatedBeforeSend
-          generation_request(generation_client(lifecycle, route), route, input)
+          generation_request(generation_client(lifecycle, route, &), route, input)
         end
         raise ::Embeddings::Lifecycle::Refused, :stale unless lifecycle.current?(route)
 
@@ -811,7 +811,7 @@ module Lalabase
       end
       private_class_method :generation_request
 
-      def generation_client(lifecycle, route)
+      def generation_client(lifecycle, route, &last_check)
         raise ::Embeddings::Lifecycle::Refused, :unauthorized unless lifecycle.instance_of?(::Embeddings::Lifecycle)
 
         provider = nil
@@ -823,6 +823,8 @@ module Lalabase
             lifecycle.with_transport_access(route) do |current, selection|
               fresh = generation_descriptor(current, selection, retained: route.target)
               raise RotatedBeforeSend unless access.api_key == fresh.api_key
+
+              last_check&.call(current)
             end
           end
           provider = build_provider(access, org, guard, :generation)

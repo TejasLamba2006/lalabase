@@ -31,6 +31,51 @@ RSpec.shared_context 'generation data' do
     end
   end
 
+  # The endpoint answers each text with the direction the block names for it.
+  # Returns the texts it was asked for, one list per request. Each request ends
+  # one operation and starts the next.
+  def endpoint(&degrees)
+    sent = []
+    allow(wire).to receive(:handle).and_wrap_original do |original, host, request|
+      sent << Array(JSON.parse(request.body).fetch('input'))
+      original.call(host, request)
+    end
+    wire.on_request = lambda do |_call|
+      next_operation
+      { data: sent.last.each_with_index.map { |text, index| { index:, embedding: direction(degrees ? degrees.call(text) : 0, dims: wire.dimensions) } },
+        usage: { prompt_tokens: 3, total_tokens: 3 } }
+    end
+    sent
+  end
+
+  # A pass over a larger stock repeats its statements once per batch. Each
+  # batch is an operation of its own then: inside of one nothing may repeat.
+  def scan_batches_apart
+    allow_any_instance_of(Embeddings::Preflight::Sources).to receive(:each_batch).and_wrap_original do |method, &block|
+      next method.call unless block
+
+      method.call do |batch|
+        next_operation
+        block.call(batch)
+      end
+    end
+  end
+
+  # What stands in a generation: input id => [hash of its text, degrees].
+  def stored(generation_id, type: 'Fragment')
+    rows = db.select_rows(<<~SQL.squish)
+      SELECT embeddable_id, source_hash, embedding::text FROM embedding_vectors
+       WHERE organisation_id = #{db.quote(org.id)} AND generation_id = #{db.quote(generation_id)} AND embeddable_type = #{db.quote(type)}
+    SQL
+    next_operation
+    rows.to_h do |id, hash, vector|
+      first, second = JSON.parse(vector).first(2)
+      [id, [hash, (Math.atan2(second, first) * 180 / Math::PI).round]]
+    end
+  end
+
+  def hash_of(text) = ContentEmbedding.source_hash_for(text)
+
   def text_of(record)
     record.public_send(Embeddings::OrganisationReindexer::TARGETS.find { |target| target[:model] == record.class.name }.fetch(:text))
   end
@@ -67,6 +112,16 @@ RSpec.shared_context 'generation data' do
 
   def ticket_text(text, in_project: project)
     fragment_of(create(:ticket, organisation: in_project.organisation, project: in_project, title: text, content: nil), text)
+  end
+
+  def note_text(text, **)
+    fragment_of(create(:note, organisation: org, project:, creator: admin, content: text, **), text)
+  end
+
+  # A symbol of a repository whose last run is on record.
+  def indexed_symbol(signature = 'def call', repo: create(:project_repository, project:), **)
+    create(:project_index, project_repository: repo, status: 'ready', layer_1_status: 'ready', last_indexed_commit: 'a' * 40)
+    create(:code_symbol, project_repository: repo, signature:, **)
   end
 
   def nearest(query, type: 'Fragment', limit: 10, from: index, **)

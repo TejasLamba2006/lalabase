@@ -929,6 +929,8 @@ jobs:
           spec/services/embeddings/lifecycle/source_changes_concurrency_spec.rb
           spec/services/embeddings/lifecycle/source_changes_spec.rb
           spec/services/embeddings/lifecycle/transport_spec.rb
+          spec/services/embeddings/lifecycle/writer_concurrency_spec.rb
+          spec/services/embeddings/lifecycle/writer_spec.rb
           spec/services/embeddings/preflight_spec.rb
           spec/services/embeddings/preflight/destination_spec.rb
           spec/services/embeddings/preflight/estimate_spec.rb
