@@ -76,6 +76,29 @@ RSpec.describe Embeddings::Lifecycle::Build, :aggregate_failures, :chat_wire, :c
       expect(pending.inflight_batch).to be_nil
     end
 
+    # Two further batches cost their own reads twice, once ahead of the lock and
+    # once under it. Nothing is asked per input, and no vector is ever loaded.
+    it 'checks and hands over a larger stock batch by batch' do
+      scan_batches_apart
+      endpoint
+      receipt = order
+      passes = [90, 290].map do |size|
+        capabilities(Array.new(size - ProjectCapability.count) { |n| "#{size} #{n}" })
+        receipt = build_up(receipt)
+        attest_inventory(receipt, :ready)
+        capture_sql { receipt = step(:ready, receipt) }.tap { receipt = step(:resume, receipt) if size == 90 }
+      end
+      attest_inventory(receipt, :complete)
+      passes << capture_sql { step(:complete, receipt) }
+
+      once = passes.first.tally
+      further = passes.second.tally.map { |sql, times| [sql[/FROM "(\w+)"/, 1], times - once.fetch(sql, 0)] }.reject { |_, times| times.zero? }
+      expect(further).to contain_exactly(['project_capabilities', 4], ['embedding_vectors', 4])
+      expect(passes.last.size).to be <= passes.second.size + 1
+      expect(passes.flatten.grep(/embedding_vectors"\."embedding"|embedding_vectors"?\.\*/)).to eq([])
+      expect(lifecycle.resolve.reader.generation_id).to eq(target)
+    end
+
     it 'sends only what is missing when it runs again, also in the next attempt' do
       kept, changed = capabilities(%w[kept before])
       sent = endpoint
