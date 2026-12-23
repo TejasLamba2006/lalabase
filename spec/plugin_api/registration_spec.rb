@@ -312,7 +312,7 @@ RSpec.describe Lalabase::PluginApi, '.register', :ci_guard do
     # behind a letter. A sign that is drawn as nothing would stand there as itself, and the path
     # would look like the beginning of the value.
     it 'shows no absolute path of the manifest behind a sign that nobody sees' do
-      ["\n", "\t", "\e", "\u0001", "\u200B", "\u0378", "base\r\n", "\u3164", "\uFE0F", "\u034F", "\u{E0100}", "\u2800", "\u{1D159}", "\u{16FE4}"].each do |unseen|
+      ["\n", "\t", "\e", "\u0001", "\u200B", "\u0378", "base\r\n", "\uFFF9", "\u3164", "\uFE0F", "\u034F", "\u{E0100}", "\u2800", "\u{1D159}", "\u{16FE4}"].each do |unseen|
         path = "#{unseen}/srv/lalabase/base.css"
         [{ assets: { stylesheets: [path] } }, { version: [path] }, { name: path.to_sym }, { surfaces: { path => {} } }, { data_use: { path.to_sym => [path] } }].each do |changes|
           separately do
