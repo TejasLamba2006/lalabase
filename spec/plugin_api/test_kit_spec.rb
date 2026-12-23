@@ -57,10 +57,23 @@ RSpec.describe 'Lalabase::PluginApi::TestKit', :ci_guard do
     expect { kit.register_fixture('sample-plugin', root: root.join('missing'), **plugin_manifest) }.to raise_error(ArgumentError, %r{/missing is no directory\z})
   end
 
-  it 'puts back every plugin that was there before' do
-    before = %w[sample-plugin other-plugin].map { |id| kit.register_fixture(id, root:, **plugin_manifest(id)) }
-    separately { kit.register_fixture('third-plugin', root:, **plugin_manifest('third-plugin')) }
-    expect(registry.entries.map(&:registration)).to match_array(before)
+  # A real plugin registers while Rails boots and is there before every example.
+  describe 'beside a plugin that was there before', order: :defined do
+    before(:context) do
+      @there_before = registry.entries
+      Lalabase::PluginApi.register('rake', **plugin_manifest('rake'))
+    end
+
+    after(:context) { registry.restore(@there_before) }
+
+    it 'registers a fixture' do
+      kit.register_fixture('sample-plugin', root:, **plugin_manifest)
+      expect(registry.entries.map(&:id)).to include('rake', 'sample-plugin')
+    end
+
+    it 'leaves that plugin to the next example, and not the fixture' do
+      expect(registry.entries.map(&:id)).to eq([*@there_before.map(&:id), 'rake'].sort)
+    end
   end
 
   it 'puts things back also where an example has stubbed the application' do
