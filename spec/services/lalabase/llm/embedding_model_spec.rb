@@ -454,6 +454,25 @@ RSpec.describe 'The model of an embedding request', :chat_wire, :ci_guard do
       expect(AiUsage.sole.metadata).to include('fragment_count' => 0)
     end
 
+    {
+      'an error body' => { error: { message: 'No model loaded' } },
+      'an empty result reporting zero tokens' => { data: [], usage: { total_tokens: 0 } },
+      'an answer for another input' => { data: [{ index: 1, embedding: Array.new(1536, 0.1) }] }
+    }.each do |description, response|
+      it "spends no quota on #{description} without billable usage", :aggregate_failures do
+        use('openai_compatible', model: 'vectors-wanted')
+        wire.on_request = ->(_) { response }
+        expect { Lalabase::QueryEmbedding.embed('question', organisation) }.to raise_error(Lalabase::Llm::Provider::EmbeddingResponseError)
+
+        note = create(:note, organisation:, project: create(:project, organisation:), content: 'Some words.')
+        next_operation
+        EmbeddingProcessingService.new(note).process
+        expect(note.reload.embeddings_creation_flag).to be(false)
+        expect(ContentEmbedding.all).to be_empty
+        expect(AiUsage.quota_counted).to be_empty
+      end
+    end
+
     it 'still accepts an ordered response without position fields from a compatible endpoint' do
       use('openai_compatible', model: 'vectors-wanted')
       texts_for_reindex

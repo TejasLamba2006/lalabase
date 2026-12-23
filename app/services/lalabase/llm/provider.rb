@@ -50,7 +50,9 @@ module Lalabase
 
         def initialize(message = nil, total_tokens: nil, **)
           super(message, **)
-          @total_tokens = total_tokens
+          # A failed request with no reported spend must not trigger the
+          # minimum credit that applies to a completed search or indexing run.
+          @total_tokens = total_tokens if total_tokens&.positive?
         end
       end
 

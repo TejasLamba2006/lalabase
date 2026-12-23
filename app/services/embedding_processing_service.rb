@@ -502,9 +502,10 @@ class EmbeddingProcessingService
         embedding, tokens = generate_embedding(fragment.plain_text_content) do |positions|
           matches_fragment = Lalabase::Llm::Provider.embedding_positions_match?(positions, count: 1, allow_missing: true)
         end
+        raise Lalabase::Llm::Provider::InvalidEmbeddingError.new('Expected one embedding for the fragment', total_tokens: tokens) unless matches_fragment
+
         total_tokens += tokens
         sent += 1
-        raise Lalabase::Llm::Provider::InvalidEmbeddingError, 'Expected one embedding for the fragment' unless matches_fragment
 
         # A privacy change during the request may have removed the fragment.
         # Meter the completed call, discard its result and stop the batch.

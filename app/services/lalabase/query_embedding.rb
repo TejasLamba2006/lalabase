@@ -36,16 +36,17 @@ module Lalabase
       result = provider.embed_with_usage(text: query.to_s[0, MAX_QUERY_LENGTH], model: model) do |positions|
         matches_query = Lalabase::Llm::Provider.embedding_positions_match?(positions, count: 1, allow_missing: true)
       end
-      record_usage(organisation, provider, model, result[:total_tokens])
-      # A billed response can contain extra predictions or name another
-      # input. Reject it after metering so callers can skip similarity.
-      raise Lalabase::Llm::Provider::InvalidEmbeddingError, 'Expected one embedding for the query' unless matches_query
+      # Carry reported usage through validation failures just as the adapter
+      # does for an answer with the wrong dimensions.
+      tokens = result[:total_tokens]
+      raise Lalabase::Llm::Provider::InvalidEmbeddingError.new('Expected one embedding for the query', total_tokens: tokens) unless matches_query
 
       # Even a vector of the right length may contain nulls.
       vector = result[:embedding]
       valid = vector.is_a?(Array) && vector.all? { |value| value.is_a?(Numeric) && value.finite? }
-      raise Lalabase::Llm::Provider::Error, 'Invalid query embedding values' unless valid
+      raise Lalabase::Llm::Provider::InvalidEmbeddingError.new('Invalid query embedding values', total_tokens: tokens) unless valid
 
+      record_usage(organisation, provider, model, tokens)
       Vector.new(vector, source_key)
     rescue Lalabase::Llm::Provider::EmbeddingResponseError => e
       record_usage(organisation, provider, model, e.total_tokens) if e.total_tokens
