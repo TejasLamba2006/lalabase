@@ -85,14 +85,18 @@ RSpec.describe 'Checking the search model in the AI settings', :aggregate_failur
   describe 'without a review' do
     it 'shows and does what it did, whatever stands in the tables of the generations' do
       other = publish('second')
+      ways = [-> { open_settings }, -> { open_check(other) }, -> { open_settings(package_mode: 'custom') }]
       pages = lambda do
-        [open_settings, open_check(other), open_settings(package_mode: 'custom')].map { |shown| shown.find('main').text(normalize_ws: true) }
+        ways.map do |way|
+          shown = way.call
+          expect(response.body).not_to match(/data-model-(?:change|check)|offer_token|turbo-cache-control/)
+          shown.find('main').text(normalize_ws: true)
+        end
       end
       empty = pages.call
       activate
       approve(kind: 'selection', package_id: other.id)
       expect(statements_about_generations { expect(pages.call).to eq(empty) }).to be_empty
-      expect(response.body).not_to match(/data-model-(?:change|check)|offer_token|turbo-cache-control/)
     end
 
     it 'takes no offer for a choice: the package is chosen and its rebuild starts as before' do

@@ -56,6 +56,8 @@ RSpec.describe 'Checking the search model in a browser', type: :system do
     expect(drawn).not_to eq('nonenone')
   end
 
+  def offer = find('input[name="offer_token"]', visible: :all).value
+
   # Counts how often Turbo shows a check from its cache while the answer is on its
   # way. The window outlives the visits, and with it the count.
   def count_previews
@@ -92,6 +94,7 @@ RSpec.describe 'Checking the search model in a browser', type: :system do
         expect(page).to have_css('h2', text: text('check.title'))
         expect(find('[data-model-side="candidate"]')).to have_text(long_model)
         expect_no_overflow(width)
+        first_offer = offer
 
         # The crumb leads back to the pane, and looking alone changed nothing.
         tab_to(find('[data-section-crumb] a'))
@@ -100,7 +103,14 @@ RSpec.describe 'Checking the search model in a browser', type: :system do
         expect(page).to have_current_path(organisation_ai_settings_path(org, package_mode: 'packages'))
         expect(counts).to eq([1, 1])
 
-        # The second look is measured again. No copy of the first one stands there meanwhile.
+        # The way back measures again and brings an offer of its own.
+        page.go_back
+        expect(page).to have_css('h2', text: text('check.title'))
+        expect(offer).not_to eq(first_offer)
+        page.go_forward
+        expect(page).to have_css('[data-model-change="changed"]')
+
+        # So does a second look. No copy of the page stands there meanwhile.
         count_previews
         find('[data-model-change="changed"]').click_link(text('check_link'))
         expect(page).to have_css('h2', text: text('check.title'))
@@ -111,7 +121,7 @@ RSpec.describe 'Checking the search model in a browser', type: :system do
         expect_no_overflow(width)
         expect(counts).to eq([2, 2])
 
-        # The page before is drawn again as well: it says what was confirmed and offers no button.
+        # The page before says what was confirmed and offers no button.
         page.go_back
         expect(page).to have_css('[data-model-check="ordered"]').and have_no_button(text('check.confirm_button'))
         expect(counts).to eq([2, 2])
