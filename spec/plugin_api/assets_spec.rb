@@ -31,6 +31,12 @@ RSpec.describe Lalabase::PluginApi, 'assets', :ci_guard do
       end
     end
 
+    it 'is named as the manifest names it' do
+      ['sample_plugin/menü/start.css', 'sample_plugin/parts (old)/base.css', 'sample_plugin/[a]/{b}/c@/d+/e~/base.css'].each do |file|
+        separately { expect_rejected(register({ stylesheets: [file] }), :asset_missing, "assets.stylesheets: #{file.inspect} is no file") }
+      end
+    end
+
     it 'is looked for in the directory of its kind' do
       separately { expect_rejected(register({ stylesheets: ['sample_plugin/chart.js'] }), :asset_missing, 'app/assets/stylesheets') }
       named('sample_plugin/base.css').drop(1).each do |assets|

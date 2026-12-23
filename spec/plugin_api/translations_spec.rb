@@ -106,7 +106,7 @@ RSpec.describe Lalabase::PluginApi, 'translations', :ci_guard do
       { '' => 'holds no translations by language', "- de\n" => 'holds no translations by language', "de: sample_plugin\n" => 'holds no translations by language',
         "de:\n  sample_plugin: [1" => 'cannot be read as plain YAML: did not find', "de:\n  sample_plugin: *missing\n" => 'cannot be read as plain YAML: An alias',
         "de:\n  sample_plugin:\n    name: !ruby/object:Object {}\n" => 'cannot be read as plain YAML: Tried to load' }.each do |content, words|
-        separately { expect_rejected(register(plugin_directory('config/locales/a b/more.yml': content)), :locale_file_unreadable, "config/locales/a b/more.yml #{words}") }
+        separately { expect_rejected(register(plugin_directory('config/locales/a b/menü/more.yml': content)), :locale_file_unreadable, "config/locales/a b/menü/more.yml #{words}") }
       end
     end
   end

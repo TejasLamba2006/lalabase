@@ -282,6 +282,17 @@ RSpec.describe Lalabase::PluginApi, '.register', :ci_guard do
       expect(log.string).not_to include('/srv')
     end
 
+    it 'shows no absolute path, whatever stands before it' do
+      before = "([{<=:,;|\"'`\\ \u00a0\n".chars.push('', 'file://')
+      before.each do |text|
+        allow(Gem::Requirement).to receive(:new).and_raise(IOError, "#{text}/srv/lalabase/base.yml")
+        separately { register(**plugin_manifest) }
+      end
+      expect(log.string.lines.size).to eq(before.size)
+      expect(log.string.lines).to all(end_with(".../base.yml)\n"))
+      expect(log.string).not_to include('srv')
+    end
+
     it 'names a mistake also where its message is no valid text' do
       allow(Gem::Requirement).to receive(:new).and_raise(IOError, "closed \xFF stream")
       register(**plugin_manifest)
