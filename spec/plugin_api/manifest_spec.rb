@@ -237,7 +237,7 @@ RSpec.describe Lalabase::PluginApi, 'manifest', :ci_guard do
       ['0.2.0', '0.1.0.pre', 'next', "0.1.0\n1"].each do |version|
         separately do
           expect_accepted(register(version:), warnings: [:gem_version_differs])
-          expect(registry.entry('sample-plugin').warnings.first.text).to include(version.inspect, '0.1.0')
+          expect(registry.entry('sample-plugin').warnings.first.text).to eq("version: the manifest says #{version.tr("\n", ' ').inspect}, the gem is 0.1.0")
         end
       end
     end

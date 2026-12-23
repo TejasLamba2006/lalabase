@@ -96,7 +96,7 @@ RSpec.describe Lalabase::PluginApi, 'assets', :ci_guard do
         separately { expect(register({ controllers: { identifier => 'sample_plugin/controller.js' } })).to have_attributes(rejection_reason: nil) }
       end
       ['legend', 'sample', 'sample_plugin', 'sample-plugins', 'sample-plugin-legend', 'sample-plugin--', 'sample-plugin--Legend', 'sample-plugin--a--b', 'other--sample-plugin', "sample-plugin\n"].each do |identifier|
-        separately { expect_rejected(register({ controllers: { identifier => 'sample_plugin/controller.js' } }), :controller_identifier_invalid, "assets.controllers: #{identifier.inspect} must be sample-plugin or sample-plugin--<name>") }
+        separately { expect_rejected(register({ controllers: { identifier => 'sample_plugin/controller.js' } }), :controller_identifier_invalid, "assets.controllers: #{identifier.tr("\n", ' ').inspect} must be sample-plugin or sample-plugin--<name>") }
       end
     end
 

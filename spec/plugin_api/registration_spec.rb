@@ -269,10 +269,10 @@ RSpec.describe Lalabase::PluginApi, '.register', :ci_guard do
 
     it 'names an identifier that is none on one line' do
       ["Sample\nplugin", nil, BasicObject.new].each { |id| register(id, **plugin_manifest) }
-      expect(log.string.lines).to match([include('"Sample\\nplugin" rejected'), include('nil rejected'), include('an object of BasicObject rejected')])
-      expect(reports.map { |report| report[:context][:plugin_id] }).to eq(['"Sample\nplugin"', 'nil', 'an object of BasicObject'])
+      expect(log.string.lines).to match([include('"Sample plugin" rejected'), include('nil rejected'), include('an object of BasicObject rejected')])
+      expect(reports.map { |report| report[:context][:plugin_id] }).to eq(['"Sample plugin"', 'nil', 'an object of BasicObject'])
       expect(reports.map { |report| report[:context][:code] }).to all(eq(:invalid_identifier))
-      expect(reports.map { |report| report[:error].message }).to match([start_with('"Sample\nplugin" is no'), start_with('nil is no'), start_with('an object of BasicObject is no')])
+      expect(reports.map { |report| report[:error].message }).to match([start_with('"Sample plugin" is no'), start_with('nil is no'), start_with('an object of BasicObject is no')])
     end
 
     it 'is the original error when a check ends by mistake' do
@@ -306,6 +306,20 @@ RSpec.describe Lalabase::PluginApi, '.register', :ci_guard do
       expect(log.string.lines.size).to eq(before.size)
       expect(log.string.lines).to all(end_with(".../base.yml)\n"))
       expect(log.string).not_to include('srv')
+    end
+
+    # `inspect` writes such a sign as a backslash and a code, and the path would begin behind a letter.
+    it 'shows no absolute path of the manifest behind a sign that nobody sees' do
+      ["\n", "\t", "\e", "\u0001", "\u200B", "\u0378", "base\r\n"].each do |unseen|
+        path = "#{unseen}/srv/lalabase/base.css"
+        [{ assets: { stylesheets: [path] } }, { version: [path] }, { name: path.to_sym }, { surfaces: { path => {} } }, { data_use: { path.to_sym => [path] } }].each do |changes|
+          separately do
+            registration = register(**plugin_manifest(**changes))
+            rejected(registration, changes.keys.first.to_s, '.../base.css')
+            expect(registration.rejection_reason).not_to include('srv')
+          end
+        end
+      end
     end
 
     it 'names a mistake also where its message is no valid text' do

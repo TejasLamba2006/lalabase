@@ -11,17 +11,41 @@ module Lalabase
         # and the like. The name of a folder hardly ends in one of these, so a relative path stays
         # as it is.
         ABSOLUTE_PATH = %r{(?<=")/[^"]*(?=")|(?<![^[:space:]"'`(\[\{<=:,;|\\])/[^\s"']*[^\s"'/]}
+        # What nobody sees in a line: a line break and the other control characters, a sign that
+        # only formats, and whatever else `inspect` writes as a backslash and a code.
+        UNSEEN = /(?:[^[:print:]]|\p{Cf})+/
         LONGEST_VALUE = 120
 
         def self.line(text)
-          text.scrub.gsub(/[[:cntrl:]]+/, ' ').gsub(ABSOLUTE_PATH) { |path| ".../#{::File.basename(path)}" }
+          seen(text).gsub(ABSOLUTE_PATH) { |path| ".../#{::File.basename(path)}" }
         end
 
         # A value as it stands in the code of the plugin, cut where it is very long.
         def self.show(value)
-          text = line(value.inspect)
+          text = line(seen(value).inspect)
           text.length > LONGEST_VALUE ? "#{text.first(LONGEST_VALUE)}..." : text
         end
+
+        # The value with a space for what nobody sees. Left in, `inspect` would put a letter in
+        # front of a path that stands behind it, and the path would stay.
+        def self.seen(value)
+          case value
+          when ::String then utf8(value).gsub(UNSEEN, ' ')
+          when ::Symbol then seen(value.name).to_sym
+          when ::Array then value.map { |item| seen(item) }
+          when ::Hash then value.to_h { |key, item| [seen(key), seen(item)] }
+          else value
+          end
+        end
+
+        # The message of an error can come in any encoding, or as bytes in none.
+        def self.utf8(text)
+          text = text.encoding == ::Encoding::BINARY ? text.dup.force_encoding(::Encoding::UTF_8) : text.encode(::Encoding::UTF_8, invalid: :replace, undef: :replace)
+          text.scrub
+        rescue ::EncodingError
+          text.dup.force_encoding(::Encoding::UTF_8).scrub
+        end
+        private_class_method :seen, :utf8
       end
     end
   end
