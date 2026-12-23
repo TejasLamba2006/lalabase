@@ -339,13 +339,12 @@ module Organisations
       outcome = embedding_review.decide(organisation: @organisation, user: current_user, package: @target_package, token: params[:offer_token])
       return false unless outcome
 
-      texts = EmbeddingReviewHelper::EMBEDDING_REVIEW_SCOPE
+      message = helpers.embedding_review_text("outcomes.#{outcome.state}", reason: (helpers.embedding_review_text("reasons.#{outcome.reason}") if outcome.reason))
       if %i[approved unchanged].include?(outcome.state)
-        redirect_to organisation_ai_settings_path(@organisation, package_mode: permitted_package_mode), notice: t("#{texts}.outcomes.#{outcome.state}")
+        redirect_to organisation_ai_settings_path(@organisation, package_mode: permitted_package_mode), notice: message
       else
-        reason = t("#{texts}.reasons.#{outcome.reason}") if outcome.reason
         redirect_to confirm_package_organisation_ai_settings_path(@organisation, ai_package_id: params[:ai_package_id], package_mode: permitted_package_mode),
-                    alert: t("#{texts}.outcomes.#{outcome.state}", reason:)
+                    alert: message
       end
       true
     end
@@ -355,9 +354,11 @@ module Organisations
     # returns false where there is none.
     def load_reviewed_package
       id = params[:ai_package_id]
+      return true if id == ''
+
       if valid_package_value?(id)
-        @target_package = published_package(id) || (current_package_claims(id) if id == @organisation.ai_package_id) if id.present?
-        return true if id.empty? || @target_package
+        @target_package = published_package(id) || (current_package_claims(id) if id == @organisation.ai_package_id)
+        return true if @target_package
       end
       invalid_package_selection
       false

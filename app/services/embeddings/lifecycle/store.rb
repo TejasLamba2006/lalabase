@@ -92,11 +92,12 @@ module Embeddings
       # answers without the field in one length only. What length a compatible
       # endpoint answers in is its own business, and is seen at the answer.
       def profile_fits?(target)
-        return target.profile == 'v1:output_dimensionality' if target.provider == AiCredential::PROVIDER_GOOGLE
+        return target.profile == Lalabase::Llm::GoogleVertexProvider::OUTPUT_DIMENSIONALITY_PROFILE if target.provider == AiCredential::PROVIDER_GOOGLE
 
         case target.profile
-        when 'v1:native' then target.provider != AiCredential::PROVIDER_OPENAI || target.dims == Lalabase::Llm::Provider::DEFAULT_EMBEDDING_DIMS
-        when 'v1:dimensions'
+        when Lalabase::Llm::OpenAiProvider::NATIVE_PROFILE
+          target.provider != AiCredential::PROVIDER_OPENAI || target.dims == Lalabase::Llm::Provider::DEFAULT_EMBEDDING_DIMS
+        when Lalabase::Llm::OpenAiProvider::DIMENSIONS_PROFILE
           Lalabase::Llm::OpenAiProvider::EMBEDDING_DIMS_UNSUPPORTED_MODEL_MARKERS.none? { |marker| target.model.include?(marker) }
         end
       end

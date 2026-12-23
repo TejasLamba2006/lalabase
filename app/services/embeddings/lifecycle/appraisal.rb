@@ -23,7 +23,7 @@ module Embeddings
       def report(actor:, package_id:, tier_key:)
         @decision = Resolution.new(store: @store).decision(outlook: true)
         @candidate = candidate(package_id)
-        moves = moves?(package_id)
+        moves = moves_to?(@candidate)
         offer = offer(actor:, package_id:, tier_key:) if moves && @decision.order.nil?
         # The one costly step, a pass over every text. Nothing asks for it while
         # nothing would be built. Beside an order it counts the progress of that
@@ -37,11 +37,14 @@ module Embeddings
       # Whether a choice names another target than the one that answers. One
       # that names none leaves the search where it is, and so does a first one.
       def moves?(package_id)
-        target = @candidate || candidate(package_id)
-        target.present? && @store.active.present? && target != @store.generation(@store.active)
+        moves_to?(candidate(package_id))
       end
 
       private
+
+      def moves_to?(target)
+        target.present? && @store.active.present? && target != @store.generation(@store.active)
+      end
 
       def candidate(package_id)
         @store.target(package_id).tap { |target| @store.check_model!(package_id, target) }
