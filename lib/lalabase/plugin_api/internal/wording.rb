@@ -12,8 +12,10 @@ module Lalabase
         # as it is.
         ABSOLUTE_PATH = %r{(?<=")/[^"]*(?=")|(?<![^[:space:]"'`(\[\{<=:,;|\\])/[^\s"']*[^\s"'/]}
         # What nobody sees in a line: a line break and the other control characters, a sign that
-        # only formats, and whatever else `inspect` writes as a backslash and a code.
-        UNSEEN = /(?:[^[:print:]]|\p{Cf})+/
+        # only formats, whatever else `inspect` writes as a backslash and a code, and a sign that
+        # is drawn as nothing (a filler, a variation selector, and three blanks Unicode does not
+        # mark as such).
+        UNSEEN = /(?:[^[:print:]]|\p{Cf}|\p{Default_Ignorable_Code_Point}|[\u2800\u{1D159}\u{16FE4}])+/
         LONGEST_VALUE = 120
 
         def self.line(text)
