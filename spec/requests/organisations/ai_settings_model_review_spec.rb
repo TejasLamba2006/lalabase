@@ -265,6 +265,12 @@ RSpec.describe 'Checking the search model in the AI settings', :aggregate_failur
       expect(closed.call(:current, :permission, :operator)).to have_text(text('check.verdicts.unchanged'))
       authority.denied.clear
 
+      authority.allow_delivery = false
+      expect(closed.call(:current, :delivery, :operator).find('[aria-labelledby="model_check_search"]'))
+        .to have_text("#{text('search_closed')} #{text('reasons.delivery')}", normalize_ws: true).and have_text(text('indexing_closed')).and have_no_text(text('search_open'))
+      expect(recipients(open_settings).join).not_to include('vectors.example.com')
+      authority.allow_delivery = true
+
       # The same package under the same names, at another account.
       authority.attest(package, credential.access_token, account: SecureRandom.uuid)
       expect(closed.call(:changed, :recipient, :changed)).to have_css('[data-model-difference]', count: 1).and have_text(text('check.changes.recipient'))

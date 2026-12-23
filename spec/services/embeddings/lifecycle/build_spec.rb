@@ -382,21 +382,21 @@ RSpec.describe Embeddings::Lifecycle::Build, :aggregate_failures, :chat_wire, :c
   end
 
   it 'tells which ways open again after a request that is under way, and opens none of them by that' do
-    expect(lifecycle.resolve(outlook: true).outlook).to be_nil
+    outlook = -> { lifecycle.resolve(outlook: true).outlook }
+    expect(lifecycle.resolve.outlook).to be_nil
     running = start(approved)
-    expect(lifecycle.resolve(outlook: true).outlook).to be_nil
+    expect(outlook.call).to eq(lifecycle.resolve.to_h.slice(:reader, :writer, :build))
     reserved = step(:reserve, running, units: 0)
-    ahead = lifecycle.resolve(outlook: true).outlook
-    expect(ahead.transform_values(&:reason)).to eq(writer: nil, build: nil)
-    ahead.each_value do |route|
+    expect(lifecycle.resolve.then { |decision| [decision.writer.reason, decision.build.reason] }).to eq(%i[unsettled unsettled])
+    ahead = outlook.call
+    expect(ahead.transform_values(&:reason)).to eq(reader: nil, writer: nil, build: nil)
+    ahead.slice(:writer, :build).each_value do |route|
       next_operation
       expect(lifecycle.current?(route)).to be(false)
       refused(:stale) { lifecycle.read(route) { raise 'opened' } }
       refused(:stale) { lifecycle.commit(route) { raise 'opened' } }
     end
-    paused = step(:pause, reserved, reason: 'operator')
-    expect(lifecycle.resolve(outlook: true).outlook).to be_nil
-    step(:settle, paused, batch_id: paused.inflight_batch['id'])
-    expect(lifecycle.resolve(outlook: true).outlook).to be_nil
+    step(:pause, reserved, reason: 'operator')
+    expect(outlook.call.transform_values(&:reason)).to eq(reader: nil, writer: :paused, build: :paused)
   end
 end

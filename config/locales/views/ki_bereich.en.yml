@@ -309,6 +309,7 @@ en:
             changed: "Something has changed since the last check."
             setup: "No model is in service for semantic search yet."
             unsettled: "It is open whether a request to the provider arrived."
+            delivery: "Sending texts to the provider is currently not cleared."
             in_flight: "A request to the provider is under way, or its outcome is still open. If the build does not move on, the operator resolves the cause."
             withdrawn: "The previous search index was not released for further use."
             gap: "After a cancelled build, content may be missing from the search index."

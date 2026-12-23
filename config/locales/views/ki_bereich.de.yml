@@ -329,6 +329,7 @@ de:
             changed: "Seit der letzten Prüfung hat sich etwas geändert."
             setup: "Für die semantische Suche ist noch kein Modell in Betrieb."
             unsettled: "Bei einer Anfrage an den Anbieter ist offen, ob sie angekommen ist."
+            delivery: "Das Senden von Texten an den Anbieter ist derzeit nicht freigegeben."
             in_flight: "Eine Anfrage an den Anbieter läuft gerade oder ihr Ausgang ist noch offen. Geht der Aufbau nicht weiter, klärt der Betreiber die Ursache."
             withdrawn: "Der bisherige Suchindex wurde nicht zur weiteren Nutzung freigegeben."
             gap: "Nach einem abgebrochenen Aufbau können im Suchindex Inhalte fehlen."

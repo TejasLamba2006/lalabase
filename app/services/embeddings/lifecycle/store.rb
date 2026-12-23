@@ -122,6 +122,20 @@ module Embeddings
         raise Refused, :quota unless @quota.fetch(package_id) { @quota[package_id] = within_quota?(package_id) }
       end
 
+      # What a transfer is refused for although its way is open: asked in front of
+      # each request, and by a page that says whether one would be answered.
+      def check_delivery!(route)
+        raise Refused, :unsupported_adapter unless ADAPTERS.include?(route.target.provider)
+
+        credential = package(route.package_id)&.embedding_credential
+        raise Refused, :billable if credential && (credential.included_in_quota? || credential.embedding_cost_per_1m_cents != 0)
+
+        building = route.role != :reader && %w[building ready].include?(route.state)
+        raise Refused, :billable if building && pending.limit_units.positive?
+
+        authority.allow_transport!(route)
+      end
+
       def within_quota?(package_id)
         Lalabase::Llm::Gate.ensure_within_quota!(org, credential: package(package_id)&.embedding_credential)
         true

@@ -33,7 +33,7 @@ module Embeddings
         access: %i[invalid_access invalid_endpoint invalid_recipient], package: %i[unavailable_package], tier: %i[invalid_tier],
         model: %i[invalid_model invalid_profile], recipient: %i[different unknown], permission: %i[unauthorized],
         changed: %i[stale consumed invalid_offer conflict], setup: %i[local no_activation], unsettled: %i[unsettled],
-        withdrawn: %i[source_withdrawn], gap: %i[gap]
+        withdrawn: %i[source_withdrawn], gap: %i[gap], delivery: %i[transport_disabled billable unsupported_adapter]
       }.flat_map { |word, refusals| refusals.map { |refusal| [refusal, word] } }.to_h.freeze
       # Why an order was paused, in the words it was paused with.
       PAUSED = Commands::REASONS.index_with { |reason| :"paused_#{reason}" }.freeze
@@ -116,8 +116,7 @@ module Embeddings
 
       def summary(decision)
         state = state(decision)
-        search = way(decision.reader)
-        indexing = way(decision.outlook ? decision.outlook.fetch(:writer) : decision.writer)
+        search, indexing = decision.outlook.values_at(:reader, :writer).map { |route| way(route) }
         reason = held_up(state, decision)
         third = decision.proposal unless [decision.active, decision.approved].include?(decision.proposal)
         Overview.new(state:, reason:, active: stamp(decision.active), proposed: stamp(decision.proposal),
@@ -163,9 +162,10 @@ module Embeddings
         when :unavailable then word(decision.proposal_error)
         when :paused then decision.order.inflight_batch ? :unsettled : PAUSED.fetch(decision.order.reason, :unclear)
         when :approved, :building, :ready
-          build = decision.outlook ? decision.outlook.fetch(:build) : decision.build
+          # Only a build sends something. Nothing leaves when it is started or handed over.
+          build = state == :building ? decision.outlook.fetch(:build) : decision.build
           return word(build.reason) unless OPEN.include?(build.reason)
-          return :in_flight if decision.outlook
+          return :in_flight if decision.order.inflight_batch
 
           :held if decision.action == :blocked
         end

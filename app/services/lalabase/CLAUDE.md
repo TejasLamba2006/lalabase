@@ -365,7 +365,7 @@ Important:
      requests, each with both questions. A text that was sent is never sent again because a
      later one of the same list failed: the refusal is `:not_sent` only while nothing of the
      call has left, and `:transport_error` after that. OpenAI and compatible endpoints take the
-     list as one request, and their answer names each position once or is refused.
+     list as one request. A generation refuses their answer unless it names each position once.
    * Search requires its own selection. Use the curated package's exact
      embedding credential or the organisation's explicit provider and own
      working access. Chat, dictation, a provider name, a stored space or a

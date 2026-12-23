@@ -109,6 +109,42 @@ RSpec.describe Embeddings::Lifecycle::Review, :aggregate_failures, :chat_wire, :
       expect(overview).to have_attributes(state: :unavailable, reason: :access, search: closed(:access), proposed: nil, active: have_attributes(model: 'first'))
     end
 
+    # A way that is open is not enough for an answer: in front of each request it is
+    # asked once more whether anything may be sent, and whether it would cost something.
+    it 'says that nothing answers while nothing may be sent, although every way is open' do
+      activate
+      refused = lambda do |reason|
+        route = lifecycle.resolve.reader
+        expect(route.reason).to be_nil
+        next_operation
+        expect { lifecycle.embed(route:, input: 'question') }.to raise_error(Embeddings::Lifecycle::Refused, reason)
+      end
+      authority.allow_delivery = false
+      refused.call('transport_disabled')
+      expect(overview).to have_attributes(state: :current, search: closed(:delivery), indexing: closed(:delivery), next_step: :operator)
+      authority.allow_delivery = true
+      { embedding_cost_per_1m_cents: 13, included_in_quota: true }.each do |column, value|
+        former = credential[column]
+        credential.update_columns(column => value)
+        authority.attest(package, credential.access_token, account:)
+        refused.call('billable')
+        expect(overview).to have_attributes(state: :current, search: closed(:delivery), indexing: closed(:delivery), next_step: :operator)
+        credential.update_columns(column => former)
+        authority.attest(package, credential.access_token, account:)
+      end
+      expect(overview).to have_attributes(search: open_through(package), indexing: open_through(package), next_step: :current)
+
+      # A build with a price, while nothing that costs something is sent.
+      authority.price_record = authority.price_record.with(estimated_units: 5, limit_units: 9)
+      order = start(approve(kind: 'selection', package_id: second.id))
+      expect(overview).to have_attributes(state: :building, reason: :delivery, search: open_through(package), indexing: closed(:delivery), next_step: :held)
+
+      # Handing over what is built sends nothing.
+      ready(order)
+      expect(overview).to have_attributes(state: :ready, reason: nil, indexing: closed(:delivery), next_step: :ready)
+      expect(wire.calls).to be_empty
+    end
+
     # Whether there is anything to do follows from every way of the search, not from the choice alone.
     it 'names the next step by what is open, closed or missing' do
       activate

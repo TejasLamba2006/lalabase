@@ -44,8 +44,9 @@ module Embeddings
         new(activation_id: order.from_activation_id, generation_id: order.target_generation_id, order_id: order.id, attempt: order.attempt)
       end
     end
-    # outlook: where it was asked for, the ways of writing as they are once a request
-    # that is under way was answered. Only to be shown: none of them opens before that.
+    # outlook: where it was asked for, each way as a page has to show it: closed where
+    # a transfer would be refused although the way is open, and as it is once a
+    # request that is under way was answered. It opens nothing.
     Decision = Data.define(:activation_id, :active, :proposal, :proposal_error, :recipient_change, :order,
                            :approved, :reader, :writer, :build, :action, :gap, :outlook)
     # A request left this process and brought nothing to work with.
@@ -183,17 +184,8 @@ module Embeddings
     def with_transport_access(route)
       snapshot do |store|
         live = confirm!(store, route)
-        raise Refused, :unsupported_adapter unless ADAPTERS.include?(live.target.provider)
-
-        package = store.package(live.package_id)
-        credential = package&.embedding_credential
-        raise Refused, :billable if credential && (credential.included_in_quota? || credential.embedding_cost_per_1m_cents != 0)
-
-        building = live.role != :reader && %w[building ready].include?(live.state)
-        raise Refused, :billable if building && store.pending.limit_units.positive?
-
-        @authority.allow_transport!(live)
-        yield store.org, package if block_given?
+        store.check_delivery!(live)
+        yield store.org, store.package(live.package_id) if block_given?
         nil
       end
     end
