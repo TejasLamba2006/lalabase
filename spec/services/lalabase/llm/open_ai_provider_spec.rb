@@ -500,6 +500,7 @@ RSpec.describe Lalabase::Llm::OpenAiProvider do
       %W[text-embedding-3-small-v2 #{model}-v2-large #{model}v2 #{model}-v].each do |answered|
         allow(fake_client).to receive(:embeddings).and_return(response.merge('model' => answered))
         expect { provider.embed_batch(texts: ['alpha'], model:) }.to raise_error(described_class::InvalidEmbeddingError)
+        expect { provider.embed_with_usage(text: 'alpha', model:) }.to raise_error(described_class::InvalidEmbeddingError)
       end
     end
 

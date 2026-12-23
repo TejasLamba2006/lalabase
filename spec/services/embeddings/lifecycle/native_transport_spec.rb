@@ -133,7 +133,8 @@ RSpec.describe Embeddings::Lifecycle, 'the native adapters', :aggregate_failures
       it 'keeps the priced way, the default permission and an unknown adapter closed' do
         activate
         route = lifecycle.resolve.writer
-        [{ embedding_cost_per_1m_cents: 4 }, { included_in_quota: true }].each do |priced|
+        # No price named is no proof of a free way.
+        [{ embedding_cost_per_1m_cents: 4 }, { embedding_cost_per_1m_cents: nil }, { included_in_quota: true }].each do |priced|
           credential.update_columns(**priced)
           authority.attest(package, credential.access_token, account:)
           expect_closed(route)
@@ -571,6 +572,20 @@ RSpec.describe Embeddings::Lifecycle, 'the native adapters', :aggregate_failures
       on_transfer { nil }
       send_input(route)
       expect([mints, transfers]).to eq([2, [native.request('vertex')]])
+    end
+
+    it 'never sends a text when the exchange returns an empty token' do
+      activate
+      route = lifecycle.resolve.writer
+      ['', ' '].each do |token|
+        on_transfer(minting: -> { { access_token: token, expires_in: 3600 } }) { nil }
+        expect_refusal(:not_sent) { send_input(route) }
+      end
+      expect(transfers).to be_empty
+
+      on_transfer { nil }
+      send_input(route)
+      expect([mints, transfers]).to eq([3, [native.request('vertex')]])
     end
 
     it 'does not reuse the previous token when a refresh returns no access token' do
