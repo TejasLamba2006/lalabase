@@ -10,9 +10,10 @@ module Embeddings
     # lists below. Nothing of an address, an account, a key or a purchase price.
     class Review
       Stamp = Data.define(:provider, :model, :dims, :profile)
-      # Through whose access a text goes, nil for the own one, or why none does.
-      Way = Data.define(:package_id, :reason)
-      # later: something else was chosen after the approval, which stays as it is.
+      # For which model and through whose access a text goes, nil for the own
+      # one, or why none does.
+      Way = Data.define(:stamp, :package_id, :reason)
+      # later: the choice names a third model beside the approval, which stays as it is.
       Overview = Data.define(:state, :reason, :active, :proposed, :approved, :search, :indexing, :gap, :later)
       # today: the access the current search was approved for, and whether that
       # one is still the recipient it was then.
@@ -113,18 +114,19 @@ module Embeddings
 
       def summary(decision)
         state = state(decision)
+        third = decision.proposal unless [decision.active, decision.approved].include?(decision.proposal)
         Overview.new(state:, reason: held_up(state, decision), active: stamp(decision.active), proposed: stamp(decision.proposal),
                      approved: stamp(decision.approved), search: way(decision.reader), indexing: way(decision.writer),
-                     gap: decision.gap, later: decision.order.present? && decision.proposal != decision.approved)
+                     gap: decision.gap, later: decision.order.present? && third.present?)
       end
 
       def way(route)
-        Way.new(package_id: route.package_id, reason: route.reason && word(route.reason))
+        Way.new(stamp: stamp(route.target), package_id: route.package_id, reason: route.reason && word(route.reason))
       end
 
       def unread(refusal)
         reason = word(refusal.reason)
-        closed = Way.new(package_id: nil, reason:)
+        closed = Way.new(stamp: nil, package_id: nil, reason:)
         Overview.new(state: :unclear, reason:, active: nil, proposed: nil, approved: nil, search: closed, indexing: closed, gap: false, later: false)
       end
 

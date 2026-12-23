@@ -12,14 +12,14 @@
     is not known is said to be unknown and never shown as zero. %>
 <% box = 'mt-4 rounded-lg border border-cream-300 bg-surface-raised p-4' %>
 <% heading = 'text-sm font-semibold text-heading' %>
+<% recipient = embedding_review_recipient(@organisation, package, check.candidate) %>
 
 <section class="<%= box %>" aria-labelledby="model_check_compare">
   <h3 class="<%= heading %>" id="model_check_compare"><%= embedding_review_text('check.compare_heading') %></h3>
   <div class="mt-3 grid grid-cols-1 gap-4 sm:grid-cols-2">
     <%= render 'organisations/ai_settings/model_stamp', role: :today, stamp: check.active,
                recipient: embedding_review_today(@organisation, check, @current_package) %>
-    <%= render 'organisations/ai_settings/model_stamp', role: :candidate, stamp: check.candidate,
-               recipient: check.candidate && embedding_review_recipient(@organisation, package) %>
+    <%= render 'organisations/ai_settings/model_stamp', role: :candidate, stamp: check.candidate, recipient: %>
   </div>
 
   <% if check.changes.any? %>
@@ -130,7 +130,7 @@
       <% end %>
       <p class="mt-1 text-sm text-body"><%= embedding_review_text('check.search_during') %></p>
     <% end %>
-    <% if check.verdict == :approvable && (recipient = embedding_review_recipient(@organisation, package)) %>
+    <% if check.verdict == :approvable && recipient %>
       <p class="mt-1 break-words text-sm text-body"><%= embedding_review_text('check.search_after', recipient: recipient.first) %></p>
     <% end %>
   <% else %>

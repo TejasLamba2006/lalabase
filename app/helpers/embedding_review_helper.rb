@@ -60,17 +60,15 @@ module EmbeddingReviewHelper
     open = { search: overview.search, indexing: overview.indexing }.reject { |_, way| way.reason }
     packages = AiPackage.includes(:embedding_credential).where(id: open.values.filter_map(&:package_id)).index_by(&:id)
     open.each do |task, way|
-      package = packages[way.package_id]
-      recipients[task] = Lalabase::Llm::Factory.embedding_recipient_label(organisation, package:)
-      regions[task] = Lalabase::Llm::Factory.embedding_region(organisation, package:)
+      recipients[task], regions[task] = embedding_review_recipient(organisation, packages[way.package_id], way.stamp)
     end
     [recipients.compact, regions]
   end
 
-  # Who gets the texts of a choice, and where that is. nil without an access.
-  def embedding_review_recipient(organisation, package)
-    label = Lalabase::Llm::Factory.embedding_recipient_label(organisation, package:)
-    label && [label, Lalabase::Llm::Factory.embedding_region(organisation, package:)]
+  # Who gets the texts for a model through the access of a package, and where
+  # that is. nil without an access.
+  def embedding_review_recipient(organisation, package, stamp)
+    stamp && Lalabase::Llm::Factory.generation_recipient(organisation, package:, stamp:)
   end
 
   # The recipient of the active model can only be named while the access it was
@@ -78,7 +76,7 @@ module EmbeddingReviewHelper
   def embedding_review_today(organisation, check, package)
     return :unknown unless check.today&.known
 
-    embedding_review_recipient(organisation, package)
+    embedding_review_recipient(organisation, package, check.active)
   end
 
   # What the quota means for the estimate, in one word of the texts. In its

@@ -401,7 +401,7 @@ de:
               other: "Im aktiven Suchindex fehlen derzeit %{number} dieser Texte."
             quota_heading: "Monatskontingent"
             quota:
-              not_counted: "Der Aufbau wird nicht auf euer Monatskontingent angerechnet."
+              not_counted: "Der Aufbau wird nicht auf dein Monatskontingent angerechnet."
               unknown: "Ob das Monatskontingent belastet wird und ausreicht, ist nicht bekannt."
               within: "Vom Monatskontingent sind noch %{remaining} Credits übrig. Die Schätzung liegt auch mit 30 %% Aufschlag darunter. Eine Zusage ist das nicht."
               short: "Vom Monatskontingent sind noch %{remaining} Credits übrig. Mit 30 %% Aufschlag liegt die Schätzung darüber. Ist es aufgebraucht, ruhen der Aufbau und alle KI-Funktionen, die darauf angerechnet werden, bis zum nächsten Monat."

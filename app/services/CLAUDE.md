@@ -938,8 +938,10 @@ Directory overview (selection):
     organisation, because its seal can be read and names an account. Texts:
     `views.organisations.ai_overview.model_change`, one line per word of the review
     (`spec/locales/embedding_model_review_keys_spec.rb`). ⚠️ An estimate is no price: without
-    `Authority::Price` there is nothing to confirm. The hub (`AiOverviewsController`) does not
-    know the review.
+    `Authority::Price` there is nothing to confirm. Who gets the texts is read from the access
+    they go through (`Factory.generation_recipient`), never from the lookups of the standard
+    index: those refuse a model that `embedding_spaces` holds through another access. The hub
+    (`AiOverviewsController`) does not know the review.
   * **Reading**: `Lifecycle::SearchIndex` is a `search_index:` for one organisation. A query
     vector belongs to the index that issued it, by identity. Permission, parents, release and
     text are conditions of the statement in front of its limit (`Lifecycle::Readable`, built

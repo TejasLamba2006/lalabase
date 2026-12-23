@@ -29,7 +29,7 @@
       <% end %>
     </dl>
   <% end %>
-  <% if overview.later && overview.approved && overview.proposed %>
+  <% if overview.later %>
     <p class="mt-3 text-sm text-body"><%= embedding_review_text('later') %></p>
   <% end %>
   <% if overview.gap %>

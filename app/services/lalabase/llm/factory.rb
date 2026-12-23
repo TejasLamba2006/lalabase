@@ -774,6 +774,16 @@ module Lalabase
         ::Embeddings::Lifecycle::Target.from_access(organisation, package, access, authority)
       end
 
+      # Who gets the texts of a generation, and where that is: the public label and
+      # the location of the very access it goes through. What the standard index
+      # holds under the same model, or what the package names by now, is no part of it.
+      def generation_recipient(organisation, package:, stamp:)
+        access = generation_descriptor(organisation, package, retained: stamp)
+        [activation_label(access.provider_name, access.credential, access.api_base), processing_region(access.credential)]
+      rescue ::Embeddings::Lifecycle::Refused
+        nil
+      end
+
       # Validate the model actually being used. An invalid proposal cannot
       # invalidate a retained stamp or supply an alternate access.
       def generation_descriptor(org, package, retained:)

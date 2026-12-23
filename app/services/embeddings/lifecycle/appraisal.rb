@@ -26,8 +26,9 @@ module Embeddings
         moves = moves?(package_id)
         offer = offer(actor:, package_id:, tier_key:) if moves && @decision.order.nil?
         # The one costly step, a pass over every text. Nothing asks for it while
-        # nothing would be built.
-        measure(package_id) if @org.ai_enabled? && (moves || @decision.order)
+        # nothing would be built. Beside an order it counts the progress of that
+        # one, and estimates no choice that stays with what is there.
+        measure(package_id, estimated: moves) if @org.ai_enabled? && (moves || @decision.order)
         Report.new(decision: @decision, candidate: @candidate, moves:, refusal: @refusal, offer:, today:,
                    estimate: @estimate&.report, progress: @progress, missing: @missing, unresolved: @unresolved)
       end
@@ -71,8 +72,8 @@ module Embeddings
         { package_id:, known: }
       end
 
-      def measure(package_id)
-        @estimate = Preflight::Estimate.new(organisation: @org, target: priced(package_id)) if @candidate
+      def measure(package_id, estimated:)
+        @estimate = Preflight::Estimate.new(organisation: @org, target: priced(package_id)) if estimated
         census = Census.new(org: @org, target: @candidate, generation_ids: [@store.active, @store.pending].compact.map(&:target_generation_id).uniq)
         counted = census.count { |_type, inputs| inputs.each { |input| @estimate&.add(input) if input.status == :ready } }
         @unresolved = census.unresolved?

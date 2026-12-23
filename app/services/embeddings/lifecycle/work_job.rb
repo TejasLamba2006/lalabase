@@ -72,7 +72,8 @@ module Embeddings
       end
 
       # In the row of the queue, which outlives the worker. A job that is put off
-      # goes into a new one: nothing was sent then.
+      # goes into a new one without the mark: what was sent before is stored by
+      # then, and the request it was put off at never left.
       def mark_as_sent
         row = SolidQueue::Job.find_by(id: provider_job_id) if provider_job_id
         row&.update!(arguments: row.arguments.merge(SENT => true))

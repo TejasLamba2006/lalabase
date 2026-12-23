@@ -9,6 +9,7 @@
 
 require 'rails_helper'
 require_relative '../../services/embeddings/lifecycle/data_support'
+require_relative '../../services/embeddings/lifecycle/native_support'
 
 RSpec.describe 'Checking the search model in the AI settings', :aggregate_failures, :chat_wire, :ci_guard, :real_transactions, type: :request do
   include ActiveJob::TestHelper
@@ -50,6 +51,17 @@ RSpec.describe 'Checking the search model in the AI settings', :aggregate_failur
   end
 
   def offer_on(shown) = shown.find('input[name="offer_token"]', visible: :all).value
+
+  # Each recipient of the access page with what it gets.
+  def recipients(shown) = shown.all('ul.list-disc li').map { |line| line.text(normalize_ws: true) }
+
+  # The row a rebuild of the standard index leaves behind: the same model in the
+  # same length, through another access.
+  def hold_elsewhere(model, access = nil)
+    access ||= create(:ai_credential, :openai_compatible, :eu_company, :not_metered, region: 'eu', access_token: wire.key('earlier'),
+                                                                                     embedding_cost_per_1m_cents: 0, api_base: 'https://earlier.example.com/v1')
+    EmbeddingSpace.create!(organisation: org, embedding_provider: access.provider, embedding_model: model, embedding_dims: 1536, ai_credential_id: access.id)
+  end
 
   def text(key, **) = I18n.t("views.organisations.ai_overview.model_change.#{key}", **)
 
@@ -202,6 +214,55 @@ RSpec.describe 'Checking the search model in the AI settings', :aggregate_failur
       confirm(nil, offer_token: offer_on(shown), package_mode: 'custom')
       expect(response).to redirect_to(organisation_ai_settings_path(org, package_mode: 'custom'))
       expect(lifecycle.resolve.approved.model).to eq('own-model')
+    end
+
+    it 'names who gets the texts by the access they go through, not by what the standard index holds' do
+      activate
+      %w[first second].each { |model| hold_elsewhere(model) }
+      tasks = %i[search indexing].map { |task| I18n.t("views.organisations.ai_overview.activation.tasks.#{task}") }
+      expect(recipients(open_settings)).to include(include('vectors.example.com', *tasks))
+      shown = open_check(second)
+      %w[today candidate].each { |side| expect(shown.find("[data-model-side='#{side}']")).to have_text('vectors.example.com') }
+      expect(shown.find('[aria-labelledby="model_check_search"]')).to have_text('vectors.example.com')
+
+      # The package names no model any more. What is active keeps its own.
+      package.update_columns(embedding_model: '')
+      expect(recipients(open_settings)).to include(include('vectors.example.com', *tasks))
+      expect(open_check(second).find('[data-model-side="today"]')).to have_text('first').and have_text('vectors.example.com')
+
+      # A build writes to the approved recipient, and the search asks the one before.
+      moved = create(:ai_credential, :openai_compatible, :eu_company, :not_metered, region: 'eu', access_token: wire.key('moved'),
+                                                                                    embedding_cost_per_1m_cents: 0, api_base: 'https://moved.example.com/v1')
+      third = publish('third', access: moved, binding: SecureRandom.uuid)
+      hold_elsewhere('third')
+      start(approve(kind: 'selection', package_id: third.id))
+      expect(recipients(open_settings)).to include(/\A#{tasks.first} · .*vectors\.example\.com/, /\A#{tasks.last} · .*moved\.example\.com/)
+    end
+
+    it 'says that the recipient of today is not on record once its access is another one' do
+      activate
+      authority.attest(package, credential.access_token, account: SecureRandom.uuid)
+      shown = open_check(second)
+      expect(shown.find('[data-model-side="today"]')).to have_text('first').and have_text(text('stamp.recipient_unknown')).and have_no_text('vectors.example.com')
+      expect(shown.find('[data-model-side="candidate"]')).to have_text('vectors.example.com')
+      expect(shown).to have_text(text('check.source_unknown'))
+    end
+
+    it 'tells the package in force from what was approved beside it, and measures only what would be built' do
+      activate
+      note_text('a' * 8000)
+      confirm(second, offer_token: offer_on(open_check(second)))
+      notice = open_settings.find('[data-model-change="approved"]')
+      expect(notice.all('[data-model-role]').pluck('data-model-role')).to eq(%w[active approved])
+      expect(notice).to have_no_text(text('later'))
+
+      # Behind the notice stands the page of the package in force. Its model
+      # is there already, so the numbers are the ones of the approved one alone.
+      next_operation
+      get notice.find('a')[:href]
+      expect(page.find('[data-model-order="approved"]')).to have_text('second').and have_text(text('check.progress', held: 0, expected: 1))
+      expect(page).to have_css('[data-model-check="unchanged"]').and have_no_text(text('check.scope_heading')).and have_no_css('[data-model-quota]')
+      [second, publish('third')].each { |choice| expect(open_check(choice)).to have_text(text('check.scope_heading')).and have_css('[data-model-quota]') }
     end
 
     it 'measures nothing for a card, and leaves no trace however often it is looked at' do
@@ -442,6 +503,25 @@ RSpec.describe 'Checking the search model in the AI settings', :aggregate_failur
         secrets.each { |secret| expect(text).not_to include(secret) }
       end
       [log.string, bodies[2]].each { |text| expect(text).not_to include(token) }
+    end
+  end
+
+  describe 'with a review, for OpenAI' do
+    include_context 'native access', 'openai'
+
+    before { hand_in }
+
+    it 'names both accounts where the standard index holds the model through the first one' do
+      activate
+      hold_elsewhere(model, credential)
+      moved = create(:ai_credential, :eu_company, :not_metered, region: 'eu', display_name: 'Zweites Konto', access_token: wire.key('moved'),
+                                                                embedding_cost_per_1m_cents: 0)
+      shown = open_check(publish(model, access: moved, binding: SecureRandom.uuid))
+      expect(shown.all('[data-model-difference]').pluck('data-model-difference')).to eq(%w[recipient])
+      expect(shown.find('[data-model-side="today"]')).to have_no_text(text('stamp.recipient_missing'))
+      recipient = 'OpenAI (GPT) – Zweites Konto'
+      expect(shown.find('[data-model-side="candidate"]')).to have_text(recipient)
+      expect(shown).to have_text(text('check.search_after', recipient:)).and have_css('[data-model-check="approvable"]')
     end
   end
 

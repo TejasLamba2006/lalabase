@@ -65,9 +65,16 @@ RSpec.describe Embeddings::Lifecycle::Review, :aggregate_failures, :chat_wire, :
     it 'keeps what was approved apart from what was chosen after it' do
       activate
       order = approve(kind: 'selection', package_id: second.id)
-      choose(second)
-      expect(overview).to have_attributes(state: :approved, reason: nil, later: false, active: have_attributes(model: 'first'),
-                                          approved: have_attributes(model: 'second'))
+      # Neither the package that was approved nor the one that answers is a third model.
+      [package, second].each do |chosen|
+        choose(chosen)
+        expect(overview).to have_attributes(state: :approved, reason: nil, later: false, active: have_attributes(model: 'first'),
+                                            approved: have_attributes(model: 'second'))
+      end
+      silent = create(:ai_package, :with_tiers, active: true)
+      silent.update_columns(embedding_credential_id: nil)
+      choose(silent)
+      expect(overview).to have_attributes(state: :approved, later: false, proposed: nil)
       choose(publish('third'))
       expect(overview).to have_attributes(state: :approved, later: true, active: have_attributes(model: 'first'),
                                           approved: have_attributes(model: 'second'), proposed: have_attributes(model: 'third'))
@@ -116,12 +123,18 @@ RSpec.describe Embeddings::Lifecycle::Review, :aggregate_failures, :chat_wire, :
       expect(decide(nil).to_h).to eq(state: :unreviewed, reason: nil)
     end
 
-    it 'has a word for each refusal and is closed for another organisation' do
+    it 'names refusals of the lifecycle alone, calls every other one unclear and is closed for another organisation' do
       raised = Rails.root.glob('app/services/{embeddings/lifecycle{,/**/*}.rb,lalabase/llm/factory.rb}').flat_map do |file|
         file.read.scan(/Refused(?:,|\.new\()\s*:(\w+)/).flatten
       end
       shown = described_class::Review::REASONS.keys.map(&:to_s)
       expect(shown - raised - %w[different unknown gap local no_activation]).to be_empty
+
+      activate
+      step(:pause, start(approve(kind: 'selection', package_id: second.id)), reason: 'operator')
+      expect(described_class::Review::REASONS).not_to include(:paused)
+      expect(lifecycle.resolve.writer.reason).to eq(:paused)
+      expect(overview).to have_attributes(reason: :paused_operator, search: open_through(package), indexing: closed(:unclear))
       expect { review.overview(organisation: create(:organisation)) }.to raise_error(ArgumentError)
     end
   end
@@ -197,8 +210,10 @@ RSpec.describe Embeddings::Lifecycle::Review, :aggregate_failures, :chat_wire, :
       expect(check).to have_attributes(state: :building, verdict: :ordered, token: nil, progress: have_attributes(held: 1, expected: 2))
       expect(check(publish('third'))).to have_attributes(verdict: :occupied, token: nil, approved: have_attributes(model: 'second'),
                                                          candidate: have_attributes(model: 'third'))
+      # Only what would be built is measured. The progress is the order's on every page.
+      expect(check(publish('third')).estimate).to have_attributes(records: 2)
       choose(package)
-      expect(check).to have_attributes(verdict: :unchanged, token: nil)
+      expect(check).to have_attributes(verdict: :unchanged, token: nil, estimate: nil, progress: have_attributes(held: 1, expected: 2))
     end
 
     it 'leaves a package that moves nothing to the ordinary choice, and no other one' do
