@@ -44,7 +44,8 @@ module Lalabase
         end
 
         # The top keys a file creates, by language. A file that is no readable YAML is not run to
-        # find out: every word in it counts, for no language in particular.
+        # find out: every word in it counts, for no language in particular. That takes a key the
+        # file only mentions, and misses one it spells in another way, with an escape.
         def top_keys(path)
           @top_keys[[path, ::File.mtime(path)]] ||= begin
             read(path).transform_values(&:keys)

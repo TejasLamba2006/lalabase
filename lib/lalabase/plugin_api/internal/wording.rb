@@ -4,7 +4,9 @@ module Lalabase
   module PluginApi
     module Internal
       # The texts of the registration are read by operators, in a log or on a page. They are
-      # English and one line long, and none of them shows an absolute path.
+      # English and one line long, and none of them shows an absolute path. Where a path begins is
+      # read from the text: of a path with a space in it, in the message of an unexpected error,
+      # the log line keeps what stands behind the space.
       module Wording
         # Text in quotes that begins with a slash, or a slash where a path can begin, and what
         # follows it. That is the start of a text, or behind a space, a quote, an opening bracket
