@@ -41,8 +41,9 @@ module Lalabase
           # Returns the entry, the error behind a rejection, and whether this was a repetition.
           def settle(given_id, given_manifest)
             id = PlainCopy.call(given_id)
-            manifest = PlainCopy.call(given_manifest)
+            # Before anything else can end by mistake: what is known stays, whatever comes now.
             known = @entries[id]
+            manifest = PlainCopy.call(given_manifest)
             package = yield(id)
             return [known, nil, true] if known&.same_data?(manifest, package)
             raise Rejection.new(:registered_differently, "#{id} is already registered with other data, that registration stays") if known

@@ -39,11 +39,21 @@ module Lalabase
           when ::Integer, ::Float, true, false, nil then value
           when ::Hash then room?(::Hash, value, depth) ? table(value, depth + 1) : Mark.new('a Hash that is too large')
           when ::Array then room?(::Array, value, depth) ? list(value, depth + 1) : Mark.new('an Array that is too large')
-          else Mark.new("an object of #{NAME_OF.bind_call(CLASS_OF.bind_call(value)) || 'an unnamed class'}")
+          else Mark.new("an object of #{class_name(value)}")
           end
         end
 
         private
+
+        # The name of a class is text of the plugin as well: a class takes any text as its
+        # temporary name.
+        def class_name(value)
+          name = NAME_OF.bind_call(CLASS_OF.bind_call(value))
+          return 'an unnamed class' if name.nil?
+
+          name = text(name)
+          name.is_a?(Mark) ? 'a class with an unreadable name' : name
+        end
 
         def room?(type, value, depth)
           @values += SIZES.fetch(type).bind_call(value)

@@ -19,6 +19,9 @@ RSpec.describe Lalabase::PluginApi, '.register', :ci_guard do
     end.new
   end
 
+  # A class whose name cannot be joined with the text of a reason as it is.
+  def oddly_named = Class.new.tap { |odd| odd.set_temporary_name('odd<class>'.encode('UTF-16LE')) }
+
   # The fixture as a gem of the bundle, with its locale files where its engine would put them.
   def sample_gem(**changes)
     facts = plugin_gem(**changes)
@@ -92,6 +95,8 @@ RSpec.describe Lalabase::PluginApi, '.register', :ci_guard do
       { { api: 1.0 } => 'api: must be a non-empty String, not 1.0', { name: 'sample_plugin.name' } => 'name: must be a Symbol, not "sample_plugin.name"',
         { surfaces: [] } => 'surfaces: must be a Hash, not []', { version: Object.new } => 'version: must be a non-empty String, not an object of Object',
         { version: Class.new.new } => 'version: must be a non-empty String, not an object of an unnamed class',
+        { version: oddly_named.new } => 'version: must be a non-empty String, not an object of odd<class>',
+        { version: Class.new.tap { |odd| odd.set_temporary_name("odd<\xFF>") }.new } => 'version: must be a non-empty String, not an object of a class with an unreadable name',
         { version: "0.1\0" } => 'version: must be a non-empty String, not text with a null byte',
         { version: "0.1\xFF" } => 'version: must be a non-empty String, not text that is no valid UTF-8',
         { version: "0.1\x81".dup.force_encoding('Windows-1252') } => 'version: must be a non-empty String, not text that is no valid UTF-8',
@@ -409,6 +414,25 @@ RSpec.describe Lalabase::PluginApi, '.register', :ci_guard do
       allow(Gem).to receive(:loaded_specs).and_raise(IOError)
       rejected(register(**plugin_manifest), 'unexpected IOError')
       expect(registry.entry('sample-plugin').registration).to equal(first)
+    end
+
+    it 'leaves the first registration as it was also when the data of the second one cannot be copied' do
+      bundle_with(sample_gem)
+      first = register(**plugin_manifest)
+      allow(Lalabase::PluginApi::Internal::PlainCopy).to receive(:call).and_wrap_original do |copy, value|
+        value.is_a?(Hash) && value.key?(:api) ? raise(IOError) : copy.call(value)
+      end
+      rejected(register(**plugin_manifest(version: '0.2.0')), 'unexpected IOError')
+      expect(registry.entry('sample-plugin').registration).to equal(first)
+      expect(registry.accepted.map(&:id)).to eq(['sample-plugin'])
+    end
+
+    it 'leaves the first registration as it was also when the second one brings an object whose class has a name in another encoding' do
+      bundle_with(sample_gem)
+      first = register(**plugin_manifest)
+      rejected(register(**plugin_manifest(version: oddly_named.new)), 'sample-plugin is already registered with other data, that registration stays')
+      expect(registry.entry('sample-plugin').registration).to equal(first)
+      expect(registry.accepted.map(&:id)).to eq(['sample-plugin'])
     end
 
     it 'settles one registration at a time' do
