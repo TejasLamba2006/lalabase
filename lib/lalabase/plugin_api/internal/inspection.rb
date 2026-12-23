@@ -20,6 +20,7 @@ module Lalabase
         # Returns the warnings, which only an accepted plugin has.
         def call
           check_identifier
+          manifest.check_size
           manifest.check_api_version
           manifest.check_keys_and_types
           manifest.check_data_use

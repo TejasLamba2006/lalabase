@@ -32,6 +32,9 @@ module Lalabase
           @data = data
         end
 
+        # The copy of a manifest with thousands of keys is no table any more.
+        def check_size = check_type('the manifest', @data, ::Hash)
+
         def check_api_version
           range = @data[:api]
           return unless range.is_a?(::String) && range.present?

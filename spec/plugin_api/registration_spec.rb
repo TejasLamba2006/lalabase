@@ -148,6 +148,15 @@ RSpec.describe Lalabase::PluginApi, '.register', :ci_guard do
       end
     end
 
+    it 'rejects a manifest that is too large as a whole' do
+      { 10_000 => [:unknown_key, 'the manifest has the unknown key :key1,'], 10_001 => [:wrong_type, 'the manifest: must be a Hash, not a Hash that is too large'] }.each do |size, (code, reason)|
+        separately do
+          rejected(register(**(1..size).index_by { |number| :"key#{number}" }), reason)
+          expect(registry.entry('sample-plugin').code).to eq(code)
+        end
+      end
+    end
+
     it 'never calls a method that a subclass of a core class overrides' do
       text = Class.new(String) { %i[== to_s to_str inspect encoding match? hash eql? =~].each { |name| define_method(name) { |*| raise "#{name} was called" } } }
       table = Class.new(Hash) { %i[== each each_pair keys key? fetch [] inspect to_h].each { |name| define_method(name) { |*| raise "#{name} was called" } } }
