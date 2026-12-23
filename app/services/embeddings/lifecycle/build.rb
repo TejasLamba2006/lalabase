@@ -77,6 +77,7 @@ module Embeddings
             raise Deferred, :drifted if (tries += 1) >= Shipment::ATTEMPTS
           end
         end
+        shipment.parts.each { |part| fill(type, part) }
       end
 
       # False when an input changed before anything was sent: the inputs are read

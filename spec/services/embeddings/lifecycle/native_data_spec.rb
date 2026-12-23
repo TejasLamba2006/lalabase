@@ -141,6 +141,51 @@ RSpec.describe Embeddings::Lifecycle, 'data through the native adapters', :aggre
     end
   end
 
+  describe 'the aggregate OpenAI request limit' do
+    include_context 'native access', 'openai'
+
+    # In cl100k_base each occurrence of the space followed by a is one token.
+    let(:capabilities) { create_list(:project_capability, 100, project:, description: ' a' * 4000) }
+
+    it 'splits 400,000 tokens before reserving each request and stores all answers' do
+      activate
+      ids = capabilities.map(&:id)
+      order = start(approve(kind: 'selection', package_id: publish('text-embedding-3-small').id))
+      batches = sent_bodies
+      reservations = []
+      on_transfer do
+        reservations << reservation(order)
+        native_answer(*Array.new(texts_of(batches.last).size, 0))
+      end
+      scan_batches_apart
+      expect(build_up(order).inflight_batch).to be_nil
+
+      expect(batches.map { |body| texts_of(body).size }).to eq([37, 37, 26])
+      expect(reservations.compact.uniq.size).to eq(3)
+      expect(stored(order.target_generation_id, type: 'ProjectCapability').keys).to match_array(ids)
+    end
+
+    it 'refuses a single oversized input before taking a reservation' do
+      activate
+      create(:project_capability, project:, description: 'ü' * 150_001)
+      order = start(approve(kind: 'selection', package_id: publish('text-embedding-3-small').id))
+      native_endpoint
+      refused(:invalid_input) { build_up(order) }
+      expect(transfers).to be_empty
+      expect(pending.inflight_batch).to be_nil
+    end
+
+    it 'applies the same budget to an ordinary write, including the last partial request' do
+      activate
+      ids = capabilities.map(&:id)
+      sent = native_endpoint
+      scan_batches_apart
+      written = described_class::Writer.call(organisation_id: org.id, authority:, type: 'ProjectCapability', ids:)
+      expect(written).to match_array(ids)
+      expect(sent.map(&:size)).to eq([37, 37, 26])
+    end
+  end
+
   describe 'one prediction per text' do
     include_context 'native access', 'google'
 

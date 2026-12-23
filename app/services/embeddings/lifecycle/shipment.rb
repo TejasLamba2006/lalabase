@@ -27,6 +27,9 @@ module Embeddings
       # The inputs that have the vector of their current text.
       attr_reader :done
 
+      # An oversized group is repacked in smaller shipments, each with its own claims.
+      attr_reader :parts
+
       # hashes: input id => the text the work was meant for, when it names one.
       # cuts: what earlier shipments of the same pass know of the texts. The look
       # at the commit, with every change waiting, cuts none that stood still.
@@ -50,8 +53,8 @@ module Embeddings
       # Whether an input was left out that a run under way may bring back.
       def pending? = @pending
 
-      # True when something has to be sent.
-      def pack(route, sent_ids: nil)
+      # True when these inputs can go out as one request.
+      def pack(route, sent_ids: nil, partition: false)
         @lifecycle.read(route, before_send: true) do |store|
           inputs = judge(store.org, route, packing: true)
           inputs.select! { |id, input| @hashes[id] == input.source_hash } if @hashes
@@ -62,9 +65,17 @@ module Embeddings
           # count as done. A different job may still have filled the gap.
           open.reject! { |input| sent_ids.include?(input.id) } if sent_ids
           @inputs = open.sort_by(&:id)
-          @texts = texts(store.org)
+          batches = RequestBatch.split(@inputs, provider: route.target.provider, &:bytes)
+          if partition || batches.many?
+            @parts = batches.map { |batch| batch.map(&:id) }
+          else
+            @parts = []
+            @texts = texts(store.org)
+          end
         end
-        @inputs.any?
+        @inputs.any? && @parts.empty?
+      rescue RequestBatch::InputTooLarge
+        raise Refused.new(:invalid_input), cause: nil
       end
 
       # The block is asked last, in the same look at the database.

@@ -56,11 +56,12 @@ module Embeddings
       # @return [Array<Array<String>>] the parts that are left to send
       def send_or_part(shipment, ids)
         route = open_route
-        room = Shipment.room(route.target)
-        return shipment.pack(route, sent_ids:) ? shipment.open.each_slice(room).to_a : [] if ids.size > room
-
-        Claims.hold(names: ids.map { |id| [route.generation_id, @type, id] }) { |claims| send_once(shipment, route, claims) }
-        []
+        if ids.size > Shipment.room(route.target)
+          shipment.pack(route, sent_ids:, partition: true)
+        else
+          Claims.hold(names: ids.map { |id| [route.generation_id, @type, id] }) { |claims| send_once(shipment, route, claims) }
+        end
+        shipment.parts
       rescue Deferred
         raise
       rescue Refused => e
