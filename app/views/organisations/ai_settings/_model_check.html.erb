@@ -52,7 +52,7 @@
       </p>
     <% end %>
     <p class="mt-1 text-sm text-body">
-      <%= embedding_review_text('next_step', step: embedding_review_text("states.#{check.state}.next")) %>
+      <%= embedding_review_text('next_step', step: embedding_review_text("next_steps.#{check.next_step}")) %>
     </p>
   </section>
 <% end %>
@@ -121,17 +121,17 @@
 
 <section class="<%= box %>" aria-labelledby="model_check_search">
   <h3 class="<%= heading %>" id="model_check_search"><%= embedding_review_text('check.search_heading') %></h3>
+  <% changing = check.approved || check.verdict == :approvable %>
   <% if check.search.reason %>
     <p class="mt-1 text-sm text-body">
       <strong class="text-heading"><%= embedding_review_text('search_closed') %></strong>
       <%= embedding_review_text("reasons.#{check.search.reason}") %> <%= embedding_review_text('full_text') %>
     </p>
+  <% else %>
+    <p class="mt-1 text-sm text-body"><%= embedding_review_text(changing ? 'check.search_kept' : 'search_open') %></p>
   <% end %>
   <% if @organisation.ai_enabled? %>
-    <% if check.approved || check.verdict == :approvable %>
-      <% unless check.search.reason %>
-        <p class="mt-1 text-sm text-body"><%= embedding_review_text('check.search_kept') %></p>
-      <% end %>
+    <% if changing %>
       <p class="mt-1 text-sm text-body"><%= embedding_review_text('check.search_during') %></p>
     <% end %>
     <% if check.verdict == :approvable && recipient %>

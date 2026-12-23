@@ -3,8 +3,8 @@
     shows a rebuild under way (_switch_progress). Only for a review that was handed
     to the controller, see AiSettingsController#embedding_review.
 
-    What answers, what was approved and what the choice names are three different
-    things, and each is named by itself: an approval stays what it is when another
+    What is active, what was approved and what the choice names are three different
+    things, and each is named by itself. So is whether the search answers at all: an approval stays what it is when another
     package is chosen after it. Nothing is counted here. The numbers stand on the
     page behind the link, which is about one choice. %>
 <% icon, edge = EmbeddingReviewHelper::EMBEDDING_REVIEW_TONES.fetch(overview.state) %>
@@ -15,6 +15,14 @@
     <%= embedding_review_text("states.#{overview.state}.title") %>
   </h4>
   <p class="mt-1 text-sm text-body"><%= embedding_review_text("states.#{overview.state}.body") %></p>
+  <% if overview.changes.any? %>
+    <p class="mt-3 text-sm text-body"><%= embedding_review_text('changes_lead') %></p>
+    <ul class="mt-1 list-disc space-y-1 pl-5 text-sm text-body">
+      <% overview.changes.each do |change| %>
+        <li data-model-difference="<%= change %>"><%= embedding_review_text("check.changes.#{change}") %></li>
+      <% end %>
+    </ul>
+  <% end %>
   <% if overview.reason %>
     <p class="mt-1 text-sm text-body" data-model-reason="<%= overview.reason %>"><%= embedding_review_text("reasons.#{overview.reason}") %></p>
   <% end %>
@@ -29,6 +37,9 @@
       <% end %>
     </dl>
   <% end %>
+  <% if overview.active %>
+    <p class="mt-3 text-sm text-body"><%= embedding_review_search(overview) %></p>
+  <% end %>
   <% if overview.later %>
     <p class="mt-3 text-sm text-body"><%= embedding_review_text('later') %></p>
   <% end %>
@@ -37,7 +48,7 @@
   <% end %>
 
   <p class="mt-3 text-sm text-body">
-    <%= embedding_review_text('next_step', step: embedding_review_text("states.#{overview.state}.next")) %>
+    <%= embedding_review_text('next_step', step: embedding_review_text("next_steps.#{overview.next_step}")) %>
   </p>
   <% if link %>
     <div class="mt-3">

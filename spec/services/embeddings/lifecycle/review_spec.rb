@@ -59,7 +59,7 @@ RSpec.describe Embeddings::Lifecycle::Review, :aggregate_failures, :chat_wire, :
       activate
       expect(overview).to have_attributes(state: :current, reason: nil, active: overview.proposed, approved: nil, search: open_through(package), indexing: open_through(package), gap: false)
       choose(second)
-      expect(overview).to have_attributes(state: :changed, active: have_attributes(model: 'first'), proposed: have_attributes(model: 'second'))
+      expect(overview).to have_attributes(state: :changed, active: have_attributes(model: 'first'), proposed: have_attributes(model: 'second'), changes: %i[model])
     end
 
     it 'keeps what was approved apart from what was chosen after it' do
@@ -68,7 +68,7 @@ RSpec.describe Embeddings::Lifecycle::Review, :aggregate_failures, :chat_wire, :
       # Neither the package that was approved nor the one that answers is a third model.
       [package, second].each do |chosen|
         choose(chosen)
-        expect(overview).to have_attributes(state: :approved, reason: nil, later: false, active: have_attributes(model: 'first'),
+        expect(overview).to have_attributes(state: :approved, reason: nil, later: false, changes: [], active: have_attributes(model: 'first'),
                                             approved: have_attributes(model: 'second'))
       end
       silent = create(:ai_package, :with_tiers, active: true)

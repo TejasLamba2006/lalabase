@@ -135,7 +135,7 @@ RSpec.describe 'Checking the search model in the AI settings', :aggregate_failur
           shown = open_settings.find('[data-model-change="approved"]')
           expect(shown.all('[data-model-role]').pluck('data-model-role')).to eq(%w[active approved proposed])
           expect(shown).to have_css('[data-model-role="approved"]', text: 'second').and have_css('[data-model-role="proposed"]', text: 'third')
-          expect(shown).to have_text(text('later')).and have_text(text('next_step', step: text('states.approved.next')))
+          expect(shown).to have_text(text('later')).and have_text(text('next_step', step: text('next_steps.approved')))
 
           order = start(order)
           expect(open_settings).to have_css('[data-model-change="building"]', text: text('states.building.body'))
@@ -237,6 +237,61 @@ RSpec.describe 'Checking the search model in the AI settings', :aggregate_failur
       hold_elsewhere('third')
       start(approve(kind: 'selection', package_id: third.id))
       expect(recipients(open_settings)).to include(/\A#{tasks.first} · .*vectors\.example\.com/, /\A#{tasks.last} · .*moved\.example\.com/)
+    end
+
+    it 'never says that the search answers while it does not, and names what is in the way' do
+      activate
+      closed = lambda do |state, reason, step, choice: package|
+        choose(choice)
+        shown = open_settings
+        notice = shown.find("[data-model-change='#{state}']")
+        expect(notice).to have_text("#{text('search_closed')} #{text("reasons.#{reason}")}").and have_no_text(text('search_open'))
+        expect(notice).to have_text(text('next_step', step: text("next_steps.#{step}")))
+        expect(shown.find('[data-model-route="search"]')).to have_text(text("reasons.#{reason}"))
+        open_check(choice).find('main')
+      end
+      expect(open_settings.find('[data-model-change="current"]')).to have_text(text('search_open')).and have_text(text('next_steps.current'))
+      expect(open_check(package).find('[aria-labelledby="model_check_search"]')).to have_text(text('search_open')).and have_no_text(text('check.search_kept'))
+
+      org.update_columns(ai_enabled: false)
+      expect(closed.call(:current, :ai_disabled, :ai_disabled)).to have_text(text('check.verdicts.unchanged')).and have_text(text('check.ai_disabled'))
+      expect(closed.call(:changed, :ai_disabled, :ai_disabled, choice: second)).to have_css('[data-model-check="refused"]').and have_no_text(text('check.search_kept'))
+      org.update_columns(ai_enabled: true)
+
+      authority.denied << :reader
+      expect(closed.call(:current, :permission, :operator)).to have_text(text('check.verdicts.unchanged'))
+      authority.denied.clear
+
+      # The same package under the same names, at another account.
+      authority.attest(package, credential.access_token, account: SecureRandom.uuid)
+      expect(closed.call(:changed, :recipient, :changed)).to have_css('[data-model-difference]', count: 1).and have_text(text('check.changes.recipient'))
+      notice = open_settings.find('[data-model-change]')
+      expect(notice.all('[data-model-role]').pluck('data-model-role')).to eq(%w[active])
+      expect(notice).to have_text("#{text('changes_lead')} #{text('check.changes.recipient')}", normalize_ws: true).and have_no_text(text('check.changes.model'))
+    end
+
+    it 'names the operator where an order is held up, and not what would come next without that' do
+      activate
+      start(approve(kind: 'selection', package_id: second.id))
+      expect(open_settings.find('[data-model-change="building"]')).to have_text(text('next_steps.building'))
+      credential.update_columns(enabled: false)
+      [open_settings.find('[data-model-change="building"]'), open_check(second).find('[data-model-order="building"]')].each do |shown|
+        expect(shown).to have_text(text('reasons.access')).and have_text(text('next_steps.held')).and have_no_text(text('next_steps.building'))
+      end
+    end
+
+    it 'says when the search rests until the quota is there again' do
+      activate
+      credential.update_columns(included_in_quota: true, embedding_cost_per_1m_cents: 2)
+      allow_any_instance_of(Lalabase::Llm::QuotaLedger).to receive_messages(budget: 10, used: 1000, hard_limit: 11, hard_exhausted?: true, state: :exhausted)
+      notice = open_settings.find('[data-model-change="current"]')
+      expect(notice).to have_text("#{text('search_closed')} #{text('reasons.quota')}").and have_text(text('next_steps.quota')).and have_no_text(text('search_open'))
+    end
+
+    it 'takes an assigned row that is no curated package for the own configuration' do
+      custom = create(:ai_package, kind: 'custom', name: 'Interne Zeile')
+      choose(custom)
+      expect(open_check(second).find('main')).to have_no_text('Interne Zeile').and have_text(I18n.t('views.organisations.ai_settings.packages.custom.title'))
     end
 
     it 'says that the recipient of today is not on record once its access is another one' do
@@ -446,7 +501,6 @@ RSpec.describe 'Checking the search model in the AI settings', :aggregate_failur
       shown = open_check(second)
       expect(shown).to have_text(text('check.ai_disabled')).and have_css('[data-model-check="refused"]', text: text('reasons.ai_disabled'))
       expect(shown).to have_no_css('[data-model-price], [data-model-quota]').and have_no_button(text('check.confirm_button'))
-      expect(open_settings.find('[data-model-change]')).to have_no_link(text('check_link'))
       expect(org.reload).not_to be_ai_enabled
       org.update_columns(ai_enabled: true)
 

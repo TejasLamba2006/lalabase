@@ -13,6 +13,7 @@ RSpec.describe 'Texts of the search model review' do
   # The answers that stand in the code as words of their own, not in a constant.
   let(:words) do
     { 'states' => EmbeddingReviewHelper::EMBEDDING_REVIEW_TONES.keys,
+      'next_steps' => EmbeddingReviewHelper::EMBEDDING_REVIEW_TONES.keys + %i[ai_disabled quota operator held],
       'reasons' => review::REASONS.values + review::PAUSED.values + %i[held unclear],
       'profiles' => %i[native dimensions output_dimensionality],
       'outcomes' => %i[approved unchanged refused unreviewed],
@@ -28,7 +29,7 @@ RSpec.describe 'Texts of the search model review' do
       words.each do |group, keys|
         lines = I18n.t("#{EmbeddingReviewHelper::EMBEDDING_REVIEW_SCOPE}.#{group}", locale:, fallback: false)
         expect(lines.keys).to match_array(keys.uniq.map(&:to_sym)), "#{group}: #{lines.keys.map(&:to_s).sort} instead of #{keys.uniq.map(&:to_s).sort}"
-        expect(lines.values.map(&:keys)).to all(eq(%i[title body next])) if group == 'states'
+        expect(lines.values.map(&:keys)).to all(eq(%i[title body])) if group == 'states'
       end
     end
   end

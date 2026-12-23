@@ -13,13 +13,14 @@ module Embeddings
       # For which model and through whose access a text goes, nil for the own
       # one, or why none does.
       Way = Data.define(:stamp, :package_id, :reason)
+      # changes: how the choice differs from the active model, while nothing is approved.
       # later: the choice names a third model beside the approval, which stays as it is.
-      Overview = Data.define(:state, :reason, :active, :proposed, :approved, :search, :indexing, :gap, :later)
+      Overview = Data.define(:state, :reason, :active, :proposed, :approved, :changes, :search, :indexing, :gap, :later, :next_step)
       # today: the access the current search was approved for, and whether that
       # one is still the recipient it was then.
       Today = Data.define(:package_id, :known)
       Check = Data.define(:overview, :verdict, :reason, :candidate, :changes, :today, :estimate, :progress, :missing, :price, :token) do
-        delegate :state, :active, :approved, :search, :gap, to: :overview
+        delegate :state, :active, :approved, :search, :gap, :next_step, to: :overview
       end
       Estimate = Data.define(:records, :credits, :basis, :quota, :remaining, :short, :incomplete)
       Outcome = Data.define(:state, :reason)
@@ -58,7 +59,7 @@ module Embeddings
         own!(organisation)
         report = @lifecycle.appraise(actor: user, package_id: package&.id, tier_key: tier_key(organisation, package))
         Check.new(overview: summary(report.decision), verdict: verdict(organisation, package, report),
-                  reason: report.refusal && word(report.refusal), candidate: stamp(report.candidate), changes: changes(report),
+                  reason: report.refusal && word(report.refusal), candidate: stamp(report.candidate), changes: changes(report.decision.active, report.candidate),
                   today: report.today && Today.new(**report.today), estimate: estimate(report), progress: report.progress,
                   missing: report.missing, price: report.offer&.price, token: report.offer && seal(report.offer, user))
       rescue Refused => e
@@ -114,10 +115,23 @@ module Embeddings
 
       def summary(decision)
         state = state(decision)
+        search = way(decision.reader)
+        reason = held_up(state, decision)
         third = decision.proposal unless [decision.active, decision.approved].include?(decision.proposal)
-        Overview.new(state:, reason: held_up(state, decision), active: stamp(decision.active), proposed: stamp(decision.proposal),
-                     approved: stamp(decision.approved), search: way(decision.reader), indexing: way(decision.writer),
-                     gap: decision.gap, later: decision.order.present? && third.present?)
+        Overview.new(state:, reason:, active: stamp(decision.active), proposed: stamp(decision.proposal),
+                     approved: stamp(decision.approved), changes: decision.order ? [] : changes(decision.active, decision.proposal),
+                     search:, indexing: way(decision.writer), gap: decision.gap, later: decision.order.present? && third.present?,
+                     next_step: next_step(state, reason, search))
+      end
+
+      # Where the search stands and whether it answers are two things: a model
+      # that is the chosen one can still be closed, and an order can be held up.
+      def next_step(state, reason, search)
+        return :ai_disabled if search.reason == :ai_disabled
+        return :held if reason && %i[approved building ready].include?(state)
+        return state unless state == :current && search.reason
+
+        search.reason == :quota ? :quota : :operator
       end
 
       def way(route)
@@ -127,7 +141,8 @@ module Embeddings
       def unread(refusal)
         reason = word(refusal.reason)
         closed = Way.new(stamp: nil, package_id: nil, reason:)
-        Overview.new(state: :unclear, reason:, active: nil, proposed: nil, approved: nil, search: closed, indexing: closed, gap: false, later: false)
+        Overview.new(state: :unclear, reason:, active: nil, proposed: nil, approved: nil, changes: [], search: closed, indexing: closed,
+                     gap: false, later: false, next_step: :unclear)
       end
 
       def state(decision)
@@ -164,9 +179,7 @@ module Embeddings
 
       # What differs for the person who decides. The same name can stand for
       # another length, another form of the request or another recipient.
-      def changes(report)
-        active = report.decision.active
-        candidate = report.candidate
+      def changes(active, candidate)
         return [] unless active && candidate
 
         named = { model: %i[provider model], dims: %i[dims], profile: %i[profile] }

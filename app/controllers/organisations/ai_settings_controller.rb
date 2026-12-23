@@ -356,15 +356,16 @@ module Organisations
     def load_reviewed_package
       id = params[:ai_package_id]
       if valid_package_value?(id)
-        @target_package = published_package(id) || current_package_claims(id) if id.present?
+        @target_package = published_package(id) || (current_package_claims(id) if id == @organisation.ai_package_id) if id.present?
         return true if id.empty? || @target_package
       end
       invalid_package_selection
       false
     end
 
+    # Also a withdrawn one. Any other kind of row stands for the own configuration.
     def current_package_claims(id)
-      AiPackage.where(kind: AiPackage::CURATED).with_customer_claims.find_by(id:) if id == @organisation.ai_package_id
+      AiPackage.where(kind: AiPackage::CURATED).with_customer_claims.find_by(id:)
     end
 
     # What is said about today belongs to the access the active model was approved
@@ -372,7 +373,7 @@ module Organisations
     # has changed since, nothing on record describes the recipient of today.
     def load_reviewed_claims
       today = @model_check.today
-      @current_package = AiPackage.with_customer_claims.find_by(id: today ? today.package_id : @organisation.ai_package_id)
+      @current_package = current_package_claims(today ? today.package_id : @organisation.ai_package_id)
       compare_claims(known: today.nil? || today.known)
     end
 

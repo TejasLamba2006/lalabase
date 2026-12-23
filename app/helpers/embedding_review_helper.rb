@@ -46,6 +46,16 @@ module EmbeddingReviewHelper
     rows.select { |_, stamp| stamp }
   end
 
+  # Whether the search answers, said beside every state that has an active model.
+  # The reason is left out where the state has named it already.
+  def embedding_review_search(overview)
+    reason = overview.search.reason
+    return embedding_review_text('search_open') unless reason
+
+    reason = nil if [:unclear, overview.reason].include?(reason)
+    [embedding_review_text('search_closed'), (embedding_review_text("reasons.#{reason}") if reason)].compact.join(' ')
+  end
+
   # The page that checks the choice in force. The own configuration is named by
   # an empty value: a missing one is no choice.
   def embedding_review_path(organisation, package, mode: nil)
