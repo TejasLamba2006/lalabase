@@ -42,6 +42,16 @@ RSpec.describe Lalabase::PluginApi, 'translations', :ci_guard do
     expect(register(root)).to have_attributes(accepted?: true, rejection_reason: nil)
   end
 
+  it 'reads a YAML file by either ending, in small or in capital letters' do
+    %w[DE.YML de.yaml De.Yaml].each do |file|
+      separately do
+        root = plugin_directory('config/locales/de.yml': nil, "config/locales/#{file}": yaml(:de, **texts))
+        Rails.application.config.i18n.railties_load_path << Rails::Paths::Root.new(root.to_s).add('config/locales', glob: '*')
+        expect(register(root)).to have_attributes(accepted?: true, rejection_reason: nil)
+      end
+    end
+  end
+
   it 'reads YAML with anchors, symbols and a byte order mark, as I18n does' do
     german = <<~YAML
       :de:
@@ -274,6 +284,11 @@ RSpec.describe Lalabase::PluginApi, 'translations', :ci_guard do
         register(plugin_directory('other-plugin', 'config/locales/more.rb': ruby), 'other-plugin')
         expect_rejected(register(sample_plugin_root), :translation_root_taken, 'sample_plugin')
       end
+    end
+
+    it 'is taken by a Ruby file outside also where it holds a digit' do
+      register(plugin_directory('other-plugin', 'config/locales/more.rb': '{ de: { plugin2go: {} } }'), 'other-plugin')
+      expect_rejected(register(plugin_directory('plugin2go'), 'plugin2go'), :translation_root_taken, 'the top key plugin2go is taken by', id: 'plugin2go')
     end
 
     it 'is not taken by a file outside that cannot be read and does not name it' do

@@ -361,6 +361,12 @@ RSpec.describe Lalabase::PluginApi, '.register', :ci_guard do
       expect(log.string.lines).to match(messages.map { include('"sample-plugin" rejected', 'IOError', 'closed') })
     end
 
+    it 'reads the bytes of a message without an encoding as the text they are' do
+      allow(Gem::Requirement).to receive(:new).and_raise(IOError, 'closed café'.b)
+      register(**plugin_manifest)
+      expect(log.string.lines).to eq(["WARN [PluginApi] \"sample-plugin\" rejected: a check ended with an unexpected IOError (closed café)\n"])
+    end
+
     it 'names the first of many and counts the rest' do
       bundle_with(sample_gem)
       hints = ->(count) { (1..count).index_by { |number| :"hint#{number}" } }
