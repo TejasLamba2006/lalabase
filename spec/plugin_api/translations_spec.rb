@@ -70,7 +70,7 @@ RSpec.describe Lalabase::PluginApi, 'translations', :ci_guard do
 
     it 'needs a key below the root of the plugin' do
       %i[views.common.name sample_plugin sample_plugin. sample_plugins.name name sample.plugin .sample_plugin.name].each do |key|
-        separately { expect_rejected(register(sample_plugin_root, name: key), :translation_key_outside_root, 'name', key.to_s, 'sample_plugin.') }
+        separately { expect_rejected(register(sample_plugin_root, name: key), :translation_key_outside_root, "name: #{key.inspect} must be a key that begins with sample_plugin.") }
       end
       expect_rejected(register(sample_plugin_root, surfaces: { personal_overview: { partial: 'x', label: :'views.common.name' } }), :translation_key_outside_root, 'surfaces.personal_overview.label')
     end
@@ -114,21 +114,21 @@ RSpec.describe Lalabase::PluginApi, 'translations', :ci_guard do
 
     it 'are YAML: a Ruby file is rejected and never run' do
       root = plugin_directory('config/locales/more.rb': "raise 'this file was run'")
-      expect_rejected(register(root), :locale_file_not_yaml, 'config/locales/more.rb')
+      expect_rejected(register(root), :locale_file_not_yaml, 'translations: config/locales/more.rb is not read, a plugin brings YAML files only')
     end
 
     it 'can be read' do
-      { '' => 'holds no translations by language', "- de\n" => 'holds no translations by language', "de: sample_plugin\n" => 'holds no translations by language',
+      { '' => 'holds no translations by language', "- de\n" => 'holds no translations by language', "de: {}\nen: sample_plugin\n" => 'holds no translations by language',
         "de:\n  sample_plugin: [1" => 'cannot be read as plain YAML: did not find', "de:\n  sample_plugin: *missing\n" => 'cannot be read as plain YAML: An alias',
         "de:\n  sample_plugin:\n    name: !ruby/object:Object {}\n" => 'cannot be read as plain YAML: Tried to load' }.each do |content, words|
-        separately { expect_rejected(register(plugin_directory('config/locales/a b/menü/more.yml': content)), :locale_file_unreadable, "config/locales/a b/menü/more.yml #{words}") }
+        separately { expect_rejected(register(plugin_directory('config/locales/a b/menü/more.yml': content)), :locale_file_unreadable, "translations: config/locales/a b/menü/more.yml #{words}") }
       end
     end
   end
 
   describe 'the root of the plugin' do
     it 'is no top key of the core, whose file is named' do
-      expect_rejected(register(plugin_directory('views'), 'views'), :translation_root_taken, 'views is taken by config/locales/', id: 'views')
+      expect_rejected(register(plugin_directory('views'), 'views'), :translation_root_taken, 'translations: the top key views is taken by config/locales/', id: 'views')
     end
 
     it 'is no top key of a gem, whose file is named with the gem' do
@@ -139,9 +139,10 @@ RSpec.describe Lalabase::PluginApi, 'translations', :ci_guard do
       gem = plugin_directory
       link = plugin_directory('unused').join('link').tap { |path| path.make_symlink(gem) }
       gone = Gem::Specification.new('gone', '1.0')
-      [[gem, gem], [link, gem], [gem, link]].each do |known_as, registered_as|
+      [[gem, gem], [link, gem], [gem, link]].each_with_index do |(known_as, registered_as), number|
         separately do
-          allow(Gem).to receive(:loaded_specs).and_return({ 'gone' => gone, 'other' => Gem::Specification.new('other', '1.0') { |spec| spec.full_gem_path = known_as.to_s } })
+          other = Gem::Specification.new('other', '1.0') { |specification| specification.full_gem_path = known_as.to_s }
+          allow(Gem).to receive(:loaded_specs).and_return([['gone', gone], ['other', other]].rotate(number).to_h)
           add_locale_folder(registered_as, 'config/locales')
           expect_rejected(register(sample_plugin_root), :translation_root_taken, "sample_plugin is taken by #{gem.basename}/config/locales/")
         end
@@ -157,10 +158,21 @@ RSpec.describe Lalabase::PluginApi, 'translations', :ci_guard do
     end
 
     it 'is taken as well by the files of a plugin that was rejected: they are loaded all the same' do
-      %i[de en fr].each do |language|
+      others = { 'de' => { 'other_plugin' => {} }, 'en' => { 'other_plugin' => {}, 'sample_plugin' => {} } }.to_yaml
+      [*%i[de en fr].map { |language| yaml(language, name: 'Changed') }, others].each do |content|
         separately do
-          register(plugin_directory('other-plugin', 'config/locales/more.yml': yaml(language, name: 'Changed')), 'other-plugin')
+          register(plugin_directory('other-plugin', 'config/locales/more.yml': content), 'other-plugin')
           expect_rejected(register(sample_plugin_root), :translation_root_taken, 'sample_plugin is taken by more.yml')
+        end
+      end
+    end
+
+    it 'is taken by a file outside, whether it is the first or the last of all' do
+      other = plugin_directory('unused', 'more/de.yml': yaml(:de, name: 'Changed'))
+      %i[unshift push].each do |place|
+        separately do
+          Rails.application.config.i18n.railties_load_path.public_send(place, Rails::Paths::Root.new(other.to_s).add('more', glob: '*.yml'))
+          expect_rejected(register(sample_plugin_root), :translation_root_taken, 'sample_plugin is taken by de.yml')
         end
       end
     end
@@ -174,7 +186,8 @@ RSpec.describe Lalabase::PluginApi, 'translations', :ci_guard do
     end
 
     # The second one could be read as YAML, where `sample_plugin` is no top key.
-    { 'that raises when it is run' => "raise 'run'\n{ de: { sample_plugin: { name: 'Changed' } } }", 'that is YAML as well' => "{ de: { other: { name: 'sample_plugin' } } }" }.each do |kind, ruby|
+    { 'that raises when it is run' => "raise 'run'\n{ de: { sample_plugin: { name: 'Changed' } } }", 'that is YAML as well' => "{ de: { other: { name: 'sample_plugin' } } }",
+      'that begins with it' => 'sample_plugin = {}' }.each do |kind, ruby|
       it "is taken by a Ruby file outside #{kind}, as soon as it names it" do
         register(plugin_directory('other-plugin', 'config/locales/more.rb': ruby), 'other-plugin')
         expect_rejected(register(sample_plugin_root), :translation_root_taken, 'sample_plugin')
@@ -234,10 +247,10 @@ RSpec.describe Lalabase::PluginApi, 'translations', :ci_guard do
     end
 
     it 'is also what the configuration names itself, and passes over a file that is gone' do
-      root = plugin_directory('config/locales/en.yml': nil, 'texts/en.yml': yaml(:en, **texts))
+      root = plugin_directory('config/locales/en.yml': nil, 'en.yml': yaml(:en, **texts))
       separately { expect_rejected(register(root), :translation_missing, 'English') }
       config = Rails.application.config.i18n
-      allow(config).to receive(:load_path).and_return([*config.load_path, root.join('texts/en.yml'), root.join('texts/gone.yml').to_s])
+      allow(config).to receive(:load_path).and_return([*config.load_path, root.join('en.yml'), root.join('gone.yml').to_s])
       expect(register(root)).to have_attributes(accepted?: true)
     end
   end
@@ -252,6 +265,13 @@ RSpec.describe Lalabase::PluginApi, 'translations', :ci_guard do
       expect(seen).to match_array(loaded.fetch(language).keys)
       expect(seen.size).to be > 60
     end
+  end
+
+  it 'takes every registered file for one of the plugin or for one of somebody else' do
+    files = Lalabase::PluginApi::Internal::LocaleFiles.new
+    own, others = files.split(Rails.root.join('config').to_s)
+    expect(own).to include('locales/de.yml' => Rails.root.join('config/locales/de.yml').to_s)
+    expect(own.values + others).to match_array(files.registered)
   end
 
   it 'reads the files of the core and of the gems once' do
@@ -282,5 +302,13 @@ RSpec.describe Lalabase::PluginApi, 'translations', :ci_guard do
     File.utime(later, later, root.join('config/locales/more.yml'))
     expect(register(root, 'other-plugin')).to have_attributes(rejection_reason: nil)
     expect(register(sample_plugin_root)).to have_attributes(rejection_reason: nil)
+  end
+
+  # As in a release that was unpacked from an archive.
+  it 'tells files apart that have changed at the same moment' do
+    paths = %w[de en].map { |language| plugin_directory.join("config/locales/#{language}.yml").to_s }
+    File.utime(0, 0, *paths)
+    files = Lalabase::PluginApi::Internal::LocaleFiles.new
+    expect(paths.map { |path| files.top_keys(path) }).to eq([{ de: [:sample_plugin] }, { en: [:sample_plugin] }])
   end
 end

@@ -47,9 +47,9 @@ RSpec.describe Lalabase::PluginApi, 'assets', :ci_guard do
     end
 
     it 'is looked for in the directory of its kind' do
-      separately { expect_rejected(register({ stylesheets: ['sample_plugin/chart.js'] }), :asset_missing, 'app/assets/stylesheets') }
+      separately { expect_rejected(register({ stylesheets: ['sample_plugin/chart.js'] }), :asset_missing, 'is no file below app/assets/stylesheets of the plugin') }
       named('sample_plugin/base.css').drop(1).each do |assets|
-        separately { expect_rejected(register(assets), :asset_missing, 'app/assets/javascripts') }
+        separately { expect_rejected(register(assets), :asset_missing, 'is no file below app/assets/javascripts of the plugin') }
       end
     end
 
@@ -106,7 +106,7 @@ RSpec.describe Lalabase::PluginApi, 'assets', :ci_guard do
         expect(register({ controllers: { 'neo-button--extra' => 'neo_button/controller.js' } }, id: 'neo-button', root:)).to have_attributes(rejection_reason: nil)
       end
       controllers = { 'neo-button--extra' => 'neo_button/controller.js', 'neo-button' => 'neo_button/controller.js' }
-      expect_rejected(register({ controllers: }, id: 'neo-button', root:), :controller_identifier_taken, 'assets.controllers', '"neo-button"', id: 'neo-button')
+      expect_rejected(register({ controllers: }, id: 'neo-button', root:), :controller_identifier_taken, 'assets.controllers: "neo-button" is a controller of Lalabase', id: 'neo-button')
     end
 
     it 'is compared with every controller that the page of the core registers' do
@@ -125,8 +125,9 @@ RSpec.describe Lalabase::PluginApi, 'assets', :ci_guard do
       ['sample_plugin/chart', 'sample_plugin/parts/chart', 'sample_plugin/chart.js'].each do |name|
         separately { expect(register({ modules: { name => 'sample_plugin/chart.js' } })).to have_attributes(rejection_reason: nil) }
       end
-      ['chart', 'controllers/chart', 'sample_plugin', 'sample_plugin/', 'sample-plugin/chart', 'sample_plugin/../chart', '@hotwired/stimulus', '/sample_plugin/chart', 'https://example.com/chart.js'].each do |name|
-        separately { expect_rejected(register({ modules: { name => 'sample_plugin/chart.js' } }), :module_name_invalid, 'assets.modules', File.basename(name), 'sample_plugin/') }
+      wrong = ['chart', 'controllers/chart', 'sample_plugin', 'sample_plugin/', 'sample-plugin/chart', 'sample_plugin/../chart', '@hotwired/stimulus'].index_with(&:inspect)
+      { **wrong, '/sample_plugin/chart' => '".../chart"', 'https://example.com/chart.js' => '"https:.../chart.js"' }.each do |name, shown|
+        separately { expect_rejected(register({ modules: { name => 'sample_plugin/chart.js' } }), :module_name_invalid, "assets.modules: #{shown} must begin with sample_plugin/") }
       end
     end
   end

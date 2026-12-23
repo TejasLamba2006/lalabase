@@ -253,6 +253,12 @@ RSpec.describe Lalabase::PluginApi, '.register', :ci_guard do
       expect(reports).to be_empty
     end
 
+    it 'is one line for each of two warnings' do
+      bundle_with(sample_gem(version: '0.2.0'))
+      expect(register(**plugin_manifest(experimental: { theme: 1 }))).to have_attributes(accepted?: true)
+      expect(log.string.lines).to match([include('the gem is 0.2.0'), "WARN [PluginApi] \"sample-plugin\" experimental: ignores the unknown theme\n"])
+    end
+
     it 'is nothing more for a repetition, and one more rejection for other data' do
       2.times { register(**plugin_manifest) }
       expect([log.string.lines.size, reports.size]).to eq([1, 1])

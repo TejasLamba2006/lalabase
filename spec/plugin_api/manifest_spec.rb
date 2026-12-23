@@ -106,7 +106,7 @@ RSpec.describe Lalabase::PluginApi, 'manifest', :ci_guard do
 
     it 'rejects what RubyGems cannot read' do
       ['latest', '>= 1.0, < 2', '~> ', '~~> 1.0'].each do |range|
-        separately { expect_rejected(register(api: range), :api_unreadable, range) }
+        separately { expect_rejected(register(api: range), :api_unreadable, "api: #{range.inspect} is no version range that RubyGems can read") }
       end
     end
 
@@ -146,7 +146,7 @@ RSpec.describe Lalabase::PluginApi, 'manifest', :ci_guard do
     end
 
     it 'names a surface it does not know' do
-      expect_rejected(register(surfaces: { personal_overview: surface, sidebar: surface }), :unknown_surface, ':sidebar', 'personal_overview, organisation_dashboard')
+      expect_rejected(register(surfaces: { personal_overview: surface, sidebar: surface }), :unknown_surface, 'surfaces: :sidebar is not known, there are personal_overview, organisation_dashboard')
     end
 
     it 'takes a text for no surface' do
@@ -249,10 +249,10 @@ RSpec.describe Lalabase::PluginApi, 'manifest', :ci_guard do
     it 'has to announce the same version range' do
       ['~> 1.1', '~> 1', '>= 1.0', 'latest', ''].each do |range|
         metadata = plugin_gem[:metadata].merge('lalabase_plugin_api' => range)
-        separately { expect_rejected(register(gem: plugin_gem(metadata:)), :gemspec_api_differs, 'api: the manifest says "~> 1.0", lalabase_plugin_api', range.inspect) }
+        separately { expect_rejected(register(gem: plugin_gem(metadata:)), :gemspec_api_differs, "api: the manifest says \"~> 1.0\", lalabase_plugin_api in the gemspec says #{range.inspect}") }
       end
       [plugin_gem[:metadata].except('lalabase_plugin_api'), {}, nil].each do |metadata|
-        separately { expect_rejected(register(gem: plugin_gem(metadata:)), :gemspec_api_differs, 'lalabase_plugin_api', 'nothing') }
+        separately { expect_rejected(register(gem: plugin_gem(metadata:)), :gemspec_api_differs, 'lalabase_plugin_api in the gemspec says nothing') }
       end
       # RubyGems reads nothing at all as "any version".
       expect_rejected(register(api: '>= 0', gem: plugin_gem(metadata: {})), :gemspec_api_differs, 'nothing')
@@ -267,8 +267,8 @@ RSpec.describe Lalabase::PluginApi, 'manifest', :ci_guard do
 
     it 'has to announce the same data use' do
       metadata = plugin_gem[:metadata].merge('lalabase_plugin_data_use' => 'stores_data')
-      separately { expect_rejected(register(gem: plugin_gem(metadata:)), :gemspec_data_use_differs, 'data_use: the manifest says :display_only, lalabase_plugin_data_use', '"stores_data"') }
-      expect_rejected(register(gem: plugin_gem(metadata: metadata.except('lalabase_plugin_data_use'))), :gemspec_data_use_differs, 'lalabase_plugin_data_use', 'nothing')
+      separately { expect_rejected(register(gem: plugin_gem(metadata:)), :gemspec_data_use_differs, 'data_use: the manifest says :display_only, lalabase_plugin_data_use in the gemspec says "stores_data"') }
+      expect_rejected(register(gem: plugin_gem(metadata: metadata.except('lalabase_plugin_data_use'))), :gemspec_data_use_differs, 'lalabase_plugin_data_use in the gemspec says nothing')
     end
   end
 end

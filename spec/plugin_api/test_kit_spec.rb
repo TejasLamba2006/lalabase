@@ -54,7 +54,13 @@ RSpec.describe 'Lalabase::PluginApi::TestKit', :ci_guard do
   end
 
   it 'says so where the directory does not exist' do
-    expect { kit.register_fixture('sample-plugin', root: root.join('missing'), **plugin_manifest) }.to raise_error(ArgumentError, /missing/)
+    expect { kit.register_fixture('sample-plugin', root: root.join('missing'), **plugin_manifest) }.to raise_error(ArgumentError, %r{/missing is no directory\z})
+  end
+
+  it 'puts back every plugin that was there before' do
+    before = %w[sample-plugin other-plugin].map { |id| kit.register_fixture(id, root:, **plugin_manifest(id)) }
+    separately { kit.register_fixture('third-plugin', root:, **plugin_manifest('third-plugin')) }
+    expect(registry.entries.map(&:registration)).to match_array(before)
   end
 
   it 'puts things back also where an example has stubbed the application' do
