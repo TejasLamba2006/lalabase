@@ -9,5 +9,14 @@ module Lalabase
 
     class Error < StandardError; end
     class OutOfContext < Error; end
+
+    # Registers a plugin. `id` is the name of its gem, the manifest is plain data. A plugin
+    # calls this inside `config.to_prepare`: a code reload empties the registry.
+    #
+    # Never raises. A manifest that does not pass comes back as a Registration with a reason,
+    # so a boot never fails because of a plugin.
+    def self.register(id, **manifest)
+      Internal::Registry.register(id, manifest) { |gem_name| Internal::Package.bundled(gem_name) }
+    end
   end
 end

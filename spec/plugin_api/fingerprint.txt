@@ -5,6 +5,51 @@ Lalabase::PluginApi::OrganisationRef(id, name, accent_color)
 Lalabase::PluginApi::OutOfContext < Lalabase::PluginApi::Error
 Lalabase::PluginApi::ProjectSummary(id, name, organisation_id, created_on, tickets)
 reader.project_summaries(organisations: optional)
+Lalabase::PluginApi::Registration(accepted?, rejection_reason)
 Lalabase::PluginApi::SUPPORTED_VERSIONS = ["1.0"]
 Lalabase::PluginApi::TicketCounts(readable, open, parked, done)
 Lalabase::PluginApi::VERSION = "1.0"
+Lalabase::PluginApi.register(id, **manifest)
+
+# Keys of the manifest
+api: String, required
+version: String, required
+name: Symbol, required
+description: Symbol, required
+data_use: Symbol, required
+surfaces: Hash, required
+surfaces.<surface>.partial: String, required
+surfaces.<surface>.label: Symbol, required
+assets: Hash, optional
+assets.stylesheets: Array, optional, files below app/assets/stylesheets
+assets.controllers: Hash, optional, files below app/assets/javascripts
+assets.modules: Hash, optional, files below app/assets/javascripts
+experimental: Hash, optional
+
+# Surfaces
+personal_overview
+organisation_dashboard
+
+# Classes of data use
+display_only, accepted
+stores_data, known and not accepted
+external_transfer, known and not accepted
+
+# Metadata of the gemspec
+lalabase_plugin_api: the same as api
+lalabase_plugin_data_use: the same as data_use
+
+# Names, here of the plugin sample-plugin
+identifier: /\A[a-z][a-z0-9]*(-[a-z0-9]+)*\z/
+top key of the translations: sample_plugin
+translation key: /\Asample_plugin(\.[^.]+)+\z/
+asset file and import name: sample_plugin/...
+controller identifier: /\Asample-plugin(--[a-z0-9]+(-[a-z0-9]+)*)?\z/
+
+# Experimental, read by nothing and without any promise
+experimental.surfaces.<surface>.full_row
+experimental.surfaces.<surface>.deferred
+
+# Test kit, in every example after require "lalabase/plugin_api/test_kit"
+kit.register_fixture(id, root:, gem: optional, **manifest)
+kit.registration(plugin_id)

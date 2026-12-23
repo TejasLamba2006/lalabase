@@ -1,0 +1,225 @@
+# frozen_string_literal: true
+
+require 'rails_helper'
+require 'lalabase/plugin_api/test_kit'
+
+# The translations of a plugin. Registration reads files and never asks I18n: at the first
+# `to_prepare` of a boot I18n has none of them yet (boot_spec.rb), and a key that exists in
+# German only would count as English there, because the core falls back to German.
+RSpec.describe Lalabase::PluginApi, 'translations', :ci_guard do
+  def registry = Lalabase::PluginApi::Internal::Registry
+
+  def register(root, id = 'sample-plugin', **changes) = kit.register_fixture(id, root:, **plugin_manifest(id, **changes))
+
+  def expect_rejected(registration, code, *words, id: 'sample-plugin')
+    expect(registration.accepted?).to be(false)
+    expect(registration.rejection_reason).to include(*words)
+    expect(registration.rejection_reason).not_to include(Dir.tmpdir, Rails.root.to_s, '/private/')
+    expect(registry.entry(id).code).to eq(code)
+  end
+
+  def yaml(language, **texts) = { language.to_s => { 'sample_plugin' => texts.stringify_keys } }.to_yaml
+
+  let(:texts) { { name: 'Name', description: 'Description', overview: 'Overview' } }
+
+  it 'accepts German and English in one file or in several' do
+    both = { 'de' => { 'sample_plugin' => { 'name' => 'Name' } }, 'en' => { 'sample_plugin' => { 'name' => 'Name' } } }.to_yaml
+    root = plugin_directory('config/locales/de.yml': yaml(:de, **texts.except(:name)), 'config/locales/en.yml': yaml(:en, **texts.except(:name)),
+                            'config/locales/names/both.yml': both, 'config/locales/fr.yml': yaml(:fr, name: 'Nom'))
+    expect(register(root)).to have_attributes(accepted?: true, rejection_reason: nil)
+  end
+
+  it 'reads YAML with anchors and symbols, as I18n does' do
+    german = <<~YAML
+      de:
+        sample_plugin:
+          <<: &texts { name: "Name", description: "Description" }
+          overview: "Overview"
+          copy: *texts
+          order:
+            - :year
+            - :month
+    YAML
+    expect(register(plugin_directory('config/locales/de.yml': german)).rejection_reason).to be_nil
+  end
+
+  describe 'the texts of the manifest' do
+    { name: 'name', description: 'description', overview: 'surfaces.personal_overview.label' }.each do |key, field|
+      { en: 'English', de: 'German' }.each do |language, missing|
+        it "needs #{field} in #{missing}, the other language is not enough" do
+          registration = register(plugin_directory("config/locales/#{language}.yml": yaml(language, **texts.except(key))))
+          expect_rejected(registration, :translation_missing, field)
+          expect(registration.rejection_reason).to eq("#{field}: sample_plugin.#{key} has no text in #{missing}")
+        end
+      end
+
+      it "names both languages where neither has #{field}" do
+        root = plugin_directory('config/locales/en.yml': yaml(:en, **texts.except(key)), 'config/locales/de.yml': yaml(:de, **texts.except(key)))
+        expect_rejected(register(root), :translation_missing, field, "sample_plugin.#{key} has no text in German and English")
+      end
+    end
+
+    [nil, '', ' ', { 'one' => 'Name' }, ['Name'], 5, true, :'sample_plugin.overview'].each do |value|
+      it "takes #{value.inspect} for no text" do
+        expect_rejected(register(plugin_directory('config/locales/en.yml': yaml(:en, **texts, name: value))), :translation_missing, 'sample_plugin.name', 'English')
+      end
+    end
+
+    it 'needs a key below the root of the plugin' do
+      %i[views.common.name sample_plugin sample_plugin. sample_plugins.name name sample.plugin .sample_plugin.name].each do |key|
+        separately { expect_rejected(register(sample_plugin_root, name: key), :translation_key_outside_root, 'name', key.to_s, 'sample_plugin.') }
+      end
+      expect_rejected(register(sample_plugin_root, surfaces: { personal_overview: { partial: 'x', label: :'views.common.name' } }), :translation_key_outside_root, 'surfaces.personal_overview.label')
+    end
+
+    it 'finds no text where a key goes on below one' do
+      expect_rejected(register(sample_plugin_root, name: :'sample_plugin.name.first'), :translation_missing, 'sample_plugin.name.first')
+    end
+
+    it 'needs a locale file at all' do
+      expect_rejected(register(plugin_directory('config/locales/de.yml': nil, 'config/locales/en.yml': nil)), :translation_missing, 'German and English')
+    end
+  end
+
+  describe 'the locale files of the plugin' do
+    it 'create one top key and no other, in any language' do
+      foreign = { 'views' => { 'common' => { 'save' => 'Changed' } }, true => 'x' }
+      { { 'de' => { 'sample_plugin' => {}, **foreign } } => 'de, :views, true', { 'fr' => foreign } => 'fr, :views, true', { 'de' => { 'sample_plugin' => { 'name' => 'Name' } }, 'en' => foreign } => 'en, :views, true',
+        { 'fr' => {} } => 'fr, none', { 'fr' => nil } => 'fr, none' }.each do |content, words|
+        language, found = words.split(', ', 2)
+        root = plugin_directory('config/locales/more.yml': content.to_yaml)
+        separately { expect_rejected(register(root), :translation_outside_root, "the only key below #{language} in config/locales/more.yml must be sample_plugin, there is #{found}") }
+      end
+    end
+
+    it 'name the top key that is too much' do
+      root = plugin_directory('config/locales/more.yml': { 'de' => { 'sample_plugin' => {}, 'helpers' => {} } }.to_yaml)
+      expect_rejected(register(root), :translation_outside_root, 'helpers', 'below de')
+    end
+
+    it 'are YAML: a Ruby file is rejected and never run' do
+      root = plugin_directory('config/locales/more.rb': "raise 'this file was run'")
+      expect_rejected(register(root), :locale_file_not_yaml, 'config/locales/more.rb')
+    end
+
+    it 'can be read' do
+      { '' => 'holds no translations by language', "- de\n" => 'holds no translations by language', "de: sample_plugin\n" => 'holds no translations by language',
+        "de:\n  sample_plugin: [1" => 'cannot be read as plain YAML: did not find', "de:\n  sample_plugin: *missing\n" => 'cannot be read as plain YAML: An alias',
+        "de:\n  sample_plugin:\n    name: !ruby/object:Object {}\n" => 'cannot be read as plain YAML: Tried to load' }.each do |content, words|
+        separately { expect_rejected(register(plugin_directory('config/locales/a b/more.yml': content)), :locale_file_unreadable, "config/locales/a b/more.yml #{words}") }
+      end
+    end
+  end
+
+  describe 'the root of the plugin' do
+    it 'is no top key of the core, whose file is named' do
+      expect_rejected(register(plugin_directory('views'), 'views'), :translation_root_taken, 'views is taken by config/locales/', id: 'views')
+    end
+
+    it 'is no top key of a gem, whose file is named with the gem' do
+      expect_rejected(register(plugin_directory('valvat'), 'valvat'), :translation_root_taken, "valvat is taken by #{File.basename(Gem.loaded_specs['valvat'].full_gem_path)}/lib/", id: 'valvat')
+    end
+
+    it 'is no top key of a gem that is known by a link either, and a gem without a directory is passed over' do
+      link = plugin_directory('unused').join('valvat-link')
+      link.make_symlink(Gem.loaded_specs['valvat'].full_gem_path)
+      gone = Gem::Specification.new { |spec| spec.name = 'gone' }
+      linked = Gem.loaded_specs['valvat'].dup.tap { |spec| spec.full_gem_path = link.to_s }
+      allow(Gem).to receive(:loaded_specs).and_return({ 'gone' => gone, 'valvat' => linked })
+      expect_rejected(register(plugin_directory('valvat'), 'valvat'), :translation_root_taken, "valvat is taken by #{File.basename(File.realpath(link))}/lib/", id: 'valvat')
+    end
+
+    it 'is not the root of another plugin, and the first one stays accepted' do
+      first = register(sample_plugin_root)
+      second = plugin_directory('other-plugin', 'config/locales/more.yml': yaml(:de, name: 'Changed'))
+      expect_rejected(register(second, 'other-plugin'), :translation_outside_root, 'sample_plugin', id: 'other-plugin')
+      expect(first).to have_attributes(accepted?: true)
+      expect(kit.registration('sample-plugin')).to equal(first)
+    end
+
+    it 'is taken as well by the files of a plugin that was rejected: they are loaded all the same' do
+      register(plugin_directory('other-plugin', 'config/locales/more.yml': yaml(:de, name: 'Changed')), 'other-plugin')
+      expect_rejected(register(sample_plugin_root), :translation_root_taken, 'sample_plugin is taken by more.yml')
+    end
+
+    it 'may be a word that begins like another' do
+      register(plugin_directory('sample'), 'sample')
+      expect(register(sample_plugin_root)).to have_attributes(accepted?: true)
+      expect(kit.registration('sample')).to have_attributes(accepted?: true)
+    end
+
+    # The second one could be read as YAML, where `sample_plugin` is no top key.
+    { 'that raises when it is run' => "raise 'run'\n{ de: { sample_plugin: { name: 'Changed' } } }", 'that is YAML as well' => "{ de: { other: { name: 'sample_plugin' } } }" }.each do |kind, ruby|
+      it "is taken by a Ruby file outside #{kind}, as soon as it names it" do
+        register(plugin_directory('other-plugin', 'config/locales/more.rb': ruby), 'other-plugin')
+        expect_rejected(register(sample_plugin_root), :translation_root_taken, 'sample_plugin')
+      end
+    end
+
+    it 'is not taken by a file outside that cannot be read and does not name it' do
+      register(plugin_directory('other-plugin', 'config/locales/more.yml': "de:\n  other: [1", 'config/locales/more.rb': 'raise "run"'), 'other-plugin')
+      expect(register(sample_plugin_root)).to have_attributes(accepted?: true)
+    end
+  end
+
+  describe 'what the check depends on' do
+    it 'is neither the language nor what I18n has loaded' do
+      allow(I18n).to receive(:t).and_raise('asked I18n')
+      allow(I18n).to receive(:exists?).and_raise('asked I18n')
+      allow(I18n.backend).to receive(:translate).and_raise('asked I18n')
+      I18n.with_locale(:en) { expect(register(sample_plugin_root)).to have_attributes(accepted?: true) }
+      I18n.with_locale(:de) { expect_rejected(register(plugin_directory('views'), 'views'), :translation_root_taken, 'views', id: 'views') }
+    end
+
+    it 'is the files of the plugin, by whichever path they were registered' do
+      root = plugin_directory
+      link = plugin_directory('unused').join('link')
+      link.make_symlink(root)
+      expect(register(link)).to have_attributes(accepted?: true)
+    end
+
+    it 'is a file that lies in the plugin also where it is a link itself' do
+      english = plugin_directory('unused').join('config/locales/en.yml')
+      root = plugin_directory('config/locales/en.yml': nil)
+      english.write(yaml(:en, **texts))
+      root.join('config/locales/en.yml').make_symlink(english)
+      expect(register(root)).to have_attributes(accepted?: true)
+    end
+
+    it 'is also what the configuration names itself, and passes over a file that is gone' do
+      root = plugin_directory('config/locales/en.yml': nil, 'texts/en.yml': yaml(:en, **texts))
+      separately { expect_rejected(register(root), :translation_missing, 'English') }
+      config = Rails.application.config.i18n
+      allow(config).to receive(:load_path).and_return([*config.load_path, root.join('texts/en.yml'), root.join('texts/gone.yml').to_s])
+      expect(register(root)).to have_attributes(accepted?: true)
+    end
+  end
+
+  # A file that the reading misses or takes for something else turns this red.
+  it 'sees the top keys that I18n has loaded, in German and in English' do
+    files = Lalabase::PluginApi::Internal::LocaleFiles.new
+    expect(files.registered.map { |path| File.realpath(path) }).to match_array(I18n.load_path.flatten.map { |path| File.realpath(path) }.uniq)
+    loaded = I18n.backend.translations(do_init: true)
+    %i[de en].each do |language|
+      seen = files.registered.flat_map { |path| files.top_keys(path).fetch(language, []) }.uniq
+      expect(seen).to match_array(loaded.fetch(language).keys)
+      expect(seen.size).to be > 60
+    end
+  end
+
+  it 'reads the files of the core and of the gems once' do
+    register(sample_plugin_root)
+    outside = Lalabase::PluginApi::Internal::LocaleFiles.new.registered.reject { |path| path.start_with?(Dir.tmpdir, '/private', sample_plugin_root.to_s) }
+    read = []
+    count = lambda do |original, path, *rest, **options|
+      read << path.to_s
+      original.call(path, *rest, **options)
+    end
+    %i[safe_load_file parse_file load_file unsafe_load_file].each { |name| allow(YAML).to receive(name).and_wrap_original(&count) }
+    allow(File).to receive(:binread).and_wrap_original(&count)
+    register(plugin_directory('second-plugin'), 'second-plugin')
+    register(plugin_directory('third-plugin'), 'third-plugin')
+    expect(read).not_to be_empty
+    expect(read & outside).to be_empty
+  end
+end

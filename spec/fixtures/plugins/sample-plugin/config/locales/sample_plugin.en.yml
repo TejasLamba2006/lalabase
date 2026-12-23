@@ -1,0 +1,6 @@
+en:
+  sample_plugin:
+    name: "Sample"
+    description: "A plugin for the specs."
+    overview: "Sample in the overview"
+    dashboard: "Sample in the organisation"
