@@ -53,3 +53,4 @@ experimental.surfaces.<surface>.deferred
 # Test kit, in every example after require "lalabase/plugin_api/test_kit"
 kit.register_fixture(id, root:, gem: optional, **manifest)
 kit.registration(plugin_id)
+gem of a fixture: name:, version:, metadata:

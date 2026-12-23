@@ -8,12 +8,13 @@ RSpec.describe Lalabase::PluginApi do
   let(:public_constants) { described_class.constants(false).excluding(:Internal, :TestKit).sort }
   let(:manifest) { described_class::Internal::Manifest }
 
-  def signature(method)
-    parameters = method.parameters.map do |kind, name|
+  def parameters(method)
+    method.parameters.map do |kind, name|
       { req: name, key: "#{name}: optional", keyreq: "#{name}:", keyrest: "**#{name}" }.fetch(kind) { "#{kind} #{name}" }
     end
-    "#{method.name}(#{parameters.join(', ')})"
   end
+
+  def signature(method) = "#{method.name}(#{parameters(method).join(', ')})"
 
   # What a class adds to a plain class of its kind, whether it defines the name
   # or a mixin brings it. Class methods and nested constants are never part of it.
@@ -39,6 +40,7 @@ RSpec.describe Lalabase::PluginApi do
       expect(names).to be_empty
       "#{label} < #{value.superclass}"
     else
+      expect(names.map { |method| value.instance_method(method).arity }).to all(be_zero)
       "#{label}(#{names.sort.join(', ')})"
     end
   end
@@ -65,7 +67,15 @@ RSpec.describe Lalabase::PluginApi do
      "asset file and import name: #{names.folder}/...", "controller identifier: #{names.controller_identifier.inspect}"]
   end
 
+  # The keys that `gem:` takes are the parameters of the method that reads them, behind the root.
+  def kit_lines
+    expect(method(:kit).owner.instance_methods).to eq([:kit])
+    kit_class = described_class::TestKit
+    signatures('kit', kit_class, instance_names(kit_class)) << "gem of a fixture: #{parameters(kit_class.instance_method(:bundle)).drop(1).join(', ')}"
+  end
+
   it 'matches the public names, ordered fields and parameter kinds exactly' do
+    expect(described_class.instance_methods).to be_empty
     lines = ['# Plugin API under construction', *public_constants.flat_map { |name| contract_lines(name) }]
     # Without an argument it also names a method that comes by `extend`.
     described_class.singleton_methods.sort.each do |name|
@@ -78,7 +88,7 @@ RSpec.describe Lalabase::PluginApi do
       'Metadata of the gemspec' => manifest::GEMSPEC_METADATA.map { |key, name| "#{name}: the same as #{key}" },
       'Names, here of the plugin sample-plugin' => name_lines(described_class::Internal::Names.new('sample-plugin')),
       'Experimental, read by nothing and without any promise' => manifest::EXPERIMENTAL.flat_map { |key, hints| hints.map { |hint| "experimental.#{key}.<surface>.#{hint}" } },
-      'Test kit, in every example after require "lalabase/plugin_api/test_kit"' => signatures('kit', described_class::TestKit, instance_names(described_class::TestKit))
+      'Test kit, in every example after require "lalabase/plugin_api/test_kit"' => kit_lines
     }
     sections.each { |title, section| lines.push('', "# #{title}", *section) }
     actual = lines.join("\n") << "\n"
