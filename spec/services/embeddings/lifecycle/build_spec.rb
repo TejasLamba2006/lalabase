@@ -294,6 +294,47 @@ RSpec.describe Embeddings::Lifecycle::Build, :aggregate_failures, :chat_wire, :c
     end
   end
 
+  describe 'a step in front of the request that refuses' do
+    before { ticket_text('text') }
+
+    it 'gives the reservation back when the permission to send goes, and names that as the reason' do
+      order
+      sent = endpoint
+      before_sending { authority.allow_delivery = false }
+      refused(:transport_disabled) { build_up }
+      expect(pending).to have_attributes(state: 'building', inflight_batch: nil, reserved_units: 0)
+      expect(sent).to eq([])
+
+      authority.allow_delivery = true
+      build_up(pending)
+      expect(sent).to eq([%w[text]])
+      expect(stored(target).size).to eq(1)
+    end
+
+    { 'paused' => :pause, 'cancelled' => :abort }.each do |name, command|
+      it "gives it back when the order was #{name} meanwhile, and leaves the order as it is" do
+        order
+        sent = endpoint
+        stopped = nil
+        before_sending { stopped = step(command, pending, reason: 'operator') }
+        refused(:stale) { build_up }
+        expect(stopped.inflight_batch).to be_present
+        row = db.select_one("SELECT state, reason, attempt, inflight_batch FROM embedding_transitions WHERE id = #{db.quote(order.id)}")
+        expect(row).to eq('state' => stopped.state, 'reason' => 'operator', 'attempt' => 1, 'inflight_batch' => nil)
+        expect(sent).to eq([])
+      end
+    end
+
+    it 'leaves the reservation to a command where the person who approved it may not settle any more' do
+      order
+      sent = endpoint
+      before_sending { membership.update!(active: false) }
+      refused(:stale) { build_up }
+      expect(pending.inflight_batch).to be_present
+      expect(sent).to eq([])
+    end
+  end
+
   describe 'a source that changes on the way' do
     let!(:ids) { capabilities(%w[one two]) }
 
@@ -338,5 +379,10 @@ RSpec.describe Embeddings::Lifecycle::Build, :aggregate_failures, :chat_wire, :c
     build_up
     expect(seen).to eq([%i[unsettled unsettled], :unsettled] * 2)
     expect(wire.calls.size).to eq(2)
+  end
+    paused = step(:pause, reserved, reason: 'operator')
+    expect(lifecycle.resolve(outlook: true).outlook).to be_nil
+    step(:settle, paused, batch_id: paused.inflight_batch['id'])
+    expect(lifecycle.resolve(outlook: true).outlook).to be_nil
   end
 end

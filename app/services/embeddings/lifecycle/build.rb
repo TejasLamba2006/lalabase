@@ -12,7 +12,13 @@ module Embeddings
     #
     # Every request takes a reservation first, and the vectors commit together
     # with its settlement. A request whose outcome is unknown or useless keeps
-    # the reservation: then nothing is sent until somebody settled it.
+    # the reservation: then nothing is sent until somebody settled it. One that
+    # was refused before it left gives it back.
+    #
+    # A reservation closes the ordinary way for as long as its request takes, and
+    # one request may carry a single text. A change that is put off more often than
+    # its job tries again, or whose own answer arrives while a reservation stands,
+    # is left out. That gap is one of those above: the next pass fills it.
     class Build
       def self.call(**) = new(**).call
 
@@ -73,21 +79,29 @@ module Embeddings
         end
       end
 
-      # False when an input changed before anything was sent. That much is
-      # known, so the reservation is given back and the inputs are read again.
-      # Without a token nothing was sent either, but reading again brings none.
+      # False when an input changed before anything was sent: the inputs are read
+      # again. Without a token reading again brings none, and every other refusal
+      # stands. What is known in each case is that nothing left this process.
       def delivered?(shipment, claims)
         reserved = @lifecycle.reserved_route(@order)
         shipment.deliver(reserved) { claims.held! }
         @order = Shipment.persist { @lifecycle.commit(reserved) { |store| conclude(store, shipment, reserved) } }
         true
       rescue Refused => e
-        raise if shipment.sent? || Shipment::UNSENT.exclude?(e.reason)
+        raise if shipment.sent?
 
-        command(:settle, batch_id: @order.inflight_batch.fetch('id'))
+        give_back
         raise Deferred.new(e.reason), cause: nil if e.reason == :not_sent
+        raise if e.reason != :drifted
 
         false
+      end
+
+      # Where it may not be settled from here any more, that is left to a command.
+      def give_back
+        command(:settle, batch_id: @order.inflight_batch.fetch('id'))
+      rescue Refused
+        nil
       end
 
       def conclude(store, shipment, reserved)

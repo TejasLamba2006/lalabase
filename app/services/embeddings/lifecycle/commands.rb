@@ -121,7 +121,7 @@ module Embeddings
         raise Refused, :stale unless row && STATES.fetch(action, []).include?(row.state)
 
         current = row.receipt
-        raise Refused, :stale unless order == current || cancelled_reservation?(action, current, order)
+        raise Refused, :stale unless order == current || halted_reservation?(action, current, order)
 
         role, id = principal(actor)
         raise Refused, :unauthorized unless role == 'operator' || [role, id] == [row.approver_kind, row.approved_by_id]
@@ -144,11 +144,11 @@ module Embeddings
         row.update!(state: 'completed', finished_at: Time.current)
       end
 
-      # An independent cancellation may have committed without the sender
+      # An independent pause or cancellation may have committed without the sender
       # receiving its receipt. Only reconcile the very same outstanding batch.
-      def cancelled_reservation?(action, current, order)
-        action == :settle && current.state == 'aborted' && current.inflight_batch &&
-          %w[building paused].include?(order.state) && current == order.with(state: 'aborted', reason: current.reason)
+      def halted_reservation?(action, current, order)
+        action == :settle && %w[paused aborted].include?(current.state) && current.inflight_batch &&
+          %w[building paused].include?(order.state) && current == order.with(state: current.state, reason: current.reason)
       end
 
       def authorize_command!(row, action, command)

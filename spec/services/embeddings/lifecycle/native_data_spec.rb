@@ -175,6 +175,25 @@ RSpec.describe Embeddings::Lifecycle, 'data through the native adapters', :aggre
       expect(stored(order.target_generation_id).size).to eq(3)
     end
 
+    # The exchange of a token takes a while, and it carries no text.
+    it 'gives a reservation back when the permission goes while the token is on its way' do
+      parts
+      order = start(approve(kind: 'selection', package_id: publish('vectors-second').id))
+      withdrawing = lambda do
+        authority.allow_delivery = false
+        { access_token: wire.key('late'), token_type: 'Bearer', expires_in: 3600 }
+      end
+      on_transfer(minting: withdrawing) { raise 'a text left' }
+      refused(:transport_disabled) { build_up(order) }
+      expect([mints, transfers]).to eq([1, []])
+      expect(pending).to have_attributes(state: 'building', inflight_batch: nil, reserved_units: 0)
+
+      authority.allow_delivery = true
+      sent = native_endpoint
+      build_up(pending)
+      expect(sent.to_a.flatten).to eq(built.map(&:plain_text_content))
+    end
+
     it 'gives a build back at the text it had no token for, and goes on there' do
       parts
       order = start(approve(kind: 'selection', package_id: publish('vectors-second').id))
