@@ -925,6 +925,21 @@ Directory overview (selection):
   attestation under a writer barrier and a two-way comparison against Preflight sources.
   There is no live authority or billing here, and nothing in the application builds one of
   the objects below: trusted code would have to, with an authority of its own.
+  * **The review in the AI settings**: `Lifecycle::Review` (built with an organisation and an
+    authority) answers the access page and `confirm_package` in plain values and words. It gets
+    there through one seam, `AiSettingsController#embedding_review`, a private method that
+    answers nil: no parameter, setting or row opens it, and without a review both pages and
+    `select_package` are the standard way. `#overview` counts nothing (the page has many cards),
+    `#check` measures the one target that was asked about and never writes, `#decide` approves
+    the offer that was shown and nothing else. nil from `#decide` hands the choice to
+    `Actors::SelectAiPackage`, only for a tier of the package in force or a package that moves
+    the search neither here nor in the standard index: that actor starts the jobs of the
+    standard index, and a choice never does both. The offer travels encrypted for one person and
+    organisation, because its seal can be read and names an account. Texts:
+    `views.organisations.ai_overview.model_change`, one line per word of the review
+    (`spec/locales/embedding_model_review_keys_spec.rb`). ⚠️ An estimate is no price: without
+    `Authority::Price` there is nothing to confirm. The hub (`AiOverviewsController`) does not
+    know the review.
   * **Reading**: `Lifecycle::SearchIndex` is a `search_index:` for one organisation. A query
     vector belongs to the index that issued it, by identity. Permission, parents, release and
     text are conditions of the statement in front of its limit (`Lifecycle::Readable`, built
@@ -943,7 +958,9 @@ Directory overview (selection):
     ⚠️ The final comparison relies on EVERY writing process taking part.
   * **Writing**: `Writer` (a change), `Build` (an order, one reservation per request), both
     through `Shipment`, which judges an input when it is read, in front of the request and at the
-    commit. No transaction and no tenant lock during HTTP. `Claims` are session advisory locks,
+    commit. A shipment is ONE request: one text for Vertex, a batch for everybody else, so a
+    reservation, a mark and an outcome always stand for one request. No transaction and no
+    tenant lock during HTTP. `Claims` are session advisory locks,
     so they need a pooler that keeps the session. What came of a request without an answer
     is unknown: it is never repeated by itself. It leaves a gap, or a reservation to settle. The
     next run of a repository asks again for every gap of its symbols and of the vision and the
@@ -957,7 +974,8 @@ Directory overview (selection):
   * ⚠️ **Time under the exclusive lock**: every change of the organisation waits for the second
     look of `ready` and `complete`, which grows with the stock (about a second for 10,000
     fragments), and for each commit of a build. Both cut only texts that are new to them
-    (`Preflight::Cuts`), and a build sends the parts of one text together.
+    (`Preflight::Cuts`), and a build sends the parts of one text one after the other, together
+    where the provider takes several texts per request.
   * **Queue**: `WorkJob` carries a `Message` (version, organisation, role, activation, generation,
     order and attempt, ids and checksums, no text). It does the work for that place or not at
     all. It trusts nobody: trusted code names a subclass with `#authority`. A job of the

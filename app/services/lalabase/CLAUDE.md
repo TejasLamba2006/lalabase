@@ -340,14 +340,32 @@ Important:
      `Factory.generation_target` without consulting legacy spaces. The v1 endpoint is
      the SHA-256 of a JSON array containing scheme, lower-case hostname, effective port
      and SDK path. Vertex uses the regional predict path with a literal `{model}` slot.
-     Only an explicitly authorized, cost-free compatible transport can exercise
+     Only an explicitly authorized, cost-free transport can exercise
      `Factory.embed_generation` through the lifecycle. It builds from current access,
      applies the generation's model and dimensions profile and checks again immediately
      before sending. Only rotation detected before dispatch may rebuild the client.
      A caller may ask a last question of its own in that check (the block of
      `Lifecycle#embed`). An answer is stored through `Lifecycle#commit`, which resolves
-     the route again, alone with the sources. Native transport stays closed.
+     the route again, alone with the sources.
      Existing callers keep using the space contract below.
+   * **An embedding adapter has no model of its own.** It sends the one it was built with
+     (`embedding_model:`) and refuses to send without one, before the token exchange and
+     before the request. Who decides the model is the factory: for the standard way
+     `STANDARD_EMBEDDING_MODELS`, one fixed model for OpenAI and one for Vertex, whatever a
+     package names (its stored vectors carry that stamp; a compatible endpoint gets the
+     configured one), for a stored space the model of its row, for a generation the model of
+     the generation. Never move such a default back into an adapter or a `model:` default.
+   * **A bound client** (a generation's) also carries `embedding_profile`. The profile alone
+     decides whether a request names a length and in which field, and a call that names another
+     model is refused.
+   * **Two questions in front of an embedding**: `embedding_guard` before the client is used and
+     before Vertex exchanges a token, `embedding_dispatch` directly before each request that
+     carries a text, also when the token came from the cache.
+   * ⚠️ **Vertex takes one text per request** (`texts_per_embedding_request`). A list is that many
+     requests, each with both questions. A text that was sent is never sent again because a
+     later one of the same list failed: the refusal is `:not_sent` only while nothing of the
+     call has left, and `:transport_error` after that. OpenAI and compatible endpoints take the
+     list as one request, and their answer names each position once or is refused.
    * Search requires its own selection. Use the curated package's exact
      embedding credential or the organisation's explicit provider and own
      working access. Chat, dictation, a provider name, a stored space or a

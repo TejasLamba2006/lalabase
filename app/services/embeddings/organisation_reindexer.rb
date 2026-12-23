@@ -113,10 +113,9 @@ module Embeddings
     # @param target_space [EmbeddingSpace, nil] re-embed into THIS held space instead of
     #   the org's configured one — the roll-back path (PR 6a). Its provider is built
     #   from the space's own credential snapshot (B2), and its TRIPLE is taken from the
-    #   row rather than derived from the provider: OpenAiProvider and
-    #   GoogleVertexProvider answer #default_embedding_model from a constant, so
-    #   deriving it would stamp rows into today's space while claiming to rebuild an
-    #   older one (sheet §0.1, the same trap as on the read side).
+    #   row rather than derived from the provider: the row says which space is rebuilt,
+    #   and a stamp from anywhere else could put its vectors into today's one
+    #   (sheet §0.1, the same trap as on the read side).
     # @param metered [Boolean] does this run go on the ORGANISATION's bill? REQUIRED,
     #   deliberately without a default — the same reasoning that keeps `space:`
     #   defaultless one layer down (app/services/lalabase/CLAUDE.md §4): both
@@ -358,11 +357,10 @@ module Embeddings
 
     def reembed_batch(records, target)
       # model: is passed explicitly for the same reason Lalabase::QueryEmbedding passes
-      # it (sheet §0.1): OpenAiProvider and GoogleVertexProvider ignore the configured
-      # model and answer #default_embedding_model from a constant. On the configured
-      # path this is a no-op (the triple was derived from that very provider); on the
-      # roll-back path it is what makes the vectors actually belong to the space they
-      # are stamped with.
+      # it (sheet §0.1): what is asked for and what is stamped come from one triple.
+      # On the configured path this is a no-op (the triple was derived from that very
+      # provider); on the roll-back path it is what makes the vectors actually belong to
+      # the space they are stamped with, whatever the provider was built with.
       # The METERING variant since P4a+ (E6): P4a makes this path customer-
       # triggerable, and until now it spent tokens on the system credential
       # without writing an AiUsage row at all (plan §2.4 finding 1). Tokens are

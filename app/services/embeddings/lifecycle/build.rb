@@ -47,7 +47,8 @@ module Embeddings
 
       # The ids alone, so the size of the stock does not matter much. They keep
       # the order of the pass: by type, owner and id. A fragment is judged with its
-      # whole owner, so the parts of one text belong into the same request.
+      # whole owner, so the parts of one text belong together, in one request where the
+      # provider takes several texts.
       def missing
         ids = Hash.new { |hash, type| hash[type] = [] }
         @lifecycle.read(@route) do |store|

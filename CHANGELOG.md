@@ -21,9 +21,11 @@ starts (`db:prepare lalabase:data_backfills`). Without Docker, run
 ### Added
 
 - Internal services can track approvals, build attempts and activation history for
-  search indexes, and can search, fill and inspect one such index at a time. They are
-  disabled in the application. Upgrading keeps the current search settings and starts
-  no rebuild.
+  search indexes, and can search, fill and inspect one such index at a time, through
+  OpenAI, Google Vertex AI and compatible endpoints. The AI settings can show a changed
+  search model, estimate what a new index takes and ask for a confirmation. All of this is
+  disabled in the application. Upgrading keeps the current search settings, the models of
+  the current index and the package choice, and starts no rebuild.
 
 - Run `bin/rails "embeddings:preflight[ORGANISATION_ID]"` to check local search inputs,
   coverage and the estimated cost of a new index for one organisation. The report

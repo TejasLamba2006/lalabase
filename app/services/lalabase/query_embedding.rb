@@ -52,13 +52,11 @@ module Lalabase
 
     # The model of the org's ACTIVE space, passed explicitly to the embed call.
     #
-    # This is load-bearing, not decoration: OpenAiProvider and GoogleVertexProvider
-    # answer #default_embedding_model from a CONSTANT and ignore the configured model
-    # (the latter deliberately — a google credential's default_model is its CHAT
-    # model). Without the override the pointer would select the right ROWS while the
-    # query vector came from the wrong MODEL: the 2026-07-30 production incident with
-    # a pointer in front of it. Pinned by a spec on the OPENAI path specifically —
-    # on openai_compatible the same spec would pass either way and prove nothing.
+    # The rows that are read belong to that space, so the query has to come from
+    # its model and from no other one. A provider sends the model it was built
+    # with, and `provider:` can be handed in: one built for another space would
+    # select the right ROWS and compare them with a vector of the wrong MODEL (the
+    # 2026-07-30 production incident). Pinned by a spec on the OPENAI path.
     def active_model(organisation)
       Lalabase::Llm::Factory.embedding_space_for(organisation, space: :active)[:embedding_model]
     end

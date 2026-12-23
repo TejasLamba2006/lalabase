@@ -11,11 +11,10 @@ require 'rails_helper'
 #    the new model and compared against old-space rows, and retrieval silently returns
 #    nothing for the entire build window.
 #
-# The B1 block is deliberately written on the OPENAI path. On openai_compatible the
-# provider reads its model from the configuration, so the assertion would hold with or
-# without the fix and prove nothing. OpenAiProvider answers #default_embedding_model
-# from a CONSTANT — it is the path where forgetting the explicit `model:` actually
-# breaks, and therefore the only path where the test has teeth.
+# The B1 block is deliberately written on the OPENAI path. There the configured space
+# has one fixed model whatever is configured (Factory::STANDARD_EMBEDDING_MODELS), so
+# an active space with another model is the case where forgetting the explicit `model:`
+# actually breaks, and the test has teeth.
 RSpec.describe Lalabase::QueryEmbedding do
   let(:organisation) do
     create(:organisation, embedding_provider: 'openai', embedding_access_token: 'sk-test-embedding-access')
