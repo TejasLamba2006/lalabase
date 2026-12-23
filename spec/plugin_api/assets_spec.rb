@@ -31,6 +31,15 @@ RSpec.describe Lalabase::PluginApi, 'assets', :ci_guard do
       end
     end
 
+    it 'is checked also where it is not the first of its kind' do
+      { 'sample_plugin/missing.js' => :asset_missing, 'missing.js' => :asset_outside_folder }.each do |file, code|
+        [{ stylesheets: ['sample_plugin/base.css', file] }, { controllers: { 'sample-plugin' => 'sample_plugin/controller.js', 'sample-plugin--legend' => file } },
+         { modules: { 'sample_plugin/chart' => 'sample_plugin/chart.js', 'sample_plugin/more' => file } }].each do |assets|
+          separately { expect_rejected(register(assets), code, "assets.#{assets.keys.first}", file.inspect) }
+        end
+      end
+    end
+
     it 'is named as the manifest names it' do
       ['sample_plugin/menü/start.css', 'sample_plugin/parts (old)/base.css', 'sample_plugin/[a]/{b}/c@/d+/e~/base.css'].each do |file|
         separately { expect_rejected(register({ stylesheets: [file] }), :asset_missing, "assets.stylesheets: #{file.inspect} is no file") }
@@ -96,7 +105,8 @@ RSpec.describe Lalabase::PluginApi, 'assets', :ci_guard do
       separately do
         expect(register({ controllers: { 'neo-button--extra' => 'neo_button/controller.js' } }, id: 'neo-button', root:)).to have_attributes(rejection_reason: nil)
       end
-      expect_rejected(register({ controllers: { 'neo-button' => 'neo_button/controller.js' } }, id: 'neo-button', root:), :controller_identifier_taken, 'assets.controllers', '"neo-button"', id: 'neo-button')
+      controllers = { 'neo-button--extra' => 'neo_button/controller.js', 'neo-button' => 'neo_button/controller.js' }
+      expect_rejected(register({ controllers: }, id: 'neo-button', root:), :controller_identifier_taken, 'assets.controllers', '"neo-button"', id: 'neo-button')
     end
 
     it 'is compared with every controller that the page of the core registers' do

@@ -151,14 +151,20 @@ RSpec.describe Lalabase::PluginApi, 'translations', :ci_guard do
     end
 
     it 'is taken as well by the files of a plugin that was rejected: they are loaded all the same' do
-      register(plugin_directory('other-plugin', 'config/locales/more.yml': yaml(:de, name: 'Changed')), 'other-plugin')
-      expect_rejected(register(sample_plugin_root), :translation_root_taken, 'sample_plugin is taken by more.yml')
+      %i[de en fr].each do |language|
+        separately do
+          register(plugin_directory('other-plugin', 'config/locales/more.yml': yaml(language, name: 'Changed')), 'other-plugin')
+          expect_rejected(register(sample_plugin_root), :translation_root_taken, 'sample_plugin is taken by more.yml')
+        end
+      end
     end
 
-    it 'may be a word that begins like another' do
-      register(plugin_directory('sample'), 'sample')
-      expect(register(sample_plugin_root)).to have_attributes(accepted?: true)
-      expect(kit.registration('sample')).to have_attributes(accepted?: true)
+    it 'may be a word that begins like another, also in a directory beside the other' do
+      folder = plugin_directory('unused')
+      roots = %w[sample sample-plugin].index_with { |id| folder.join(id).tap { |root| plugin_directory(id).rename(root) } }
+      [roots.to_a, roots.to_a.reverse].each do |order|
+        separately { order.each { |id, root| expect(register(root, id)).to have_attributes(rejection_reason: nil) } }
+      end
     end
 
     # The second one could be read as YAML, where `sample_plugin` is no top key.

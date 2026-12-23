@@ -56,6 +56,41 @@ RSpec.describe Lalabase::PluginApi, 'manifest', :ci_guard do
     end
   end
 
+  # Everything is wrong at first. Each step takes the first violation away, and the next one shows.
+  it 'is judged by its first violation, in a fixed order' do
+    other = plugin_directory('other-plugin', 'config/locales/more.yml': { 'de' => { 'sample_plugin' => {} } }.to_yaml)
+    Rails.application.config.i18n.railties_load_path << Rails::Engine::Configuration.new(other.to_s).paths['config/locales']
+    root = plugin_directory('config/locales/en.yml': nil, 'config/locales/more.yml': { 'de' => { 'views' => {} } }.to_yaml)
+    allow(Lalabase::PluginApi::Internal::AssetFiles).to receive(:core_controllers).and_return(['sample-plugin'])
+    correct = plugin_manifest
+    manifest = { api: '~> 2.0', settings: {}, name: :'views.name', version: 1, data_use: :stores_data, surfaces: {},
+                 assets: { stylesheets: ['base.css'], controllers: { 'sample-plugin' => 'sample_plugin/base.js' } } }
+    gem = plugin_gem(name: 'other-plugin', metadata: {})
+    steps = {
+      api_unsupported: -> { manifest[:api] = correct[:api] },
+      unknown_key: -> { manifest.delete(:settings) },
+      missing_key: -> { manifest[:description] = correct[:description] },
+      wrong_type: -> { manifest[:version] = correct[:version] },
+      data_use_not_accepted: -> { manifest[:data_use] = correct[:data_use] },
+      no_surface: -> { manifest[:surfaces] = correct[:surfaces] },
+      translation_key_outside_root: -> { manifest[:name] = correct[:name] },
+      asset_outside_folder: -> { manifest[:assets][:stylesheets] = ['sample_plugin/base.css'] },
+      not_in_bundle: -> { gem[:name] = 'sample-plugin' },
+      gemspec_api_differs: -> { gem[:metadata] = plugin_gem[:metadata].slice('lalabase_plugin_api') },
+      gemspec_data_use_differs: -> { gem[:metadata] = plugin_gem[:metadata] },
+      translation_outside_root: -> { root.join('config/locales/more.yml').delete },
+      translation_root_taken: -> { other.join('config/locales/more.yml').delete },
+      translation_missing: -> { root.join('config/locales/en.yml').write(root.join('config/locales/de.yml').read.sub('de:', 'en:')) },
+      controller_identifier_taken: -> { allow(Lalabase::PluginApi::Internal::AssetFiles).to receive(:core_controllers).and_call_original },
+      asset_missing: -> { manifest.delete(:assets) }
+    }
+    found = steps.values.map do |repair|
+      separately { kit.register_fixture('sample-plugin', root:, gem:, **manifest) && registry.entry('sample-plugin').code }.tap { repair.call }
+    end
+    expect(found).to eq(steps.keys)
+    expect(kit.register_fixture('sample-plugin', root:, gem:, **manifest)).to have_attributes(rejection_reason: nil)
+  end
+
   describe 'the API version' do
     ['~> 1.0', '>= 1.0', '1.0', '~>1.0', '> 0.9'].each do |range|
       it "accepts #{range}" do
@@ -127,6 +162,12 @@ RSpec.describe Lalabase::PluginApi, 'manifest', :ci_guard do
         surface.merge(partial: '') => :wrong_type, surface.merge(partial: ' ') => :wrong_type, surface.merge(partial: :overview) => :wrong_type,
         surface.merge(label: 'sample_plugin.overview') => :wrong_type, surface.merge(label: nil) => :wrong_type }.each do |entry, code|
         separately { expect_rejected(register(surfaces: { personal_overview: entry }), code, 'surfaces.personal_overview') }
+      end
+    end
+
+    it 'checks every surface, not only the first' do
+      { {} => :missing_key, surface.merge(label: :'views.name') => :translation_key_outside_root, surface.merge(label: :'sample_plugin.missing') => :translation_missing }.each do |entry, code|
+        separately { expect_rejected(register(surfaces: { personal_overview: surface, organisation_dashboard: entry }), code, 'surfaces.organisation_dashboard') }
       end
     end
 
