@@ -20,6 +20,9 @@ RSpec.describe Lalabase::PluginApi, 'translations', :ci_guard do
 
   def yaml(language, **texts) = { language.to_s => { 'sample_plugin' => texts.stringify_keys } }.to_yaml
 
+  # What an engine does that names a folder with locale files.
+  def add_locale_folder(root, name) = Rails.application.config.i18n.railties_load_path << Rails::Paths::Root.new(root.to_s).add(name, glob: '*.yml')
+
   let(:texts) { { name: 'Name', description: 'Description', overview: 'Overview' } }
 
   it 'accepts German and English in one file or in several' do
@@ -132,14 +135,17 @@ RSpec.describe Lalabase::PluginApi, 'translations', :ci_guard do
       expect_rejected(register(plugin_directory('valvat'), 'valvat'), :translation_root_taken, "valvat is taken by #{File.basename(Gem.loaded_specs['valvat'].full_gem_path)}/lib/", id: 'valvat')
     end
 
-    it 'is no top key of a gem that is known by a link either, and a gem without a directory is passed over' do
-      link = plugin_directory('unused').join('valvat-link')
-      link.make_symlink(Gem.loaded_specs['valvat'].full_gem_path)
-      gone = Gem::Specification.new { |spec| spec.name = 'gone' }
-      # Not a copy of the loaded one: Bundler's specification shares what is inside with its copies.
-      linked = Gem::Specification.new('valvat', '1.0') { |spec| spec.full_gem_path = link.to_s }
-      allow(Gem).to receive(:loaded_specs).and_return({ 'gone' => gone, 'valvat' => linked })
-      expect_rejected(register(plugin_directory('valvat'), 'valvat'), :translation_root_taken, "valvat is taken by #{File.basename(File.realpath(link))}/lib/", id: 'valvat')
+    it 'is no top key of a gem that is known, or has registered its file, by a link, and a gem without a directory is passed over' do
+      gem = plugin_directory
+      link = plugin_directory('unused').join('link').tap { |path| path.make_symlink(gem) }
+      gone = Gem::Specification.new('gone', '1.0')
+      [[gem, gem], [link, gem], [gem, link]].each do |known_as, registered_as|
+        separately do
+          allow(Gem).to receive(:loaded_specs).and_return({ 'gone' => gone, 'other' => Gem::Specification.new('other', '1.0') { |spec| spec.full_gem_path = known_as.to_s } })
+          add_locale_folder(registered_as, 'config/locales')
+          expect_rejected(register(sample_plugin_root), :translation_root_taken, "sample_plugin is taken by #{gem.basename}/config/locales/")
+        end
+      end
     end
 
     it 'is not the root of another plugin, and the first one stays accepted' do
@@ -189,9 +195,6 @@ RSpec.describe Lalabase::PluginApi, 'translations', :ci_guard do
       I18n.with_locale(:en) { expect(register(sample_plugin_root)).to have_attributes(accepted?: true) }
       I18n.with_locale(:de) { expect_rejected(register(plugin_directory('views'), 'views'), :translation_root_taken, 'views', id: 'views') }
     end
-
-    # What an engine does that names a further folder with locale files.
-    def add_locale_folder(root, name) = Rails.application.config.i18n.railties_load_path << Rails::Paths::Root.new(root.to_s).add(name, glob: '*.yml')
 
     it 'is the files of the plugin, by whichever path they were registered' do
       root = plugin_directory
