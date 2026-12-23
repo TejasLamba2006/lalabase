@@ -10,8 +10,9 @@ module Lalabase
       # one after a code reload. And for a key that exists in German only it answers in English as
       # well, with the German text.
       #
-      # The registry keeps one of these objects. It remembers the top keys of a file, so the
-      # files of the core and of the gems are read once, by the first plugin that needs them.
+      # The registry keeps one of these objects. It remembers the top keys of a file until the file
+      # changes, so those of the core and of the gems are read once, by the first plugin that needs
+      # them.
       class LocaleFiles
         # A file that holds no translations by language, or that is no YAML.
         class Unreadable < ::StandardError; end
@@ -46,7 +47,7 @@ module Lalabase
         # The top keys a file creates, by language. A file that is no readable YAML is not run to
         # find out: every word in it counts, for no language in particular.
         def top_keys(path)
-          @top_keys[path] ||= begin
+          @top_keys[[path, ::File.mtime(path)]] ||= begin
             read(path).transform_values(&:keys)
           rescue Unreadable
             { nil => ::File.binread(path).scan(WORD).map(&:to_sym) }

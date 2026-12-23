@@ -248,4 +248,18 @@ RSpec.describe Lalabase::PluginApi, 'translations', :ci_guard do
     expect(read).not_to be_empty
     expect(read & outside).to be_empty
   end
+
+  # A later example may write another text to the path of an earlier one.
+  it 'reads a file again that has changed' do
+    root = plugin_directory('other-plugin', 'config/locales/more.yml': yaml(:de, name: 'Changed'))
+    separately do
+      register(root, 'other-plugin')
+      expect_rejected(register(sample_plugin_root), :translation_root_taken, 'more.yml')
+    end
+    root.join('config/locales/more.yml').write({ 'de' => { 'other_plugin' => {} } }.to_yaml)
+    later = 1.minute.from_now.to_time
+    File.utime(later, later, root.join('config/locales/more.yml'))
+    expect(register(root, 'other-plugin')).to have_attributes(rejection_reason: nil)
+    expect(register(sample_plugin_root)).to have_attributes(rejection_reason: nil)
+  end
 end
