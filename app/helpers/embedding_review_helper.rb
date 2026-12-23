@@ -59,6 +59,14 @@ module EmbeddingReviewHelper
     embedding_review_closed(:indexing, check.indexing, named: [check.search.reason, (:gap if check.gap)]) if check.indexing.reason
   end
 
+  # An ordinary choice compares the selected package. A model change
+  # compares the access behind the active index, even if its package is gone.
+  def embedding_review_source_name(check)
+    return embedding_review_text('check.package_unavailable') if check.today&.package_id && !check.choice && check.source.name.nil?
+
+    check.source.name
+  end
+
   # named: the reasons that stand beside it already. One without words of its own is left out.
   def embedding_review_closed(task, way, named:)
     reason = way.reason unless [:unclear, *named].include?(way.reason)

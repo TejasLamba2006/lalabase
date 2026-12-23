@@ -77,7 +77,7 @@
 <% if check.destination && check.verdict != :unchanged %>
   <%= render 'organisations/ai_settings/switch_claims',
              heading: embedding_review_text('check.legal_heading'), note: embedding_review_text('check.legal_note'),
-             model_only: check.verdict != :choosable,
+             model_only: check.verdict != :choosable, today_name: embedding_review_source_name(check),
              today_unknown: (embedding_review_text('check.source_unknown') unless check.source_known?) %>
 <% end %>
 

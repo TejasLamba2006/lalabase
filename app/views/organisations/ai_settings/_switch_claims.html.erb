@@ -1,4 +1,4 @@
-<%# locals: (heading:, note: nil, today_unknown: nil, model_only: false) %>
+<%# locals: (heading:, note: nil, today_name: @current_package&.name, today_unknown: nil, model_only: false) %>
 <%# What changes legally. The two claims side by side, each with the
     restricting addendum the card shows, so the comparison reads in the same
     words the customer chose the package in.
@@ -13,7 +13,7 @@
 
   <div class="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-4">
     <% target_label = model_only ? embedding_review_text('check.candidate') : t('views.organisations.ai_settings.packages.switch.side_after') %>
-    <% [[t('views.organisations.ai_settings.packages.switch.side_today'), @current_package&.name,
+    <% [[t('views.organisations.ai_settings.packages.switch.side_today'), today_name,
          @current_jurisdiction, @current_training, @current_retention, today_unknown],
         [target_label, @target_package_name, @target_jurisdiction, @target_training, @target_retention]].each do |label, name, jurisdiction, training_usage, retention, unknown| %>
       <div>

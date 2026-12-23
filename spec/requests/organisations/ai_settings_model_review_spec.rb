@@ -879,6 +879,22 @@ RSpec.describe 'Checking the search model in the AI settings', :aggregate_failur
       expect(org.reload.ai_package_id).to eq(package.id)
     end
 
+    it 'distinguishes a deleted source package from the own configuration' do
+      activate
+      choose(second)
+      package.destroy!
+
+      own = I18n.t('views.organisations.ai_settings.packages.custom.title')
+      terms = ->(target) { open_check(target).find('h3', text: text('check.legal_heading')).find(:xpath, '..') }
+      expect(terms.call(second)).to have_text(text('check.package_unavailable')).and have_text(text('check.source_unknown')).and have_no_text(own)
+
+      # An ordinary choice compares the selected settings, even with the deleted package behind the active index.
+      choose(nil)
+      none = publish('none')
+      none.update_columns(embedding_model: '')
+      expect(terms.call(none)).to have_text(own).and have_no_text(text('check.package_unavailable'))
+    end
+
     it 'allows a confirmed return to own settings without a search model and leaves the index alone' do
       activate
       confirm(nil, **ordinary_fields(nil))

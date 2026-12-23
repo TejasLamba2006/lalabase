@@ -379,6 +379,7 @@ en:
             legal_heading: "Recipient, jurisdiction and data protection"
             legal_note: "The statements describe the whole package, not only the search model."
             model_only: "These terms can also depend on a package’s chat tiers. Approving the search model leaves your package choice and chat tier unchanged."
+            package_unavailable: "Package no longer available"
             source_unknown: "The access behind the active model has been changed since. There is no information here about the recipient of that time any more."
             order_heading: "Already confirmed"
             progress: "%{held} of %{expected} texts are in the confirmed search index."

@@ -399,6 +399,7 @@ de:
             legal_heading: "Empfänger, Rechtsraum und Datenschutz"
             legal_note: "Die Angaben beschreiben jeweils das ganze Paket, nicht nur das Suchmodell."
             model_only: "Die Angaben können auch von den Chat-Stufen eines Pakets abhängen. Die Freigabe des Suchmodells lässt deine Paketwahl und die Chat-Stufe unverändert."
+            package_unavailable: "Paket nicht mehr verfügbar"
             source_unknown: "Der Zugang hinter dem aktiven Modell wurde seitdem geändert. Zum damaligen Empfänger liegen hier keine Angaben mehr vor."
             order_heading: "Bereits bestätigt"
             progress: "%{held} von %{expected} Texten sind im bestätigten Suchindex."
