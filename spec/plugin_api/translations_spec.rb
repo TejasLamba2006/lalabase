@@ -124,7 +124,8 @@ RSpec.describe Lalabase::PluginApi, 'translations', :ci_guard do
       link = plugin_directory('unused').join('valvat-link')
       link.make_symlink(Gem.loaded_specs['valvat'].full_gem_path)
       gone = Gem::Specification.new { |spec| spec.name = 'gone' }
-      linked = Gem.loaded_specs['valvat'].dup.tap { |spec| spec.full_gem_path = link.to_s }
+      # Not a copy of the loaded one: Bundler's specification shares what is inside with its copies.
+      linked = Gem::Specification.new('valvat', '1.0') { |spec| spec.full_gem_path = link.to_s }
       allow(Gem).to receive(:loaded_specs).and_return({ 'gone' => gone, 'valvat' => linked })
       expect_rejected(register(plugin_directory('valvat'), 'valvat'), :translation_root_taken, "valvat is taken by #{File.basename(File.realpath(link))}/lib/", id: 'valvat')
     end

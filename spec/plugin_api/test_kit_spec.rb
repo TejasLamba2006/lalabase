@@ -58,6 +58,8 @@ RSpec.describe 'Lalabase::PluginApi::TestKit', :ci_guard do
   end
 
   it 'puts things back also where an example has stubbed the application' do
+    # What rspec-rails does after every example. The first time it loads the mailer, which asks the application.
+    ActionMailer::Base.deliveries.clear
     allow(Rails).to receive(:application).and_raise('asked the application')
     expect { Rails.application }.to raise_error('asked the application')
   end
