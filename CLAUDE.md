@@ -3226,8 +3226,9 @@ Without ticket access, `tickets` is `nil`. Four zeroes mean a readable, empty li
 
 A plugin registers in `config.to_prepare` with `Lalabase::PluginApi.register(id, **manifest)`.
 Nothing in Lalabase does so yet. The manifest is data: copied, checked and never run. `register`
-never raises. A plugin that breaks a rule stays in `Internal::Registry` with its reason and is
-never called, and the operator gets one log line and one `Rails.error` report. The order of the
+raises for no value in it. A rejection is one log line and one `Rails.error` report for the
+operator, and with a valid identifier the plugin stays in `Internal::Registry` with its reason.
+Nothing calls it then, but Rails loads its gem and its locale files all the same. The order of the
 checks is in `Internal::Inspection#call`, the closed lists of keys, surfaces and data uses are in
 `Internal::Manifest`, the names derived from the identifier in `Internal::Names`. Translations are
 checked on files: at the first `to_prepare` of a boot I18n has not loaded them yet. A plugin is off
