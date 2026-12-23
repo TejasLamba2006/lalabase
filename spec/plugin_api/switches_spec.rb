@@ -47,6 +47,16 @@ RSpec.describe Lalabase::PluginApi, 'switches', :ci_guard do
     expect(enabled).to eq(['sample-plugin'])
   end
 
+  it 'keeps a plugin on that registers again with other data: the first registration stays' do
+    root = plugin_directory
+    first = kit.register_fixture('sample-plugin', root:, **plugin_manifest)
+    switch_plugins('sample-plugin')
+    second = kit.register_fixture('sample-plugin', root:, **plugin_manifest(version: '0.2.0'))
+    expect(second).to have_attributes(accepted?: false, rejection_reason: 'sample-plugin is already registered with other data, that registration stays')
+    expect(kit.registration('sample-plugin')).to equal(first)
+    expect(enabled).to eq(['sample-plugin'])
+  end
+
   describe 'the database' do
     it 'is not asked without an accepted plugin' do
       switch_plugins('rejected-plugin')

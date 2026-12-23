@@ -3228,11 +3228,13 @@ A plugin registers in `config.to_prepare` with `Lalabase::PluginApi.register(id,
 Nothing in Lalabase does so yet. The manifest is data: copied, checked and never run. `register`
 raises for no value in it. A rejection is one log line and one `Rails.error` report for the
 operator, and with a valid identifier the plugin stays in `Internal::Registry` with its reason.
-Nothing calls it then, but Rails loads its gem and its locale files all the same. The order of the
-checks is in `Internal::Inspection#call`, the closed lists of keys, surfaces and data uses are in
-`Internal::Manifest`, the names derived from the identifier in `Internal::Names`. Translations are
-checked on files: at the first `to_prepare` of a boot I18n has not loaded them yet. A plugin is off
-until the system setting `plugin.<id>.enabled` (`data_type` `boolean`) is `true`, which
+Nothing calls it then, but Rails loads its gem and its locale files all the same. An identifier
+registers once: the same data again are the same registration, other data are rejected and
+reported, and the registry keeps the first registration as it was, accepted or not. The order of
+the checks is in `Internal::Inspection#call`, the closed lists of keys, surfaces and data uses are
+in `Internal::Manifest`, the names derived from the identifier in `Internal::Names`. Translations
+are checked on files: at the first `to_prepare` of a boot I18n has not loaded them yet. A plugin is
+off until the system setting `plugin.<id>.enabled` (`data_type` `boolean`) is `true`, which
 `Internal::Switches.enabled` reads. Nothing behind `Internal` is part of the API.
 
 A spec registers a fixture with `kit` after `require 'lalabase/plugin_api/test_kit'`. That file loads
