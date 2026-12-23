@@ -182,9 +182,13 @@ RSpec.describe Lalabase::PluginApi, 'translations', :ci_guard do
       end
     end
 
+    # Parsed with symbols at once, the last `de` counts and the file creates the root of the
+    # plugin. With the symbols made afterwards, `:de` counts and it does not.
     it 'counts for everything in the file where that is outside of the plugin' do
-      other = plugin_directory('unused', 'more/de.yml': "de:\n:de: #{own}\nde: #{foreign}\n")
-      expect(i18n_finds([other.join('more/de.yml')])).to eq('Name')
+      other = plugin_directory('unused', 'more/de.yml': "de:\n:de: #{foreign}\nde: #{own}\n")
+      content = other.join('more/de.yml').read
+      expect(YAML.unsafe_load(content, symbolize_names: true).dig(:de, :sample_plugin, :name)).to eq('Name')
+      expect(YAML.unsafe_load(content).deep_symbolize_keys.dig(:de, :sample_plugin)).to be_nil
       add_locale_folder(other, 'more')
       expect_rejected(register(sample_plugin_root), :translation_root_taken, 'sample_plugin is taken by de.yml')
     end
