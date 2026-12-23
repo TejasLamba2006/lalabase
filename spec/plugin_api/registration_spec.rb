@@ -295,12 +295,21 @@ RSpec.describe Lalabase::PluginApi, '.register', :ci_guard do
       end
     end
 
-    it 'fails neither with the log nor with a subscriber' do
-      allow(Rails.logger).to receive(:warn).and_raise(IOError)
-      allow(Rails.error).to receive(:report).and_raise(IOError)
-      rejected(register(**plugin_manifest), 'bundle')
+    # The real Rails.error lets everything through that is no StandardError.
+    it 'fails neither with the log nor with a subscriber, whatever they raise' do
+      [IOError, NotImplementedError, LoadError, SystemStackError].each do |mistake|
+        allow(subscriber).to receive(:report).and_raise(mistake)
+        separately { rejected(register(**plugin_manifest), 'bundle') }
+        allow(Rails.logger).to receive(:warn).and_raise(mistake)
+        separately { rejected(register(**plugin_manifest), 'bundle') }
+      end
+      expect(subscriber).to have_received(:report).exactly(8).times
+    end
+
+    it 'does without a log' do
       allow(Rails).to receive(:logger).and_return(nil)
-      rejected(register('other-plugin', **plugin_manifest('other-plugin')), 'bundle')
+      rejected(register(**plugin_manifest), 'bundle')
+      expect(reports.size).to eq(1)
     end
   end
 

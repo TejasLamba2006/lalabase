@@ -9,7 +9,7 @@ module Lalabase
       # `lib/` is autoloaded: a code reload replaces this module with an empty registry, and the
       # plugins register again in `config.to_prepare`.
       module Registry
-        # What a check can raise by mistake. The last two are no StandardError.
+        # What a check or a report can raise by mistake. The last two are no StandardError.
         UNEXPECTED = [::StandardError, ::ScriptError, ::SystemStackError].freeze
 
         @entries = {}.freeze

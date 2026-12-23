@@ -32,8 +32,9 @@ module Lalabase
 
           def quietly
             yield
-          rescue ::StandardError
-            # A log or a subscriber that fails is no reason to stop a boot.
+          rescue *Registry::UNEXPECTED
+            # A log or a subscriber that fails is no reason to stop a boot. Rails.error lets
+            # through what a subscriber raises that is no StandardError.
           end
         end
       end
