@@ -380,6 +380,20 @@ RSpec.describe Embeddings::Lifecycle::Build, :aggregate_failures, :chat_wire, :c
     expect(seen).to eq([%i[unsettled unsettled], :unsettled] * 2)
     expect(wire.calls.size).to eq(2)
   end
+
+  it 'tells which ways open again after a request that is under way, and opens none of them by that' do
+    expect(lifecycle.resolve(outlook: true).outlook).to be_nil
+    running = start(approved)
+    expect(lifecycle.resolve(outlook: true).outlook).to be_nil
+    reserved = step(:reserve, running, units: 0)
+    ahead = lifecycle.resolve(outlook: true).outlook
+    expect(ahead.transform_values(&:reason)).to eq(writer: nil, build: nil)
+    ahead.each_value do |route|
+      next_operation
+      expect(lifecycle.current?(route)).to be(false)
+      refused(:stale) { lifecycle.read(route) { raise 'opened' } }
+      refused(:stale) { lifecycle.commit(route) { raise 'opened' } }
+    end
     paused = step(:pause, reserved, reason: 'operator')
     expect(lifecycle.resolve(outlook: true).outlook).to be_nil
     step(:settle, paused, batch_id: paused.inflight_batch['id'])

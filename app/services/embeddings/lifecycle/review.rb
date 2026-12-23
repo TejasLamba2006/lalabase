@@ -49,7 +49,7 @@ module Embeddings
       # A page that cannot be told where the search stands says so and opens.
       def overview(organisation:)
         own!(organisation)
-        summary(@lifecycle.resolve)
+        summary(@lifecycle.resolve(outlook: true))
       rescue Refused => e
         unread(e)
       end
@@ -117,7 +117,7 @@ module Embeddings
       def summary(decision)
         state = state(decision)
         search = way(decision.reader)
-        indexing = way(decision.writer)
+        indexing = way(decision.outlook ? decision.outlook.fetch(:writer) : decision.writer)
         reason = held_up(state, decision)
         third = decision.proposal unless [decision.active, decision.approved].include?(decision.proposal)
         Overview.new(state:, reason:, active: stamp(decision.active), proposed: stamp(decision.proposal),
@@ -131,7 +131,7 @@ module Embeddings
       # contents, or lack some since a cancelled build, and an order can be held up.
       def next_step(state, reason, closed:, gap:)
         return :ai_disabled if closed == :ai_disabled
-        return :held if reason && %i[approved building ready].include?(state)
+        return :held if reason && reason != :in_flight && %i[approved building ready].include?(state)
         return state unless state == :current && (closed || gap)
         return :gap if gap
 
@@ -163,7 +163,9 @@ module Embeddings
         when :unavailable then word(decision.proposal_error)
         when :paused then decision.order.inflight_batch ? :unsettled : PAUSED.fetch(decision.order.reason, :unclear)
         when :approved, :building, :ready
-          return word(decision.build.reason) unless OPEN.include?(decision.build.reason)
+          build = decision.outlook ? decision.outlook.fetch(:build) : decision.build
+          return word(build.reason) unless OPEN.include?(build.reason)
+          return :in_flight if decision.outlook
 
           :held if decision.action == :blocked
         end

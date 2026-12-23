@@ -21,7 +21,7 @@ module Embeddings
       end
 
       def report(actor:, package_id:, tier_key:)
-        @decision = Resolution.new(store: @store).decision
+        @decision = Resolution.new(store: @store).decision(outlook: true)
         @candidate = candidate(package_id)
         moves = moves?(package_id)
         offer = offer(actor:, package_id:, tier_key:) if moves && @decision.order.nil?

@@ -17,13 +17,14 @@ module Embeddings
         @proposal = proposal
       end
 
-      def decision
+      def decision(outlook: false)
         reader = route(:reader)
         writer = route(:writer)
         build = route(:build)
         Decision.new(activation_id: @active&.id, active: @source, proposal: @proposal, proposal_error: @proposal_error,
                      recipient_change: @source&.compare(@proposal), order: @pending&.receipt, approved: @target,
-                     reader:, writer:, build:, action: action, gap: @gap || @pending&.state == 'paused')
+                     reader:, writer:, build:, action: action, gap: @gap || @pending&.state == 'paused',
+                     outlook: (ahead if outlook))
       end
 
       def place
@@ -36,11 +37,12 @@ module Embeddings
 
       # An outstanding reservation closes the ordinary way. It opens only to
       # the transfer that names this very batch, in the attempt that took it.
-      def route(role, batch: nil)
+      # settled: as if that reservation were settled, see Decision.
+      def route(role, batch: nil, settled: false)
         route = Route.new(organisation_id: @org.id, role:, activation_id: @active&.id, generation_id: nil, target: nil,
                           package_id: nil, order_id: @pending&.id, attempt: @pending&.attempt, state: @pending&.state,
                           history_size: @store.history_size, batch_id: batch, reason: nil)
-        row, target = destination(role, batch)
+        row, target = destination(role, batch, settled:)
         package_id = row.approval.fetch('package_id')
         @store.check_access!(package_id, target)
         permitted = route.with(generation_id: row.target_generation_id, target:, package_id:)
@@ -51,6 +53,10 @@ module Embeddings
       end
 
       private
+
+      def ahead
+        TRANSFERS.index_with { |role| route(role, settled: true) } if @pending&.state == 'building' && @pending.inflight_batch
+      end
 
       def proposal
         id = @store.selected_package_id
@@ -68,7 +74,7 @@ module Embeddings
         :review
       end
 
-      def destination(role, batch)
+      def destination(role, batch, settled:)
         raise Refused, :wrong_batch if batch && !reserved?(role, batch)
 
         if role == :reader
@@ -76,7 +82,7 @@ module Embeddings
           raise Refused, :source_withdrawn if started? && !@pending.approval.fetch('keep_source')
         elsif started?
           raise Refused, :paused if @pending.state == 'paused'
-          raise Refused, :unsettled if @pending.inflight_batch && batch.nil?
+          raise Refused, :unsettled if @pending.inflight_batch && batch.nil? && !settled
 
           @commands.validate_order!(@pending, action: role)
           raise Refused, :activation_only if @pending.approval.fetch('scope') == 'activate'

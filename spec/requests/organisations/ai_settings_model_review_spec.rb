@@ -283,6 +283,24 @@ RSpec.describe 'Checking the search model in the AI settings', :aggregate_failur
       end
     end
 
+    it 'shows a build that waits for an answer as a build, with new contents on their way to it' do
+      activate
+      order = step(:reserve, start(approve(kind: 'selection', package_id: second.id)), units: 0)
+      %w[en de].each do |language|
+        admin.update!(language_preference: language)
+        I18n.with_locale(language) do
+          shown = open_check(second)
+          [open_settings.find('[data-model-change="building"]'), shown.find('[data-model-order="building"]')].each do |part|
+            expect(part).to have_text(text('reasons.in_flight')).and have_text(text('next_steps.building'))
+            expect(part).to have_no_text(text('reasons.unsettled')).and have_no_text(text('next_steps.held'))
+          end
+          expect(shown.find('[aria-labelledby="model_check_search"]')).to have_text(text('check.search_during')).and have_no_text(text('indexing_closed'))
+        end
+      end
+      step(:pause, order, reason: 'interrupted')
+      expect(open_settings.find('[data-model-change="paused"]')).to have_text(text('reasons.unsettled')).and have_text(text('next_steps.paused'))
+    end
+
     it 'says when the search rests until the quota is there again' do
       activate
       credential.update_columns(included_in_quota: true, embedding_cost_per_1m_cents: 2)
@@ -310,6 +328,23 @@ RSpec.describe 'Checking the search model in the AI settings', :aggregate_failur
       choose(second)
       expect(open_settings.find('[data-model-change="changed"]')).to have_text(text('gap')).and have_text(text('next_steps.changed'))
       expect(open_check(second).find('[aria-labelledby="model_check_search"]')).to have_text(text('indexing_closed')).and have_text(text('gap')).and have_no_text(text('next_steps.gap'))
+    end
+
+    # While contents may be missing, the ordinary way is open for the active model alone, and only as long as the choice names it.
+    it 'says that a choice without a search model stops new contents while some may be missing' do
+      activate
+      none = publish('none')
+      none.update_columns(embedding_model: '')
+      effects = -> { open_check(none).find('[aria-labelledby="model_check_search"]') }
+      expect(effects.call).to have_text(text('search_open')).and have_no_text(text('check.gap_after'))
+      step(:abort, start(approve(kind: 'selection', package_id: second.id)), reason: 'operator')
+      expect(open_check(none)).to have_css('[data-model-check="choosable"]')
+      expect(effects.call).to have_text(text('gap')).and have_text(text('check.gap_after'))
+      expect(open_check(publish('first')).find('[aria-labelledby="model_check_search"]')).to have_text(text('gap')).and have_no_text(text('check.gap_after'))
+
+      choose(none)
+      expect(lifecycle.resolve.writer.reason).to eq(:gap)
+      expect(effects.call).to have_text(text('indexing_closed')).and have_no_text(text('check.gap_after'))
     end
 
     it 'says where new contents go: nowhere while that way is closed, and to the new index alone while it is built' do

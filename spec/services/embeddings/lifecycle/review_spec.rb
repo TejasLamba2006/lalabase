@@ -133,6 +133,26 @@ RSpec.describe Embeddings::Lifecycle::Review, :aggregate_failures, :chat_wire, :
       expect(overview).to have_attributes(state: :changed, gap: true, next_step: :ai_disabled)
     end
 
+    # A build spends most of its time waiting for an answer. Its reservation closes the ordinary
+    # way for that long, which is no fault and nothing a person has to do something about.
+    it 'takes a request that is under way for a part of the build, and names what holds it up besides' do
+      activate
+      order = step(:reserve, start(approve(kind: 'selection', package_id: second.id)), units: 0)
+      expect(lifecycle.resolve).to have_attributes(writer: have_attributes(reason: :unsettled), build: have_attributes(reason: :unsettled))
+      expect(overview).to have_attributes(state: :building, reason: :in_flight, search: open_through(package), indexing: open_through(second), next_step: :building)
+      authority.denied << :writer
+      expect(overview).to have_attributes(reason: :in_flight, indexing: closed(:permission))
+      authority.denied.replace(%i[build])
+      expect(overview).to have_attributes(state: :building, reason: :permission, next_step: :held)
+      authority.denied.clear
+      org.update_columns(ai_enabled: false)
+      expect(overview).to have_attributes(reason: :ai_disabled, indexing: closed(:ai_disabled), next_step: :ai_disabled)
+      org.update_columns(ai_enabled: true)
+
+      step(:pause, order, reason: 'interrupted')
+      expect(overview).to have_attributes(state: :paused, reason: :unsettled, next_step: :paused)
+    end
+
     it 'tells that an approved build is not cleared any more' do
       activate
       approve(kind: 'selection', package_id: second.id)

@@ -14,7 +14,7 @@ RSpec.describe 'Texts of the search model review' do
   let(:words) do
     { 'states' => EmbeddingReviewHelper::EMBEDDING_REVIEW_TONES.keys,
       'next_steps' => EmbeddingReviewHelper::EMBEDDING_REVIEW_TONES.keys + %i[ai_disabled quota gap operator held],
-      'reasons' => review::REASONS.values + review::PAUSED.values + %i[held unclear],
+      'reasons' => review::REASONS.values + review::PAUSED.values + %i[held in_flight unclear],
       'profiles' => %i[native dimensions output_dimensionality],
       'outcomes' => %i[approved unchanged refused unreviewed],
       'check.verdicts' => %i[approvable refused unavailable setup ordered occupied unchanged choosable separate],

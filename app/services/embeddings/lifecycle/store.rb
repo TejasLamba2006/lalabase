@@ -46,6 +46,7 @@ module Embeddings
         @generations = {}
         @authorized = {}
         @quota = {}
+        @served = {}
         @restored = {}
       end
 
@@ -78,8 +79,13 @@ module Embeddings
         raise Refused, :invalid_profile unless profile_fits?(target)
         return unless target.provider == AiCredential::PROVIDER_GOOGLE
 
+        served = @served.fetch([package_id, target.model]) { |key| @served[key] = served?(package_id, target.model) }
+        raise Refused, :invalid_model unless served
+      end
+
+      def served?(package_id, model)
         credential = package(package_id)&.embedding_credential
-        raise Refused, :invalid_model unless credential && !AiPackage.unavailable_vertex_region(credential:, model: target.model)
+        credential.present? && !AiPackage.unavailable_vertex_region(credential:, model:)
       end
 
       # Whether a request in this form can bring vectors of this length. OpenAI

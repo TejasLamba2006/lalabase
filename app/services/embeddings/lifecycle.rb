@@ -44,8 +44,10 @@ module Embeddings
         new(activation_id: order.from_activation_id, generation_id: order.target_generation_id, order_id: order.id, attempt: order.attempt)
       end
     end
+    # outlook: where it was asked for, the ways of writing as they are once a request
+    # that is under way was answered. Only to be shown: none of them opens before that.
     Decision = Data.define(:activation_id, :active, :proposal, :proposal_error, :recipient_change, :order,
-                           :approved, :reader, :writer, :build, :action, :gap)
+                           :approved, :reader, :writer, :build, :action, :gap, :outlook)
     # A request left this process and brought nothing to work with.
     UNANSWERED = %i[transport_error invalid_answer].freeze
     # The adapters a generation may be sent through. Another one joins by name.
@@ -97,8 +99,8 @@ module Embeddings
       snapshot(write: final ? :exclusive : :shared) { |store| Commands.new(store:, cuts:).execute(action, actor:, order:, **options) }
     end
 
-    def resolve
-      snapshot { |store| Resolution.new(store:).decision }
+    def resolve(outlook: false)
+      snapshot { |store| Resolution.new(store:).decision(outlook:) }
     end
 
     # What stands and what would answer. Looking changes nothing.
