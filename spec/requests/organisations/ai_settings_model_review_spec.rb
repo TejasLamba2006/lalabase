@@ -92,7 +92,7 @@ RSpec.describe 'Checking the search model in the AI settings', :aggregate_failur
       activate
       approve(kind: 'selection', package_id: other.id)
       expect(statements_about_generations { expect(pages.call).to eq(empty) }).to be_empty
-      expect(response.body).not_to match(/data-model-(?:change|check)|offer_token/)
+      expect(response.body).not_to match(/data-model-(?:change|check)|offer_token|turbo-cache-control/)
     end
 
     it 'takes no offer for a choice: the package is chosen and its rebuild starts as before' do
@@ -431,6 +431,14 @@ RSpec.describe 'Checking the search model in the AI settings', :aggregate_failur
       expect(traces).to eq(before)
       expect(wire.calls).to be_empty
       expect(enqueued_jobs).to be_empty
+    end
+
+    # The browser would show a kept copy first: old numbers and an old offer, for as long
+    # as the new count takes, and the focus is lost once the answer takes its place.
+    it 'lets the browser keep no copy of the page that checks a choice' do
+      kept = ->(shown) { shown.all('meta[name="turbo-cache-control"]', visible: :all).pluck('content') }
+      expect(kept.call(open_check(second))).to eq(['no-cache'])
+      expect(kept.call(open_settings)).to be_empty
     end
 
     it 'approves the shown offer once, and touches no package, tier, access, job or usage' do

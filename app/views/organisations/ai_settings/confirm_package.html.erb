@@ -37,6 +37,9 @@
   <%# With a review the page is about the search model of the one choice, measured for
       that choice: a body of its own in the same place, with the same way back. %>
   <% if @model_check %>
+    <%# Counted anew for every look, with an offer of its own: no copy from the cache
+        stands here while the answer is on its way, nor after the way back. %>
+    <% content_for :head, tag.meta(name: 'turbo-cache-control', content: 'no-cache') %>
     <h2 class="text-lg font-semibold text-heading">
       <i class="bi bi-arrow-left-right mr-2" aria-hidden="true"></i>
       <%= embedding_review_text('check.title') %>

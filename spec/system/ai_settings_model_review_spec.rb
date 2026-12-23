@@ -56,6 +56,17 @@ RSpec.describe 'Checking the search model in a browser', type: :system do
     expect(drawn).not_to eq('nonenone')
   end
 
+  # Counts how often Turbo shows a check from its cache while the answer is on its
+  # way. The window outlives the visits, and with it the count.
+  def count_previews
+    page.execute_script(<<~JS)
+      window.previewsShown = 0
+      addEventListener('turbo:render', () => {
+        if (document.querySelector('html[data-turbo-preview] [data-model-check]')) window.previewsShown += 1
+      })
+    JS
+  end
+
   def expect_no_overflow(width)
     expect(page.evaluate_script('document.documentElement.scrollWidth')).to be <= width
     boxes = page.evaluate_script(<<~JS)
@@ -89,19 +100,20 @@ RSpec.describe 'Checking the search model in a browser', type: :system do
         expect(page).to have_current_path(organisation_ai_settings_path(org, package_mode: 'packages'))
         expect(counts).to eq([1, 1])
 
+        # The second look is measured again. No copy of the first one stands there meanwhile.
+        count_previews
         find('[data-model-change="changed"]').click_link(text('check_link'))
         expect(page).to have_css('h2', text: text('check.title'))
+        expect(page.evaluate_script('window.previewsShown')).to eq(0)
         tab_to(find_button(text('check.confirm_button')))
         press(:enter)
         expect(page).to have_css('[data-model-change="approved"]').and have_text(text('outcomes.approved'))
         expect_no_overflow(width)
         expect(counts).to eq([2, 2])
 
-        # The page before still offers the button, from the cache or drawn again.
+        # The page before is drawn again as well: it says what was confirmed and offers no button.
         page.go_back
-        expect(page).to have_css('[data-model-check]')
-        click_button text('check.confirm_button') if page.has_button?(text('check.confirm_button'), wait: 1)
-        expect(page).to have_css('[data-model-check="ordered"], [data-model-change="approved"]')
+        expect(page).to have_css('[data-model-check="ordered"]').and have_no_button(text('check.confirm_button'))
         expect(counts).to eq([2, 2])
         expect(lifecycle.resolve.order).to have_attributes(state: 'approved', attempt: 0)
       end
