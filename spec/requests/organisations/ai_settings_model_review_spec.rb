@@ -149,7 +149,10 @@ RSpec.describe 'Checking the search model in the AI settings', :aggregate_failur
         it 'checks the very choice, with scope, estimate, quota, price and limit apart from each other' do
           activate
           note_text('a' * 8000)
-          authority.price_record = described_class::Authority::Price.new('micro_eur', 1_250_000, 2_000_500, SecureRandom.uuid)
+          authority.price_record = described_class::Authority::Price.new('micro_eur', 0, 0, SecureRandom.uuid)
+          nothing = language == :de ? '0,00 €' : '€0.00'
+          expect(open_check(second).all('[data-model-price="micro_eur"] dd').map(&:text)[1, 2]).to eq([nothing, nothing])
+          authority.price_record = authority.price_record.with(estimated_units: 1_250_000, limit_units: 2_000_500)
           shown = open_check(second)
 
           expect(shown.find('[data-model-side="today"]')).to have_text('first').and have_text('vectors.example.com')
@@ -286,6 +289,54 @@ RSpec.describe 'Checking the search model in the AI settings', :aggregate_failur
       allow_any_instance_of(Lalabase::Llm::QuotaLedger).to receive_messages(budget: 10, used: 1000, hard_limit: 11, hard_exhausted?: true, state: :exhausted)
       notice = open_settings.find('[data-model-change="current"]')
       expect(notice).to have_text("#{text('search_closed')} #{text('reasons.quota')}").and have_text(text('next_steps.quota')).and have_no_text(text('search_open'))
+    end
+
+    # What was saved while B was built went to B alone. Nothing brings it back by itself.
+    it 'says that contents can be missing after a cancelled build, and who can add them' do
+      activate
+      step(:abort, start(approve(kind: 'selection', package_id: second.id)), reason: 'operator')
+      %w[en de].each do |language|
+        admin.update!(language_preference: language)
+        I18n.with_locale(language) do
+          notice = open_settings.find('[data-model-change="current"]')
+          expect(notice).to have_text(text('gap')).and have_text(text('next_steps.gap')).and have_no_text(text('next_steps.current'))
+          shown = open_check(package)
+          expect(shown.find('[aria-labelledby="model_check_search"]')).to have_text(text('search_open')).and have_text(text('gap')).and have_text(text('next_steps.gap'))
+          expect(shown).to have_css('[data-model-check="unchanged"]')
+          expect(open_check(second).find('[aria-labelledby="model_check_search"]')).to have_text(text('gap')).and have_no_text(text('next_steps.gap'))
+        end
+      end
+      # Choosing B again is what closes the gap here, so its own check is the next step.
+      choose(second)
+      expect(open_settings.find('[data-model-change="changed"]')).to have_text(text('gap')).and have_text(text('next_steps.changed'))
+      expect(open_check(second).find('[aria-labelledby="model_check_search"]')).to have_text(text('indexing_closed')).and have_text(text('gap')).and have_no_text(text('next_steps.gap'))
+    end
+
+    it 'says where new contents go: nowhere while that way is closed, and to the new index alone while it is built' do
+      activate
+      authority.denied << :writer
+      expect(open_settings.find('[data-model-change="current"]')).to have_text(text('search_open')).and have_text(text('next_steps.operator'))
+      expect(open_check(package).find('[aria-labelledby="model_check_search"]'))
+        .to have_text("#{text('indexing_closed')} #{text('reasons.permission')}", normalize_ws: true).and have_no_text(text('check.search_during'))
+      authority.denied.clear
+
+      effects = -> { open_check(second).find('[aria-labelledby="model_check_search"]') }
+      expect(effects.call).to have_text(text('check.search_during')).and have_no_text(text('indexing_closed'))
+      order = start(approve(kind: 'selection', package_id: second.id))
+      expect(effects.call).to have_text(text('check.search_during')).and have_no_text(text('indexing_closed'))
+      step(:pause, order, reason: 'budget')
+      expect(effects.call).to have_text(text('indexing_closed')).and have_text(text('gap')).and have_no_text(text('check.search_during'))
+    end
+
+    it 'does not promise the search until the new index where the operator gave it up' do
+      activate
+      authority.operator_id = operator.id
+      order = approve(kind: 'operator', package_id: second.id, keep_source: false, actor: operator)
+      shown = open_check(second).find('[aria-labelledby="model_check_search"]')
+      expect(shown).to have_text(text('search_open')).and have_text(text('check.search_given_up')).and have_no_text(text('check.search_kept'))
+      start(order, actor: operator)
+      shown = open_check(second).find('[aria-labelledby="model_check_search"]')
+      expect(shown).to have_text("#{text('search_closed')} #{text('reasons.withdrawn')}", normalize_ws: true).and have_no_text(text('check.search_kept'))
     end
 
     it 'takes an assigned row that is no curated package for the own configuration' do

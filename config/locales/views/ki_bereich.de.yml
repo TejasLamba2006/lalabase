@@ -284,9 +284,9 @@ de:
               body: "Aktiv ist das Modell deiner Auswahl."
             changed:
               title: "Deine Auswahl weicht vom aktiven Suchmodell ab"
-              body: "Ohne deine Bestätigung wird kein neuer Suchindex aufgebaut."
+              body: "Ein neuer Suchindex wird nicht von selbst aufgebaut."
             approved:
-              title: "Neues Suchmodell bestätigt"
+              title: "Neuer Suchindex bestätigt"
               body: "Der Aufbau des neuen Suchindex hat noch nicht begonnen."
             building:
               title: "Neuer Suchindex im Aufbau"
@@ -303,15 +303,16 @@ de:
           next_steps:
             setup: "Die erste Einrichtung übernimmt der Betreiber."
             unavailable: "Prüfe den Zugang oder sieh dir ein anderes Paket an."
-            current: "Es ist nichts zu tun."
-            changed: "Prüfe die Änderung und bestätige sie, wenn du sie möchtest."
+            current: "Für das Suchmodell ist nichts zu tun."
+            changed: "Prüfe die Änderung. Dort siehst du auch, ob du sie bestätigen kannst."
             approved: "Der Betreiber startet den Aufbau."
             building: "Ist der Aufbau vollständig, prüft und aktiviert der Betreiber den neuen Index."
             ready: "Der Betreiber prüft den neuen Index noch einmal und aktiviert ihn."
             paused: "Der Betreiber klärt die Ursache und setzt den Aufbau fort oder bricht ihn ab."
             unclear: "Lade die Seite neu. Bleibt es dabei, wende dich an den Betreiber."
             ai_disabled: "Schalte die KI-Funktionen ein, wenn du die semantische Suche nutzen möchtest."
-            quota: "Du musst nichts tun. Im nächsten Monat steht wieder Kontingent bereit."
+            quota: "Im nächsten Monat steht wieder Kontingent bereit. Fehlen danach Inhalte in der semantischen Suche, wende dich an den Betreiber."
+            gap: "Wende dich an den Betreiber, damit fehlende Inhalte nachgeholt werden."
             held: "Der Betreiber klärt die Ursache und führt den Vorgang fort oder bricht ihn ab."
             operator: "Bleibt es dabei, wende dich an den Betreiber."
           reasons:
@@ -428,7 +429,8 @@ de:
                 other: "%{number} Credits"
             search_heading: "Folgen für die Suche"
             search_kept: "Bis der neue Suchindex aktiv ist, antwortet die Suche weiter mit dem bisherigen Modell."
-            search_during: "Während des Aufbaus werden neue Inhalte nur für den neuen Index aufbereitet. In der semantischen Suche können sie so lange fehlen, über die Volltextsuche sind sie auffindbar."
+            search_given_up: "Mit dem Start des Aufbaus endet die bisherige semantische Suche. Bis der neue Suchindex aktiv ist, bleibt dann nur die Volltextsuche."
+            search_during: "Vom Start des Aufbaus bis zur Aktivierung werden neue Inhalte nur für den neuen Index aufbereitet. In der semantischen Suche können sie so lange fehlen, über die Volltextsuche sind sie auffindbar."
             search_after: "Nach der Aktivierung gehen Suchanfragen und neue Inhalte an %{recipient}."
             ai_disabled: "Solange die KI-Funktionen ausgeschaltet sind, wird kein Text an einen Anbieter gesendet, kein Suchindex aufgebaut und nichts angerechnet. Eine Bestätigung ist erst möglich, wenn sie eingeschaltet sind. Diese Seite schaltet sie nicht ein."
             decision_heading: "Deine Entscheidung"

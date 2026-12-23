@@ -10,7 +10,7 @@ module Embeddings
     # It says how much there is to do. What may be spent is the price of the
     # offer, which only the authority can name.
     class Appraisal
-      Report = Data.define(:decision, :candidate, :moves, :refusal, :offer, :today, :estimate, :progress, :missing, :unresolved)
+      Report = Data.define(:decision, :candidate, :moves, :refusal, :offer, :today, :estimate, :progress, :missing, :unresolved, :source_kept)
       # The target the way the estimate reads one.
       Priced = Data.define(:provider, :model, :dims, :profile, :kind, :credential)
       Progress = Data.define(:held, :expected)
@@ -30,7 +30,8 @@ module Embeddings
         # one, and estimates no choice that stays with what is there.
         measure(package_id, estimated: moves) if @org.ai_enabled? && (moves || @decision.order)
         Report.new(decision: @decision, candidate: @candidate, moves:, refusal: @refusal, offer:, today:,
-                   estimate: @estimate&.report, progress: @progress, missing: @missing, unresolved: @unresolved)
+                   estimate: @estimate&.report, progress: @progress, missing: @missing, unresolved: @unresolved,
+                   source_kept: @store.pending&.approval&.fetch('keep_source'))
       end
 
       # Whether a choice names another target than the one that answers. One

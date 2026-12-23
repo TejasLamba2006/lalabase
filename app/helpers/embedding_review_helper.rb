@@ -49,11 +49,21 @@ module EmbeddingReviewHelper
   # Whether the search answers, said beside every state that has an active model.
   # The reason is left out where the state has named it already.
   def embedding_review_search(overview)
-    reason = overview.search.reason
-    return embedding_review_text('search_open') unless reason
+    return embedding_review_text('search_open') unless overview.search.reason
 
-    reason = nil if [:unclear, overview.reason].include?(reason)
-    [embedding_review_text('search_closed'), (embedding_review_text("reasons.#{reason}") if reason)].compact.join(' ')
+    embedding_review_closed(:search, overview.search, named: [overview.reason])
+  end
+
+  # Where new contents go, on the page of one choice: nil while the way is open.
+  # The gap has a sentence of its own there.
+  def embedding_review_indexing(check)
+    embedding_review_closed(:indexing, check.indexing, named: [check.search.reason, (:gap if check.gap)]) if check.indexing.reason
+  end
+
+  # named: the reasons that stand beside it already. One without words of its own is left out.
+  def embedding_review_closed(task, way, named:)
+    reason = way.reason unless [:unclear, *named].include?(way.reason)
+    [embedding_review_text("#{task}_closed"), (embedding_review_text("reasons.#{reason}") if reason)].compact.join(' ')
   end
 
   # The page that checks the choice in force. The own configuration is named by
@@ -104,7 +114,7 @@ module EmbeddingReviewHelper
   def embedding_review_amount(units, unit)
     return embedding_review_text("check.units.#{unit}_amount", number: number_with_delimiter(units), count: units) unless unit == 'micro_eur'
 
-    decimals = units.digits(10).take(MICRO_EUR_DECIMALS).take_while(&:zero?).size
-    number_to_currency(BigDecimal(units) / (10**MICRO_EUR_DECIMALS), unit: '€', precision: [2, MICRO_EUR_DECIMALS - decimals].max)
+    amount = BigDecimal(units) / (10**MICRO_EUR_DECIMALS)
+    number_to_currency(amount, unit: '€', precision: [2, amount.scale].max)
   end
 end

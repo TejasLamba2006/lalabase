@@ -13,7 +13,7 @@ RSpec.describe 'Texts of the search model review' do
   # The answers that stand in the code as words of their own, not in a constant.
   let(:words) do
     { 'states' => EmbeddingReviewHelper::EMBEDDING_REVIEW_TONES.keys,
-      'next_steps' => EmbeddingReviewHelper::EMBEDDING_REVIEW_TONES.keys + %i[ai_disabled quota operator held],
+      'next_steps' => EmbeddingReviewHelper::EMBEDDING_REVIEW_TONES.keys + %i[ai_disabled quota gap operator held],
       'reasons' => review::REASONS.values + review::PAUSED.values + %i[held unclear],
       'profiles' => %i[native dimensions output_dimensionality],
       'outcomes' => %i[approved unchanged refused unreviewed],

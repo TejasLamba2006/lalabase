@@ -128,10 +128,24 @@
       <%= embedding_review_text("reasons.#{check.search.reason}") %> <%= embedding_review_text('full_text') %>
     </p>
   <% else %>
-    <p class="mt-1 text-sm text-body"><%= embedding_review_text(changing ? 'check.search_kept' : 'search_open') %></p>
+    <p class="mt-1 text-sm text-body"><%= embedding_review_text(changing && check.source_kept != false ? 'check.search_kept' : 'search_open') %></p>
+    <% if check.source_kept == false %>
+      <p class="mt-1 text-sm text-body"><%= embedding_review_text('check.search_given_up') %></p>
+    <% end %>
+  <% end %>
+  <%# Another index brings the missing contents along, the active one never does by itself. %>
+  <% if check.gap %>
+    <p class="mt-1 text-sm text-body">
+      <%= embedding_review_text('gap') %>
+      <% if check.verdict == :unchanged && check.next_step == :gap %><%= embedding_review_text('next_steps.gap') %><% end %>
+    </p>
   <% end %>
   <% if @organisation.ai_enabled? %>
-    <% if changing %>
+    <% if (closed = embedding_review_indexing(check)) %>
+      <p class="mt-1 text-sm text-body"><%= closed %></p>
+    <% end %>
+    <%# Once an order was started it is the one that says where new contents go. %>
+    <% if changing && (closed.nil? || %i[changed approved].include?(check.state)) %>
       <p class="mt-1 text-sm text-body"><%= embedding_review_text('check.search_during') %></p>
     <% end %>
     <% if check.verdict == :approvable && recipient %>

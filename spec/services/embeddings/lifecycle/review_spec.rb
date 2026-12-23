@@ -109,6 +109,30 @@ RSpec.describe Embeddings::Lifecycle::Review, :aggregate_failures, :chat_wire, :
       expect(overview).to have_attributes(state: :unavailable, reason: :access, search: closed(:access), proposed: nil, active: have_attributes(model: 'first'))
     end
 
+    # Whether there is anything to do follows from every way of the search, not from the choice alone.
+    it 'names the next step by what is open, closed or missing' do
+      activate
+      expect(overview).to have_attributes(state: :current, next_step: :current)
+      authority.denied << :writer
+      expect(overview).to have_attributes(state: :current, search: open_through(package), indexing: closed(:permission), next_step: :operator)
+      authority.denied.replace(%i[reader writer])
+      expect(overview).to have_attributes(state: :current, next_step: :operator)
+      authority.denied.clear
+
+      order = approve(kind: 'selection', package_id: second.id)
+      expect(overview).to have_attributes(state: :approved, gap: false, next_step: :approved)
+      order = start(order)
+      expect(overview).to have_attributes(state: :building, next_step: :building)
+      order = step(:pause, order, reason: 'operator')
+      expect(overview).to have_attributes(state: :paused, gap: true, next_step: :paused)
+      step(:abort, order, reason: 'operator')
+      expect(overview).to have_attributes(state: :current, gap: true, search: open_through(package), indexing: open_through(package), next_step: :gap)
+      choose(second)
+      expect(overview).to have_attributes(state: :changed, gap: true, indexing: closed(:gap), next_step: :changed)
+      org.update_columns(ai_enabled: false)
+      expect(overview).to have_attributes(state: :changed, gap: true, next_step: :ai_disabled)
+    end
+
     it 'tells that an approved build is not cleared any more' do
       activate
       approve(kind: 'selection', package_id: second.id)

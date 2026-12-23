@@ -4,9 +4,10 @@
     to the controller, see AiSettingsController#embedding_review.
 
     What is active, what was approved and what the choice names are three different
-    things, and each is named by itself. So is whether the search answers at all: an approval stays what it is when another
-    package is chosen after it. Nothing is counted here. The numbers stand on the
-    page behind the link, which is about one choice. %>
+    things, and each is named by itself: an approval stays what it is when another
+    package is chosen after it. Whether the search answers is a fourth one, and the
+    next step follows from all of them. Nothing is counted here. The numbers stand
+    on the page behind the link, which is about one choice. %>
 <% icon, edge = EmbeddingReviewHelper::EMBEDDING_REVIEW_TONES.fetch(overview.state) %>
 <% link = EmbeddingReviewHelper::EMBEDDING_REVIEW_DETAILS[overview.state] %>
 <section class="mt-4 rounded-lg border bg-surface p-4 <%= edge %>" data-model-change="<%= overview.state %>" aria-labelledby="ai_model_change_title">

@@ -264,9 +264,9 @@ en:
               body: "The active model is the one of your choice."
             changed:
               title: "Your choice differs from the active search model"
-              body: "No new search index is built without your confirmation."
+              body: "No new search index is built automatically."
             approved:
-              title: "New search model confirmed"
+              title: "New search index confirmed"
               body: "Building the new search index has not started yet."
             building:
               title: "New search index is being built"
@@ -283,15 +283,16 @@ en:
           next_steps:
             setup: "The operator takes care of the first setup."
             unavailable: "Check the access or look at another package."
-            current: "There is nothing to do."
-            changed: "Check the change and confirm it if you want it."
+            current: "There is nothing to do about the search model."
+            changed: "Check the change. That page also says whether you can confirm it."
             approved: "The operator starts the build."
             building: "Once the build is complete, the operator checks and activates the new index."
             ready: "The operator checks the new index once more and activates it."
             paused: "The operator resolves the cause and continues or cancels the build."
             unclear: "Reload the page. If this does not change, contact the operator."
             ai_disabled: "Switch the AI features on if you want to use semantic search."
-            quota: "There is nothing to do. The quota is available again next month."
+            quota: "The quota is available again next month. If content is missing from semantic search after that, contact the operator."
+            gap: "Contact the operator so that missing content is added."
             held: "The operator resolves the cause and continues or cancels this change."
             operator: "If this does not change, contact the operator."
           reasons:
@@ -408,7 +409,8 @@ en:
                 other: "%{number} credits"
             search_heading: "What this means for search"
             search_kept: "Until the new search index is active, search keeps answering with the previous model."
-            search_during: "During the build, new content is prepared for the new index only. It can be missing from semantic search for that long, full-text search finds it."
+            search_given_up: "The current semantic search ends when the build starts. Until the new search index is active, only full-text search is left then."
+            search_during: "From the start of the build until the activation, new content is prepared for the new index only. It can be missing from semantic search for that long, full-text search finds it."
             search_after: "After activation, search queries and new content go to %{recipient}."
             ai_disabled: "While the AI features are switched off, no text is sent to a provider, no search index is built and nothing is charged. You can confirm a change once they are switched on. This page does not switch them on."
             decision_heading: "Your decision"

@@ -19,8 +19,9 @@ module Embeddings
       # today: the access the current search was approved for, and whether that
       # one is still the recipient it was then.
       Today = Data.define(:package_id, :known)
-      Check = Data.define(:overview, :verdict, :reason, :candidate, :changes, :today, :estimate, :progress, :missing, :price, :token) do
-        delegate :state, :active, :approved, :search, :gap, :next_step, to: :overview
+      # source_kept: whether an open order lets the active model answer during its build.
+      Check = Data.define(:overview, :verdict, :reason, :candidate, :changes, :today, :estimate, :progress, :missing, :source_kept, :price, :token) do
+        delegate :state, :active, :approved, :search, :indexing, :gap, :next_step, to: :overview
       end
       Estimate = Data.define(:records, :credits, :basis, :quota, :remaining, :short, :incomplete)
       Outcome = Data.define(:state, :reason)
@@ -61,10 +62,10 @@ module Embeddings
         Check.new(overview: summary(report.decision), verdict: verdict(organisation, package, report),
                   reason: report.refusal && word(report.refusal), candidate: stamp(report.candidate), changes: changes(report.decision.active, report.candidate),
                   today: report.today && Today.new(**report.today), estimate: estimate(report), progress: report.progress,
-                  missing: report.missing, price: report.offer&.price, token: report.offer && seal(report.offer, user))
+                  missing: report.missing, source_kept: report.source_kept, price: report.offer&.price, token: report.offer && seal(report.offer, user))
       rescue Refused => e
         Check.new(overview: unread(e), verdict: :refused, reason: word(e.reason), changes: [],
-                  **%i[candidate today estimate progress missing price token].index_with(nil))
+                  **%i[candidate today estimate progress missing source_kept price token].index_with(nil))
       end
 
       # nil hands the choice on to the ordinary way. Only two choices take it:
@@ -116,22 +117,25 @@ module Embeddings
       def summary(decision)
         state = state(decision)
         search = way(decision.reader)
+        indexing = way(decision.writer)
         reason = held_up(state, decision)
         third = decision.proposal unless [decision.active, decision.approved].include?(decision.proposal)
         Overview.new(state:, reason:, active: stamp(decision.active), proposed: stamp(decision.proposal),
                      approved: stamp(decision.approved), changes: decision.order ? [] : changes(decision.active, decision.proposal),
-                     search:, indexing: way(decision.writer), gap: decision.gap, later: decision.order.present? && third.present?,
-                     next_step: next_step(state, reason, search))
+                     search:, indexing:, gap: decision.gap, later: decision.order.present? && third.present?,
+                     next_step: next_step(state, reason, closed: search.reason || indexing.reason, gap: decision.gap))
       end
 
       # Where the search stands and whether it answers are two things: a model
-      # that is the chosen one can still be closed, and an order can be held up.
-      def next_step(state, reason, search)
-        return :ai_disabled if search.reason == :ai_disabled
+      # that is the chosen one can still be closed to the search or to new
+      # contents, or lack some since a cancelled build, and an order can be held up.
+      def next_step(state, reason, closed:, gap:)
+        return :ai_disabled if closed == :ai_disabled
         return :held if reason && %i[approved building ready].include?(state)
-        return state unless state == :current && search.reason
+        return state unless state == :current && (closed || gap)
+        return :gap if gap
 
-        search.reason == :quota ? :quota : :operator
+        closed == :quota ? :quota : :operator
       end
 
       def way(route)
