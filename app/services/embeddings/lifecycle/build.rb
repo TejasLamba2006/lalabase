@@ -29,7 +29,7 @@ module Embeddings
         Claims.alone(name: ['build', @organisation_id]) do |worker|
           @worker = worker
           open_route
-          missing.each { |type, ids| ids.each_slice(OrganisationReindexer::BATCH_SIZE) { |slice| fill(type, slice) } }
+          missing.each { |type, ids| ids.each_slice(Shipment.room(@route.target)) { |slice| fill(type, slice) } }
         end
         @order
       end
@@ -74,15 +74,18 @@ module Embeddings
 
       # False when an input changed before anything was sent. That much is
       # known, so the reservation is given back and the inputs are read again.
+      # Without a token nothing was sent either, but reading again brings none.
       def delivered?(shipment, claims)
         reserved = @lifecycle.reserved_route(@order)
         shipment.deliver(reserved) { claims.held! }
         @order = Shipment.persist { @lifecycle.commit(reserved) { |store| conclude(store, shipment, reserved) } }
         true
       rescue Refused => e
-        raise if e.reason != :drifted || shipment.sent?
+        raise if shipment.sent? || Shipment::UNSENT.exclude?(e.reason)
 
         command(:settle, batch_id: @order.inflight_batch.fetch('id'))
+        raise Deferred.new(e.reason), cause: nil if e.reason == :not_sent
+
         false
       end
 

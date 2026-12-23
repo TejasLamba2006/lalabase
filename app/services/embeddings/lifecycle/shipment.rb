@@ -14,6 +14,16 @@ module Embeddings
       # Looked at again with the next run of their repository.
       PENDING = :revision_unverified
 
+      # Nothing left this process, and trying again later may help: an input that
+      # changed on the way, or a token that could not be had.
+      UNSENT = %i[drifted not_sent].freeze
+
+      # How many inputs go into one request to this target. A shipment is one
+      # request, so its mark, its reservation and its settlement speak for all it carries.
+      def self.room(target)
+        [OrganisationReindexer::BATCH_SIZE, Lalabase::Llm::Factory.texts_per_embedding_request(target.provider)].compact.min
+      end
+
       # The inputs that have the vector of their current text.
       attr_reader :done
 
@@ -30,6 +40,9 @@ module Embeddings
         @cuts = cuts
         @sent = false
       end
+
+      # The inputs that still need a vector, once they were packed.
+      def open = @inputs.map(&:id)
 
       # Whether anything may have left this process.
       def sent? = @sent

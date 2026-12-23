@@ -37,6 +37,8 @@ module Embeddings
                            :approved, :reader, :writer, :build, :action, :gap)
     # A request left this process and brought nothing to work with.
     UNANSWERED = %i[transport_error invalid_answer].freeze
+    # The adapters a generation may be sent through. Another one joins by name.
+    ADAPTERS = [AiCredential::PROVIDER_OPENAI, AiCredential::PROVIDER_OPENAI_COMPATIBLE, AiCredential::PROVIDER_GOOGLE].freeze
     ROLES = %i[reader writer build].freeze
     TRANSFERS = %i[writer build].freeze
     Order = Data.define(:organisation_id, :id, :from_activation_id, :target_generation_id, :state, :attempt,
@@ -48,7 +50,14 @@ module Embeddings
 
       @organisation_id = organisation_id
       @authority = authority
+      @service_accounts = {}
     end
+
+    # The Google tokens this object was given, for the factory alone. Whether
+    # they may be used is asked in front of each request all the same.
+    attr_reader :service_accounts
+
+    def inspect = "#<#{self.class.name}>"
 
     def self.uuid?(value)
       value.is_a?(String) && Preflight::Recipient::UUID.match?(value)
@@ -150,7 +159,7 @@ module Embeddings
     def with_transport_access(route)
       snapshot do |store|
         live = confirm!(store, route)
-        raise Refused, :unsupported_adapter unless live.target.provider == AiCredential::PROVIDER_OPENAI_COMPATIBLE
+        raise Refused, :unsupported_adapter unless ADAPTERS.include?(live.target.provider)
 
         package = store.package(live.package_id)
         credential = package&.embedding_credential

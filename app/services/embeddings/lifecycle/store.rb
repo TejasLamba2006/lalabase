@@ -75,14 +75,24 @@ module Embeddings
       end
 
       def check_model!(package_id, target)
-        if target.profile == 'v1:dimensions'
-          unsupported = Lalabase::Llm::OpenAiProvider::EMBEDDING_DIMS_UNSUPPORTED_MODEL_MARKERS
-          raise Refused, :invalid_profile if unsupported.any? { |marker| target.model.include?(marker) }
-        end
+        raise Refused, :invalid_profile unless profile_fits?(target)
         return unless target.provider == AiCredential::PROVIDER_GOOGLE
 
         credential = package(package_id)&.embedding_credential
         raise Refused, :invalid_model unless credential && !AiPackage.unavailable_vertex_region(credential:, model: target.model)
+      end
+
+      # Whether a request in this form can bring vectors of this length. OpenAI
+      # answers without the field in one length only. What length a compatible
+      # endpoint answers in is its own business, and is seen at the answer.
+      def profile_fits?(target)
+        return target.profile == 'v1:output_dimensionality' if target.provider == AiCredential::PROVIDER_GOOGLE
+
+        case target.profile
+        when 'v1:native' then target.provider != AiCredential::PROVIDER_OPENAI || target.dims == Lalabase::Llm::Provider::DEFAULT_EMBEDDING_DIMS
+        when 'v1:dimensions'
+          Lalabase::Llm::OpenAiProvider::EMBEDDING_DIMS_UNSUPPORTED_MODEL_MARKERS.none? { |marker| target.model.include?(marker) }
+        end
       end
 
       # A cancelled order is no longer the pending one, and may still owe the

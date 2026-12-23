@@ -9,7 +9,7 @@ module Embeddings
     # target. A build itself goes the way of Build.
     class Writer
       # Nothing was sent, and the reason passes by itself.
-      PASSING = %i[drifted conflict unsettled].freeze
+      PASSING = [*Shipment::UNSENT, :conflict, :unsettled].freeze
 
       def self.call(**) = new(**).call
 
@@ -38,16 +38,26 @@ module Embeddings
 
       def write(ids)
         shipment = Shipment.new(lifecycle: @lifecycle, type: @type, ids:, hashes: @hashes)
-        route = open_route
-        Claims.hold(names: ids.map { |id| [route.generation_id, @type, id] }) do |claims|
-          send_once(shipment, route, claims)
-        end
+        parts = send_or_part(shipment, ids)
         @pending ||= shipment.pending?
-        shipment.done
+        shipment.done + parts.flat_map { |part| write(part) }
+      end
+
+      # Where one request takes fewer texts than these, nothing is sent yet: one
+      # look finds out for all of them which still need a vector, and they go out
+      # in parts, each a shipment of its own.
+      # @return [Array<Array<String>>] the parts that are left to send
+      def send_or_part(shipment, ids)
+        route = open_route
+        room = Shipment.room(route.target)
+        return shipment.pack(route) ? shipment.open.each_slice(room).to_a : [] if ids.size > room
+
+        Claims.hold(names: ids.map { |id| [route.generation_id, @type, id] }) { |claims| send_once(shipment, route, claims) }
+        []
       rescue Deferred
         raise
       rescue Refused => e
-        raise if shipment.nil? || shipment.sent? || PASSING.exclude?(e.reason)
+        raise if shipment.sent? || PASSING.exclude?(e.reason)
 
         raise Deferred.new(e.reason), cause: nil
       end
