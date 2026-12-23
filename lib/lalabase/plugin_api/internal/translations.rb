@@ -57,10 +57,11 @@ module Lalabase
           inside.start_with?('../') ? ::File.basename(path) : inside
         end
 
+        # Follows the key as I18n does: a part such as `1` is a number where the file has one.
         def check_text(field, key, texts)
-          path = key.to_s.split('.').map(&:to_sym)
+          path = I18n.normalize_keys(nil, key, nil, '.')
           missing = LANGUAGES.reject do |language, _|
-            text = path.reduce(texts[language]) { |node, part| node[part] if node.is_a?(::Hash) }
+            text = path.reduce(texts[language]) { |node, part| node.fetch(part) { node[part.to_s.to_sym] } if node.is_a?(::Hash) }
             text.is_a?(::String) && text.present?
           end
           reject :translation_missing, "#{field}: #{key} has no text in #{missing.values.join(' and ')}" if missing.any?

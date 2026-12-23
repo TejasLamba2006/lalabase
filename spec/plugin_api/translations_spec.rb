@@ -72,6 +72,18 @@ RSpec.describe Lalabase::PluginApi, 'translations', :ci_guard do
       expect_rejected(register(sample_plugin_root, surfaces: { personal_overview: { partial: 'x', label: :'views.common.name' } }), :translation_key_outside_root, 'surfaces.personal_overview.label')
     end
 
+    it 'finds a text where I18n finds it, also below a key that YAML reads as a number' do
+      { 1 => { '1' => true, '01' => false }, '1' => { '1' => true }, true => { 'true' => true, 'yes' => false }, 'last' => { 'last' => true, 'Last' => false } }.each do |written, keys|
+        both = %i[de en].index_with { |language| yaml(language, **texts, steps: { written => 'Step' }) }
+        root = plugin_directory('config/locales/de.yml': both[:de], 'config/locales/en.yml': both[:en])
+        backend = I18n::Backend::Simple.new.tap { |simple| simple.load_translations(root.join('config/locales/en.yml').to_s) }
+        keys.each do |key, found|
+          separately { expect(register(root, name: :"sample_plugin.steps.#{key}").accepted?).to be(found), "#{written.inspect} by #{key}" }
+          expect(backend.exists?(:en, "sample_plugin.steps.#{key}")).to be(found)
+        end
+      end
+    end
+
     it 'finds no text where a key goes on below one' do
       expect_rejected(register(sample_plugin_root, name: :'sample_plugin.name.first'), :translation_missing, 'sample_plugin.name.first')
     end
