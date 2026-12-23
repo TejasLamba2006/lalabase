@@ -17,9 +17,23 @@ module Lalabase
         # mark as such).
         UNSEEN = /(?:[^[:print:]]|\p{Cf}|\p{Default_Ignorable_Code_Point}|[\u2800\u{1D159}\u{16FE4}])+/
         LONGEST_VALUE = 120
+        LONGEST_SENTENCE = 500
+        MOST_NAMES = 5
 
         def self.line(text)
           seen(text).gsub(ABSOLUTE_PATH) { |path| ".../#{::File.basename(path)}" }
+        end
+
+        # A reason or a warning: one line, cut where a plugin made it very long.
+        def self.sentence(text)
+          text = line(text)
+          text.length > LONGEST_SENTENCE ? "#{text.first(LONGEST_SENTENCE)}..." : text
+        end
+
+        # The first names of a list, and how many more there are.
+        def self.few(names)
+          shown = names.first(MOST_NAMES).join(', ')
+          names.size > MOST_NAMES ? "#{shown} and #{names.size - MOST_NAMES} more" : shown
         end
 
         # A value as it stands in the code of the plugin, cut where it is very long.

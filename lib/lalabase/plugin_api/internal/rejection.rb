@@ -10,7 +10,7 @@ module Lalabase
 
         def initialize(code, reason)
           @code = code
-          super(Wording.line(reason))
+          super(Wording.sentence(reason))
         end
       end
     end

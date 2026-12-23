@@ -149,6 +149,13 @@ RSpec.describe Lalabase::PluginApi, 'translations', :ci_guard do
       end
     end
 
+    it 'name the first top keys that are too much and count the rest' do
+      keys = (1..3_000).to_h { |number| ["key#{number}", {}] }
+      root = plugin_directory('config/locales/more.yml': { 'de' => { 'sample_plugin' => {}, **keys } }.to_yaml)
+      expect_rejected(register(root), :translation_outside_root, 'must be sample_plugin, there is :key1, :key2, :key3, :key4, :key5 and 2995 more')
+      expect(registry.entry('sample-plugin').registration.rejection_reason).to end_with('2995 more')
+    end
+
     it 'name the top key that is too much' do
       root = plugin_directory('config/locales/more.yml': { 'de' => { 'sample_plugin' => {}, 'helpers' => {} } }.to_yaml)
       expect_rejected(register(root), :translation_outside_root, 'helpers', 'below de')

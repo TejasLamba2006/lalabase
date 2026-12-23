@@ -361,6 +361,32 @@ RSpec.describe Lalabase::PluginApi, '.register', :ci_guard do
       expect(log.string.lines).to match(messages.map { include('"sample-plugin" rejected', 'IOError', 'closed') })
     end
 
+    it 'names the first of many and counts the rest' do
+      bundle_with(sample_gem)
+      hints = ->(count) { (1..count).index_by { |number| :"hint#{number}" } }
+      { 5 => 'hint1, hint2, hint3, hint4, hint5', 6 => 'hint1, hint2, hint3, hint4, hint5 and 1 more', 3_000 => 'hint1, hint2, hint3, hint4, hint5 and 2995 more' }.each do |count, names|
+        separately do
+          expect(register(**plugin_manifest(experimental: hints.call(count)))).to be_accepted
+          expect(registry.entry('sample-plugin').warnings.map(&:text)).to eq(["experimental: ignores the unknown #{names}"])
+        end
+      end
+    end
+
+    it 'is of a length that an operator reads, whatever the plugin hands over' do
+      bundle_with(sample_gem)
+      long = 'x' * 50_000
+      separately { expect(register("a#{long}", **plugin_manifest("a#{long}")).rejection_reason).to eq("no gem in the bundle is named a#{'x' * 469}...") }
+      separately { expect(register(**plugin_manifest(name: :"sample_plugin.#{long}")).rejection_reason).to eq("name: sample_plugin.#{'x' * 480}...") }
+      separately do
+        expect(register(**plugin_manifest(experimental: { long => 1 }))).to be_accepted
+        expect(registry.entry('sample-plugin').warnings.map(&:text)).to eq(["experimental: ignores the unknown #{'x' * 466}..."])
+      end
+      allow(Gem::Requirement).to receive(:new).and_raise(IOError, "closed #{long}")
+      register(**plugin_manifest)
+      expect(log.string.lines.map(&:length)).to all(be < 800)
+      expect(log.string.lines.last).to end_with("xxx...)\n")
+    end
+
     it 'covers a mistake that is no StandardError' do
       [NotImplementedError, LoadError, SystemStackError].each do |mistake|
         allow(Gem::Requirement).to receive(:new).and_raise(mistake)

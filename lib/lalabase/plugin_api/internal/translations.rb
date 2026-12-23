@@ -33,7 +33,7 @@ module Lalabase
           @locale_files.read(path).each do |language, texts|
             next if texts.keys == [top_key]
 
-            found = texts.keys.excluding(top_key).map { |key| Wording.show(key) }.join(', ').presence || 'none'
+            found = Wording.few(texts.keys.excluding(top_key).map { |key| Wording.show(key) }).presence || 'none'
             reject :translation_outside_root, "translations: the only key below #{language} in #{name} must be #{top_key}, there is #{found}"
           end
         rescue LocaleFiles::Unreadable => e

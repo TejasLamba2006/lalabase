@@ -85,7 +85,7 @@ module Lalabase
 
         def hint_warning
           hints = manifest.unknown_hints
-          Warning.new(code: :unknown_experimental_keys, text: "experimental: ignores the unknown #{hints.join(', ')}") if hints.any?
+          Warning.new(code: :unknown_experimental_keys, text: "experimental: ignores the unknown #{Wording.few(hints)}") if hints.any?
         end
       end
     end
