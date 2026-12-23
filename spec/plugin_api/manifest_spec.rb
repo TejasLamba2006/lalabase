@@ -270,5 +270,18 @@ RSpec.describe Lalabase::PluginApi, 'manifest', :ci_guard do
       separately { expect_rejected(register(gem: plugin_gem(metadata:)), :gemspec_data_use_differs, 'data_use: the manifest says :display_only, lalabase_plugin_data_use in the gemspec says "stores_data"') }
       expect_rejected(register(gem: plugin_gem(metadata: metadata.except('lalabase_plugin_data_use'))), :gemspec_data_use_differs, 'lalabase_plugin_data_use in the gemspec says nothing')
     end
+
+    # RubyGems checks the metadata when it builds a gem. A gem from a path can hold anything.
+    it 'has to announce both as text' do
+      { ['lalabase_plugin_data_use', :display_only] => [:gemspec_data_use_differs, 'data_use: lalabase_plugin_data_use in the gemspec must be a String, not :display_only'],
+        ['lalabase_plugin_api', :'~> 1.0'] => [:gemspec_api_differs, 'api: lalabase_plugin_api in the gemspec must be a String, not :"~> 1.0"'],
+        ['lalabase_plugin_api', 1.0] => [:gemspec_api_differs, 'api: lalabase_plugin_api in the gemspec must be a String, not 1.0'] }.each do |(name, value), (code, reason)|
+        separately do
+          registration = register(gem: plugin_gem(metadata: plugin_gem[:metadata].merge(name => value)))
+          expect(registration.rejection_reason).to eq(reason)
+          expect(registry.entry('sample-plugin').code).to eq(code)
+        end
+      end
+    end
   end
 end

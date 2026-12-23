@@ -57,9 +57,10 @@ module Lalabase
         def compare_with_gemspec(key, code)
           name = Manifest::GEMSPEC_METADATA.fetch(key)
           announced = @package.announced(name)
-          return if announced.is_a?(::String) && yield(announced, @data[key])
+          raise Rejection.new(code, "#{key}: #{name} in the gemspec must be a String, not #{Wording.show(announced)}") unless announced.nil? || announced.is_a?(::String)
+          return if announced && yield(announced, @data[key])
 
-          raise Rejection.new(code, "#{key}: the manifest says #{Wording.show(@data[key])}, #{name} in the gemspec says #{announced.nil? ? 'nothing' : Wording.show(announced)}")
+          raise Rejection.new(code, "#{key}: the manifest says #{Wording.show(@data[key])}, #{name} in the gemspec says #{announced ? Wording.show(announced) : 'nothing'}")
         end
 
         # As RubyGems reads them: '~>1.0' is '~> 1.0'.
