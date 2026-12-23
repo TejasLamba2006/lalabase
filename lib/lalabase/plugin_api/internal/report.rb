@@ -26,7 +26,7 @@ module Lalabase
             return entry.warnings.map(&:text) if entry.accepted?
 
             # Without a subscriber the log is the only place that ever names the mistake.
-            cause = " (#{error.message})" unless error.is_a?(Rejection)
+            cause = " (#{Wording.line(error.message.to_s)})" unless error.is_a?(Rejection)
             ["rejected: #{entry.registration.rejection_reason}#{cause}"]
           end
 

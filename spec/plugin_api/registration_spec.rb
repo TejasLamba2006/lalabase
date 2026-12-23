@@ -322,10 +322,13 @@ RSpec.describe Lalabase::PluginApi, '.register', :ci_guard do
       end
     end
 
-    it 'names a mistake also where its message is no valid text' do
-      allow(Gem::Requirement).to receive(:new).and_raise(IOError, "closed \xFF stream")
-      register(**plugin_manifest)
-      expect(log.string.lines).to contain_exactly(include('"sample-plugin" rejected', 'IOError', 'closed'))
+    it 'names a mistake also where its message is no valid text, or text in another encoding' do
+      messages = ["closed \xFF stream", "closed \xFF stream".b, 'closed stream'.encode('UTF-16LE'), 'closed stream'.dup.force_encoding('UTF-7')]
+      messages.each do |message|
+        allow(Gem::Requirement).to receive(:new).and_raise(IOError, message)
+        separately { register(**plugin_manifest) }
+      end
+      expect(log.string.lines).to match(messages.map { include('"sample-plugin" rejected', 'IOError', 'closed') })
     end
 
     it 'covers a mistake that is no StandardError' do
