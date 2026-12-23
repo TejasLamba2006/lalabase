@@ -47,6 +47,9 @@ module Embeddings
       # The inputs that still need a vector, once they were packed.
       def open = @inputs.map(&:id)
 
+      # The build can resume after this input once the request is settled.
+      def last_input = @inputs.last
+
       # Whether anything may have left this process.
       def sent? = @sent
 
@@ -64,7 +67,9 @@ module Embeddings
           # A discarded answer must neither be sent again by this retry nor
           # count as done. A different job may still have filled the gap.
           open.reject! { |input| sent_ids.include?(input.id) } if sent_ids
-          @inputs = open.sort_by(&:id)
+          # A build keeps the census order through every split so an automatic
+          # retry can resume at the next input. Ordinary writes use id order.
+          @inputs = route.role == :build ? open : open.sort_by(&:id)
           batches = RequestBatch.split(@inputs, provider: route.target.provider, &:bytes)
           if partition || batches.many?
             @parts = batches.map { |batch| batch.map(&:id) }

@@ -119,6 +119,17 @@ RSpec.describe Embeddings::Lifecycle::Message, :aggregate_failures do
     expect_dropped(build(options: { 'trigger' => 'manual' }))
   end
 
+  it 'accepts a position in the build only with the ids for that kind of input' do
+    id = SecureRandom.uuid
+    expect_read_back(build(options: { 'after' => ['CodeSymbol', id] }))
+    expect_read_back(build(options: { 'after' => ['Fragment', 'Note', SecureRandom.uuid, id] }))
+    expect_dropped(build(options: { 'after' => ['Fragment', id] }))
+    expect_dropped(build(options: { 'after' => ['Fragment', 'CodeSymbol', id, id] }))
+    expect_dropped(build(options: { 'after' => ['Note', id] }))
+    expect_dropped(build(options: { 'after' => ['CodeSymbol', 'a text'] }))
+    expect_dropped(build(options: { 'after' => ['CodeSymbol', id, nil] }))
+  end
+
   it 'is of this version, written as a number' do
     payload = JSON.parse(content.payload.to_json)
     expect { described_class.parse(payload.merge('v' => '1')) }.to raise_error(Embeddings::Lifecycle::Refused)

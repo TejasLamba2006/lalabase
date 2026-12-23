@@ -421,6 +421,44 @@ RSpec.describe Embeddings::Lifecycle, 'data through the native adapters', :aggre
       expect(sent.to_a.flatten).to eq(built.map(&:plain_text_content))
     end
 
+    { during_request: 'during the request', after_commit: 'after commit' }.each do |move, timing|
+      it "resumes the automatic build retry after a move #{timing} left the first text without a vector" do
+        notes = %w[one two].map { |text| note_text(text) }.sort_by(&:fragmentable_id)
+        next_project = create(:project, organisation: org)
+        order = start(approve(kind: 'selection', package_id: publish('vectors-second').id))
+        relocate = -> { Note.where(id: notes.first.fragmentable_id).update_all(project_id: next_project.id) }
+        minting = lambda do
+          relocate.call if move == :after_commit && mints == 2
+          raise Net::ReadTimeout if [2, 3].include?(mints)
+
+          { access_token: wire.key('short'), token_type: 'Bearer', expires_in: 1 }
+        end
+        sent = native_endpoint(minting:) do
+          relocate.call if move == :during_request && transfers.one?
+          0
+        end
+
+        GenerationWork.build(order)
+        original = take(GenerationWork).sole
+        work(original)
+        expect(sent.to_a.flatten).to eq([notes.first.plain_text_content])
+        expect(filed(order.target_generation_id)).to be_empty
+
+        # Run the automatic retries on their own, without the work of the move.
+        2.times do
+          retrying = take(GenerationWork).find { |entry| entry['job_id'] == original['job_id'] }
+          work(retrying)
+        end
+        expect(sent.to_a.flatten).to eq(notes.map(&:plain_text_content))
+        expect(filed(order.target_generation_id)).to eq([hash_of(notes.last.plain_text_content)])
+
+        GenerationWork.build(order)
+        work(take(GenerationWork).sole)
+        expect(sent.to_a.last).to eq(sent.to_a.first)
+        expect(filed(order.target_generation_id)).to match_array(%w[one two].map { |text| hash_of(text) })
+      end
+    end
+
     it 'gives a build back at the text it had no token for, and goes on there' do
       parts
       order = start(approve(kind: 'selection', package_id: publish('vectors-second').id))

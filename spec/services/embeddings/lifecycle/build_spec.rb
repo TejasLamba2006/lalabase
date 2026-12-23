@@ -149,6 +149,22 @@ RSpec.describe Embeddings::Lifecycle::Build, :aggregate_failures, :chat_wire, :c
       expect(stored(target, type: 'ProjectCapability').transform_values(&:first)).to eq(kept => hash_of('kept'), changed => hash_of('after'))
     end
 
+    it 'resumes across source types even if the last settled input was deleted' do
+      scan_batches_apart
+      indexed_symbol('earlier')
+      ids = capabilities(%w[first middle last]).sort
+      ProjectCapability.where(id: ids.second).delete_all
+      later = ProjectCapability.find(ids.last).description
+      ticket_text('fragment')
+      sent = endpoint
+      place = Embeddings::Lifecycle::Place.for(order)
+      next_operation
+      Embeddings::Lifecycle::Build.call(organisation_id: org.id, authority:, place:, after: ['ProjectCapability', ids.second])
+
+      expect(sent).to eq([[later], ['fragment']])
+      expect(stored(target, type: 'ProjectCapability').keys).to eq([ids.last])
+    end
+
     it 'lets a single change of the ordinary way in between two requests, and does not repeat it' do
       part = ticket_text('text')
       sent = endpoint

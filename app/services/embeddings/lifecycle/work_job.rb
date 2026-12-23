@@ -68,10 +68,18 @@ module Embeddings
 
       def work_on(message)
         case message.work
-        when 'build' then Build.call(**address(message))
+        when 'build' then build(message)
         when 'content' then message.owner? ? process(message) : write(message)
         else read(message)
         end
+      end
+
+      def build(message)
+        pass = Build.new(**address(message), after: message.options['after'])
+        pass.call
+      rescue Deferred
+        self.arguments = [message.with(options: { 'after' => pass.after }).payload] if pass.after
+        raise
       end
 
       def write(message)

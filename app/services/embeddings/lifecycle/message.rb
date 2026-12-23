@@ -44,7 +44,7 @@ module Embeddings
 
         case work
         when 'content' then content?
-        when 'build' then [role, type, inputs, options] == ['build', nil, [], {}] && place&.order_id
+        when 'build' then build?
         when 'index', 'reindex' then repository?
         end
       end
@@ -57,6 +57,19 @@ module Embeddings
         return false unless Lifecycle.uuid?(place.generation_id) && [place.activation_id, place.order_id].compact.all? { |id| Lifecycle.uuid?(id) }
 
         place.order_id ? place.attempt.is_a?(Integer) && place.attempt.positive? : place.attempt.nil? && place.activation_id
+      end
+
+      # A retry carries a single position in the census, even for a large build.
+      def build?
+        return false unless role == 'build' && type.nil? && inputs.empty? && place&.order_id
+        return true if options.empty?
+        return false unless options.keys == ['after'] && options['after'].is_a?(Array)
+
+        source, *ids = options['after']
+        return false unless SourceChanges::Tree::INPUTS.include?(source)
+        return ids.size == 1 && Lifecycle.uuid?(ids.first) unless source == 'Fragment'
+
+        ids.size == 3 && SourceChanges::Tree::OWNERS.include?(ids.first) && ids.drop(1).all? { |id| Lifecycle.uuid?(id) }
       end
 
       def content?
