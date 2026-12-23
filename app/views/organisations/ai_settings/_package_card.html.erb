@@ -159,7 +159,7 @@
         size: :medium,
         form: { action: select_package_organisation_ai_settings_path(@organisation),
                 method: :post,
-                params: Actors::SelectAiPackage.selection_params(@organisation, package:) }
+                params: ai_package_selection_fields(@organisation, package:, mode: @package_mode) }
       ) do %>
         <%= t('views.organisations.ai_settings.packages.card.select_button') %>
       <% end %>

@@ -45,6 +45,18 @@ RSpec.describe Lalabase::Indexer::SymbolPersistence, :ci_guard, :chat_wire, :agg
     expect(AiUsage.count).to be_zero
   end
 
+  it 'refuses a full batch that repeats one symbol position before either table is written' do
+    provider = factory.for_embeddings(organisation, space: :configured)
+    symbols = [symbol, symbol.merge(name: 'baz', qualified_name: 'Foo#baz', signature: 'def baz; end')]
+    wire.on_request = ->(_call) { { data: Array.new(2) { { index: 0, embedding: Array.new(1536, 0.1) } } } }
+
+    expect { described_class.persist(repo: repository, embed_provider: provider, symbols:) }
+      .to raise_error(Lalabase::Llm::Provider::InvalidEmbeddingError)
+    expect(wire.calls.size).to eq(1)
+    expect(CodeSymbol.count).to be_zero
+    expect(ContentEmbedding.count).to be_zero
+  end
+
   it 'keeps both rows with the repository owner under a foreign ambient tenant' do
     provider = factory.for_embeddings(organisation, space: :configured)
     owner_repo = repository

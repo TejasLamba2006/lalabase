@@ -21,10 +21,13 @@ module Embeddings
         reader = route(:reader)
         writer = route(:writer)
         build = route(:build)
+        routes = ROLES.index_with { |role| route(role, outlook: true) } if outlook
+        recipients = routes&.slice(:reader, :writer)&.transform_values { |way| @store.recipient(way.package_id, way.target) }
         Decision.new(activation_id: @active&.id, active: @source, proposal: @proposal, proposal_error: @proposal_error,
                      recipient_change: @source&.compare(@proposal), order: @pending&.receipt, approved: @target,
                      reader:, writer:, build:, action: action, gap: @gap || @pending&.state == 'paused',
-                     outlook: (ROLES.index_with { |role| route(role, outlook: true) } if outlook))
+                     order_scope: @pending&.approval&.fetch('scope'), outlook: routes, recipients:,
+                     selected_package_id: @org.ai_package_id, ai_enabled: @org.ai_enabled?)
       end
 
       def place

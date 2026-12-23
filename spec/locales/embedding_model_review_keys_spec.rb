@@ -20,7 +20,7 @@ RSpec.describe 'Texts of the search model review' do
       'check.verdicts' => %i[approvable refused unavailable setup ordered occupied unchanged choosable separate],
       'check.changes' => %i[model dims profile recipient recipient_unknown],
       'check.basis' => %i[external unknown empty],
-      'check.quota' => %i[not_counted unknown within short exhausted],
+      'check.quota' => %i[not_counted unknown within short grace exhausted],
       'check.units' => %i[credits micro_eur credits_amount] }
   end
 

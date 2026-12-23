@@ -824,10 +824,18 @@ module Lalabase
           last_check&.call(org)
           sent = true
         end
-        answers = generation_inputs(route, input).map { |part| generation_answer(lifecycle, route, part, &question) }
+        # A Vertex list takes one request per text. Stop at the first
+        # unusable answer, before any more texts leave the process.
+        answers = generation_inputs(route, input).map do |part|
+          answer = generation_answer(lifecycle, route, part, &question)
+          ::Embeddings::Lifecycle::Answer.validate!(answer.fetch(:embeddings), inputs: Array(part).size, dims: route.target.dims)
+          answer
+        end
         raise ::Embeddings::Lifecycle::Refused, :stale unless lifecycle.current?(route)
 
         { embeddings: answers.flat_map { |answer| answer.fetch(:embeddings) }, total_tokens: answers.sum { |answer| answer.fetch(:total_tokens) } }
+      rescue Provider::InvalidEmbeddingError
+        raise ::Embeddings::Lifecycle::Refused.new(:invalid_answer), cause: nil
       rescue ::Embeddings::Lifecycle::Refused
         raise
       rescue StandardError
@@ -856,13 +864,13 @@ module Lalabase
         if input.is_a?(Array)
           # A repeated or missing position would file a vector under the wrong text.
           return provider.embed_batch_with_usage(texts: input, model: route.target.model) do |positions|
-            raise ::Embeddings::Lifecycle::Refused, :invalid_answer unless positions == [*0...input.size]
+            raise ::Embeddings::Lifecycle::Refused, :invalid_answer unless Provider.embedding_positions_match?(positions, count: input.size)
           end
         end
 
         # A single answer may leave its position out, and name no other one.
         result = provider.embed_with_usage(text: input, model: route.target.model) do |positions|
-          raise ::Embeddings::Lifecycle::Refused, :invalid_answer unless [[0], [nil]].include?(positions)
+          raise ::Embeddings::Lifecycle::Refused, :invalid_answer unless Provider.embedding_positions_match?(positions, count: 1, allow_missing: true)
         end
         { embeddings: [result.fetch(:embedding)], total_tokens: result.fetch(:total_tokens) }
       end

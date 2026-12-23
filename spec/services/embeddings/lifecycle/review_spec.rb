@@ -189,6 +189,17 @@ RSpec.describe Embeddings::Lifecycle::Review, :aggregate_failures, :chat_wire, :
       expect(overview).to have_attributes(state: :paused, reason: :unsettled, next_step: :paused)
     end
 
+    it 'uses the permission to hand over a ready index even when no further build is allowed' do
+      activate
+      finished = ready(start(approve(kind: 'selection', package_id: second.id)))
+      authority.denied << :build
+      expect(overview).to have_attributes(state: :ready, reason: nil, next_step: :ready)
+      authority.denied << :complete
+      expect(overview).to have_attributes(state: :ready, reason: :held, next_step: :held)
+      authority.denied.delete(:complete)
+      expect(complete(finished).state).to eq('completed')
+    end
+
     it 'tells that an approved build is not cleared any more' do
       activate
       approve(kind: 'selection', package_id: second.id)
@@ -243,6 +254,12 @@ RSpec.describe Embeddings::Lifecycle::Review, :aggregate_failures, :chat_wire, :
       expect(check).to have_attributes(state: :current, verdict: :unchanged, changes: [], token: nil)
       credential.update!(additional_config: { 'send_dimensions' => true })
       expect(check).to have_attributes(state: :changed, verdict: :approvable, changes: %i[profile], token: be_present)
+    end
+
+    it 'flags an unresolved input even when every owner was counted successfully' do
+      ProjectLayer4Vision.insert_all!([{ organisation_id: org.id, project_id: project.id, content: '', created_at: Time.current, updated_at: Time.current }])
+      expect(check(second).estimate).to have_attributes(records: 0, incomplete: true)
+      expect_refusal(:unverified) { ready(start(approve(kind: 'selection', package_id: second.id))) }
     end
 
     it 'measures against the quota of the access that was asked about' do
@@ -313,6 +330,34 @@ RSpec.describe Embeddings::Lifecycle::Review, :aggregate_failures, :chat_wire, :
       activate(kind: 'selection', package_id: second.id)
       expect(check(second)).to have_attributes(verdict: :separate, token: nil, candidate: have_attributes(model: 'second'))
       expect(decide(nil, second).to_h).to eq(state: :unreviewed, reason: nil)
+    end
+
+    it 'decides whether the ordinary choice is available from the package as it stood during the check' do
+      stale = AiPackage.find(second.id)
+      second.update!(embedding_model: 'first')
+      next_operation
+      result = review.check(organisation: org, user: admin, package: stale)
+      expect(result).to have_attributes(candidate: have_attributes(model: 'first'), verdict: :choosable, token: nil)
+    end
+
+    it 'refreshes the ordinary choice if a change on the current side turns equal training terms into a downgrade' do
+      same = publish('first')
+      terms = (package.referenced_credentials | same.referenced_credentials).index_with do |access|
+        create(:ai_credential_contract, ai_credential: access, training_usage: 'excluded')
+      end
+      terms.fetch(package.default_selection_tier.chat_credential).update!(training_usage: 'used')
+      terms.fetch(same.default_selection_tier.chat_credential).update!(training_usage: 'used')
+      displayed = check(same)
+      expect([displayed.source, displayed.destination].map(&:derived_training_usage)).to eq(%w[used used])
+      terms.fetch(package.default_selection_tier.chat_credential).update!(training_usage: 'excluded')
+
+      result = Actors::SelectAiPackage.call(organisation: org, params: displayed.choice.params, current_user: admin, review:)
+      expect(result).not_to be_success
+      expect(org.reload.ai_package_id).to eq(package.id)
+      expect(Activity.where(action: AiProtocolActions::PACKAGE_SELECTED)).to be_empty
+      refreshed = check(same)
+      expect([refreshed.source, refreshed.destination].map(&:derived_training_usage)).to eq(%w[excluded used])
+      expect(Actors::SelectAiPackage.call(organisation: org, params: refreshed.choice.params, current_user: admin, review:)).to be_success
     end
 
     it 'checks the own configuration the way it checks a package' do
@@ -429,10 +474,39 @@ RSpec.describe Embeddings::Lifecycle::Review, :aggregate_failures, :chat_wire, :
       expect(counts.last).to eq(3)
     end
 
+    it 'does not confirm an unused offer against a replacement order after a cancellation' do
+      unused = check(second).token
+      decide(check(second).token)
+      step(:abort, lifecycle.resolve.order, reason: 'operator')
+      current = check(second).token
+      expect(decide(current).state).to eq(:approved)
+
+      expect(decide(unused).to_h).to eq(state: :refused, reason: :changed)
+      expect(decide(current).state).to eq(:approved)
+      expect(counts).to eq([3, 3])
+    end
+
     it 'takes two looks at the same choice for one order' do
       first_look, second_look = Array.new(2) { check(second).token }
       expect(decide(first_look).state).to eq(:approved)
       expect(decide(second_look).state).to eq(:approved)
+      expect(counts).to eq([2, 2])
+    end
+
+    it 'does not present a different package with the same model and access as the confirmed order' do
+      sibling = publish('second')
+      second.referenced_credentials.each { |access| create(:ai_credential_contract, ai_credential: access, training_usage: 'excluded') }
+      create(:ai_credential_contract, ai_credential: sibling.default_selection_tier.chat_credential, training_usage: 'used')
+      original = check(second)
+      other = check(sibling)
+      expect(original.candidate).to eq(other.candidate)
+      expect(original.destination.derived_training_usage).not_to eq(other.destination.derived_training_usage)
+
+      expect(decide(original.token).state).to eq(:approved)
+      expect(decide(other.token, sibling).to_h).to eq(state: :refused, reason: :changed)
+      expect(check(sibling).verdict).to eq(:occupied)
+      expect(check(second).verdict).to eq(:ordered)
+      expect(JSON.parse(order_row.fetch('approval'))).to include('package_id' => second.id)
       expect(counts).to eq([2, 2])
     end
   end

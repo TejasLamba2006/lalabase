@@ -399,8 +399,8 @@ Important:
      repository. An unavailable destination must leave the symbols intact.
 5. **Preserve the model of an embedding space.** `QueryEmbedding.embed` and
    `OrganisationReindexer#reembed_batch` pass the resolved space model explicitly.
-   The OpenAI and Vertex adapters still have embedding defaults that can differ
-   from the space. The chat model cannot define the vector space. Do not copy
+   A supplied adapter can have been built for a different space.
+   The chat model cannot define the vector space. Do not copy
    this embedding override into a chat service.
 6. **The metered embed path is the only one** (AI packages P4a+): `#embed` delegates to
    `#embed_with_usage`, `#embed_batch` to `#embed_batch_with_usage` — ONE call site per

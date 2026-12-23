@@ -1,27 +1,30 @@
 # frozen_string_literal: true
 
 # The review of the AI settings over the generations of one organisation.
-# Entry point: overview, check, decide
+# Entry point: overview, check, decide, selection_params
 module Embeddings
   class Lifecycle
     # Built by trusted code for one organisation, together with the authority
     # that vouches for its access, and handed to the settings by that code. Pages
-    # get plain values: names of models and providers, numbers and words of the
-    # lists below. Nothing of an address, an account, a key or a purchase price.
+    # get plain values, including the public recipient label and region.
+    # Neither the full endpoint nor an account, a key or a purchase price.
     class Review
       Stamp = Data.define(:provider, :model, :dims, :profile)
       # For which model and through whose access a text goes, nil for the own
       # one, or why none does.
-      Way = Data.define(:stamp, :package_id, :reason)
+      Way = Data.define(:stamp, :package_id, :reason, :recipient)
       # changes: how the choice differs from the active model, while nothing is approved.
       # later: the choice names a third model beside the approval, which stays as it is.
-      Overview = Data.define(:state, :reason, :active, :proposed, :approved, :changes, :search, :indexing, :gap, :later, :next_step)
+      Overview = Data.define(:state, :reason, :active, :proposed, :approved, :changes, :search, :indexing, :gap, :later, :next_step, :order_scope, :ai_enabled)
       # today: the access the current search was approved for, and whether that
       # one is still the recipient it was then.
-      Today = Data.define(:package_id, :known)
+      Today = Data.define(:package_id, :known, :recipient)
       # source_kept: whether an open order lets the active model answer during its build.
-      Check = Data.define(:overview, :verdict, :reason, :candidate, :changes, :today, :estimate, :progress, :missing, :source_kept, :price, :token) do
-        delegate :state, :active, :approved, :search, :indexing, :gap, :next_step, to: :overview
+      Check = Data.define(:overview, :verdict, :reason, :candidate, :changes, :today, :estimate, :progress, :missing, :source_kept,
+                          :price, :token, :source, :destination, :choice) do
+        delegate :state, :active, :approved, :search, :indexing, :gap, :next_step, :order_scope, :ai_enabled, to: :overview
+
+        def source_known? = verdict == :choosable || today.nil? || today.known
       end
       Estimate = Data.define(:records, :credits, :basis, :quota, :remaining, :short, :incomplete)
       Outcome = Data.define(:state, :reason)
@@ -33,7 +36,7 @@ module Embeddings
         access: %i[invalid_access invalid_endpoint invalid_recipient], package: %i[unavailable_package], tier: %i[invalid_tier],
         model: %i[invalid_model invalid_profile], recipient: %i[different unknown], permission: %i[unauthorized],
         changed: %i[stale consumed invalid_offer conflict], setup: %i[local no_activation], unsettled: %i[unsettled],
-        withdrawn: %i[source_withdrawn], gap: %i[gap], delivery: %i[transport_disabled billable unsupported_adapter]
+        withdrawn: %i[source_withdrawn], gap: %i[gap], activation_only: %i[activation_only], delivery: %i[transport_disabled billable unsupported_adapter]
       }.flat_map { |word, refusals| refusals.map { |refusal| [refusal, word] } }.to_h.freeze
       # Why an order was paused, in the words it was paused with.
       PAUSED = Commands::REASONS.index_with { |reason| :"paused_#{reason}" }.freeze
@@ -49,7 +52,12 @@ module Embeddings
       # A page that cannot be told where the search stands says so and opens.
       def overview(organisation:)
         own!(organisation)
-        summary(@lifecycle.resolve(outlook: true))
+        decision = @lifecycle.resolve(outlook: true)
+        # The catalogue links to the choice it loaded. A newer choice would
+        # send the reader to a different package than the notice describes.
+        raise Refused, :stale if decision.selected_package_id != organisation.ai_package_id
+
+        summary(decision)
       rescue Refused => e
         unread(e)
       end
@@ -58,14 +66,15 @@ module Embeddings
       # organisation has, else the one a card would choose.
       def check(organisation:, user:, package:)
         own!(organisation)
-        report = @lifecycle.appraise(actor: user, package_id: package&.id, tier_key: tier_key(organisation, package))
-        Check.new(overview: summary(report.decision), verdict: verdict(organisation, package, report),
+        report = @lifecycle.appraise(actor: user, package_id: package&.id)
+        Check.new(overview: summary(report.decision), verdict: verdict(report), choice: report.choice,
                   reason: report.refusal && word(report.refusal), candidate: stamp(report.candidate), changes: changes(report.decision.active, report.candidate),
                   today: report.today && Today.new(**report.today), estimate: estimate(report), progress: report.progress,
-                  missing: report.missing, source_kept: report.source_kept, price: report.offer&.price, token: report.offer && seal(report.offer, user))
+                  source: report.source, destination: report.destination, missing: report.missing, source_kept: report.source_kept,
+                  price: report.offer&.price, token: report.offer && seal(report, user))
       rescue Refused => e
         Check.new(overview: unread(e), verdict: :refused, reason: word(e.reason), changes: [],
-                  **%i[candidate today estimate progress missing source_kept price token].index_with(nil))
+                  **%i[candidate today estimate progress missing source_kept price token source destination choice].index_with(nil))
       end
 
       # nil hands the choice on to the ordinary way. Only two choices take it:
@@ -74,12 +83,19 @@ module Embeddings
       # offer that was shown.
       def decide(organisation:, user:, package:, token:)
         own!(organisation)
-        return approve(organisation, user, package, token) unless token.nil?
+        return approve(user, package, token) unless token.nil?
         return if chosen?(organisation, package) || (!@lifecycle.moves?(package_id: package&.id) && at_rest?(organisation, package))
 
         Outcome.new(state: :unreviewed, reason: nil)
       rescue Refused => e
         Outcome.new(state: :refused, reason: word(e.reason))
+      end
+
+      # The ordinary actor checks the same form again under its row lock.
+      def selection_params(locked_organisation:, package_id:)
+        @lifecycle.selection_params(locked_organisation:, package_id:)
+      rescue Refused
+        nil
       end
 
       private
@@ -88,12 +104,12 @@ module Embeddings
         raise ArgumentError, 'This review was built for another organisation' unless organisation.id == @organisation_id
       end
 
-      def approve(organisation, user, package, token)
-        offer = unseal(token, user)
+      def approve(user, package, token)
+        offer, disclosure = unseal(token, user)
         raise Refused, :invalid_offer unless offer
-        raise Refused, :stale unless [offer.subject.package_id, offer.tier_key] == [package&.id, tier_key(organisation, package)]
+        raise Refused, :stale unless offer.subject.package_id == package&.id
 
-        receipt = @lifecycle.approve(offer:, actor: user)
+        receipt = @lifecycle.approve(offer:, actor: user, disclosure:)
         Outcome.new(state: receipt == :unchanged ? :unchanged : :approved, reason: nil)
       end
 
@@ -108,20 +124,14 @@ module Embeddings
         !Lalabase::Llm::Factory.embedding_switch?(organisation, package:)
       end
 
-      def tier_key(organisation, package)
-        return unless package
-
-        chosen?(organisation, package) ? organisation.ai_package_tier_key : package.default_selection_tier&.key
-      end
-
       def summary(decision)
         state = state(decision)
-        search, indexing = decision.outlook.values_at(:reader, :writer).map { |route| way(route) }
+        search, indexing = %i[reader writer].map { |role| way(decision.outlook.fetch(role), decision.recipients.fetch(role)) }
         reason = held_up(state, decision)
         third = decision.proposal unless [decision.active, decision.approved].include?(decision.proposal)
-        Overview.new(state:, reason:, active: stamp(decision.active), proposed: stamp(decision.proposal),
+        Overview.new(state:, reason:, ai_enabled: decision.ai_enabled, active: stamp(decision.active), proposed: stamp(decision.proposal),
                      approved: stamp(decision.approved), changes: decision.order ? [] : changes(decision.active, decision.proposal),
-                     search:, indexing:, gap: decision.gap, later: decision.order.present? && third.present?,
+                     search:, indexing:, gap: decision.gap, later: decision.order.present? && third.present?, order_scope: decision.order_scope,
                      next_step: next_step(state, reason, closed: search.reason || indexing.reason, gap: decision.gap))
       end
 
@@ -137,15 +147,15 @@ module Embeddings
         closed == :quota ? :quota : :operator
       end
 
-      def way(route)
-        Way.new(stamp: stamp(route.target), package_id: route.package_id, reason: route.reason && word(route.reason))
+      def way(route, recipient)
+        Way.new(stamp: stamp(route.target), package_id: route.package_id, reason: route.reason && word(route.reason), recipient:)
       end
 
       def unread(refusal)
         reason = word(refusal.reason)
-        closed = Way.new(stamp: nil, package_id: nil, reason:)
+        closed = Way.new(stamp: nil, package_id: nil, reason:, recipient: nil)
         Overview.new(state: :unclear, reason:, active: nil, proposed: nil, approved: nil, changes: [], search: closed, indexing: closed,
-                     gap: false, later: false, next_step: :unclear)
+                     gap: false, later: false, next_step: :unclear, order_scope: nil, ai_enabled: nil)
       end
 
       def state(decision)
@@ -161,9 +171,11 @@ module Embeddings
         case state
         when :unavailable then word(decision.proposal_error)
         when :paused then decision.order.inflight_batch ? :unsettled : PAUSED.fetch(decision.order.reason, :unclear)
-        when :approved, :building, :ready
-          # Only a build sends something. Nothing leaves when it is started or handed over.
-          build = state == :building ? decision.outlook.fetch(:build) : decision.build
+        when :approved, :ready
+          # Starting and handing over need only their own command permission.
+          :held if decision.action == :blocked
+        when :building
+          build = decision.outlook.fetch(:build)
           return word(build.reason) unless OPEN.include?(build.reason)
           return :in_flight if decision.order.inflight_batch
 
@@ -171,13 +183,12 @@ module Embeddings
         end
       end
 
-      def verdict(organisation, package, report)
+      def verdict(report)
         decision = report.decision
-        chosen = chosen?(organisation, package)
-        return :choosable if !chosen && !report.moves && at_rest?(organisation, package)
+        return :choosable if report.choice
         return :unavailable unless report.candidate
-        return chosen ? :unchanged : :separate if report.candidate == decision.active
-        return report.candidate == decision.approved ? :ordered : :occupied if decision.order
+        return report.chosen ? :unchanged : :separate if report.candidate == decision.active
+        return report.ordered ? :ordered : :occupied if decision.order
         return :setup unless decision.activation_id
 
         report.offer ? :approvable : :refused
@@ -215,13 +226,16 @@ module Embeddings
       # seal keeps it from being changed. It can still be read, and it names an
       # account and a digest of the address: it travels encrypted, for this
       # person in this organisation.
-      def seal(offer, user)
-        vault.encrypt_and_sign(offer.to_json, purpose: purpose(user))
+      def seal(report, user)
+        comparison = { source: report.source.to_h, destination: report.destination.to_h }
+        vault.encrypt_and_sign([report.offer.to_json, comparison], purpose: purpose(user))
       end
 
       def unseal(token, user)
         plain = vault.decrypt_and_verify(token, purpose: purpose(user)) if token.is_a?(String)
-        plain && Offer.from_json(plain)
+        return unless plain.is_a?(Array) && plain.last.is_a?(Hash)
+
+        [Offer.from_json(plain.first), plain.last]
       rescue ActiveSupport::MessageEncryptor::InvalidMessage
         nil
       end

@@ -12,7 +12,7 @@ module Embeddings
       # jobs: the class that does what has to be done later. Without it nothing
       # is passed on.
       # before_sending: see Writer.
-      def initialize(authority:, place: nil, jobs: nil, before_sending: nil)
+      def initialize(authority:, place: nil, jobs: nil, before_sending: nil, sent_fragments: nil)
         super()
         raise Refused, :missing_authority unless authority.is_a?(Authority)
 
@@ -20,6 +20,7 @@ module Embeddings
         @place = place
         @jobs = jobs
         @before_sending = before_sending
+        @sent_fragments = sent_fragments
       end
 
       # Why something could not be sent for the moment. Nothing left the process.
@@ -64,12 +65,17 @@ module Embeddings
       def write(organisation_id, type, ids)
         return unless @place
 
-        (ids - Writer.call(organisation_id:, authority: @authority, type:, ids:, place: @place, before_sending: @before_sending)).empty?
+        written = Writer.call(organisation_id:, authority: @authority, type:, ids:, place: @place,
+                              before_sending: @before_sending, sent_ids: @sent_fragments)
+        (ids - written).empty?
       rescue Deferred => e
         @deferred = e.reason
         false
       rescue Refused => e
         raise Lalabase::Llm::Provider::Error, 'The endpoint of the search index did not answer', cause: nil if UNANSWERED.include?(e.reason)
+        # A message for a superseded generation cannot say anything about
+        # the same words already filed in the generation that replaced it.
+        return if e.reason == :stale
 
         false
       end

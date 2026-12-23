@@ -9,7 +9,7 @@ module Embeddings
     # and hands it to a Participant. Nothing else ever puts one of these into
     # the queue.
     #
-    # A message is worked on again only while nothing has left the process. What
+    # Only the unsent part of a message may be tried again. What
     # came of a request that brought no answer is unknown, and a refusal does
     # not pass by itself. Both leave a gap, which is shown. A worker that is gone
     # in the middle of a request cannot say so any more: the job is marked in
@@ -33,9 +33,16 @@ module Embeddings
         enqueue_all([Message.new(organisation_id: order.organisation_id, role: 'build', place: Place.for(order), work: 'build')])
       end
 
+      # An owner message names a record, not its fragments. A retry needs
+      # the ids already sent even when the answer could not be filed.
+      def serialize
+        super.tap { |data| data['sent_fragments'] = @sent_fragments.to_a if @sent_fragments.present? }
+      end
+
       def deserialize(job_data)
         super
         @sent = job_data[SENT]
+        @sent_fragments = job_data['sent_fragments']&.to_set
       end
 
       def perform(payload)
@@ -68,12 +75,16 @@ module Embeddings
       end
 
       def write(message)
-        Writer.call(**address(message), type: message.type, ids: message.ids, hashes: message.inputs.to_h, before_sending: method(:mark_as_sent))
+        writer = Writer.new(**address(message), type: message.type, ids: message.ids, hashes: message.inputs.to_h, before_sending: method(:mark_as_sent))
+        writer.call
+      rescue Deferred
+        remaining = message.inputs.reject { |id, _| writer.sent_ids.include?(id) }
+        self.arguments = [message.with(inputs: remaining).payload]
+        raise
       end
 
       # In the row of the queue, which outlives the worker. A job that is put off
-      # goes into a new one without the mark: what was sent before is stored by
-      # then, and the request it was put off at never left.
+      # goes into a new one without the mark. Sent inputs are left out.
       def mark_as_sent
         row = SolidQueue::Job.find_by(id: provider_job_id) if provider_job_id
         row&.update!(arguments: row.arguments.merge(SENT => true))
@@ -90,8 +101,7 @@ module Embeddings
         record = message.type.constantize.find_by(id:)
         return unless record
 
-        place = message.place if ContentEmbedding.source_hash_for(record.plain_text_version) == checksum
-        taking_part(message, place:) { EmbeddingProcessingService.new(record).process }
+        taking_part(message, place: message.place) { EmbeddingProcessingService.new(record).process(expected_hash: checksum) }
       end
 
       # What the run changes brings messages of its own along.
@@ -106,7 +116,9 @@ module Embeddings
       end
 
       def taking_part(message, place: nil, &)
-        participant = Participant.new(authority: authority(message.organisation_id), jobs: self.class, place:, before_sending: method(:mark_as_sent))
+        @sent_fragments ||= Set.new if message.owner?
+        participant = Participant.new(authority: authority(message.organisation_id), jobs: self.class, place:,
+                                      before_sending: method(:mark_as_sent), sent_fragments: @sent_fragments)
         SourceChanges.with(participant, &)
         raise Deferred, participant.deferred if participant.deferred
       end

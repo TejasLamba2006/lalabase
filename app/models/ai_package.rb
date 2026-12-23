@@ -138,9 +138,8 @@ class AiPackage < ApplicationRecord
   # per referenced credential. The scope exists so that precondition has a NAME
   # instead of living as an identical `includes` hash at each call site; it was
   # already written out three times before the training badge needed the fourth.
-  scope :with_customer_claims, lambda {
-    includes(embedding_credential: :contracts, tiers: { chat_credential: :contracts })
-  }
+  CUSTOMER_CLAIMS = { embedding_credential: :contracts, tiers: { chat_credential: :contracts } }.freeze
+  scope :with_customer_claims, -> { includes(CUSTOMER_CLAIMS) }
 
   validates :kind, inclusion: { in: KINDS }
   # The name is the card headline in the customer catalogue (§7) — two cards

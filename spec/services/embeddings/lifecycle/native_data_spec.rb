@@ -31,6 +31,20 @@ RSpec.describe Embeddings::Lifecycle, 'data through the native adapters', :aggre
       let!(:activation) { activate }
       let(:current) { activation.target_generation_id }
 
+      it 'rejects a vector with no direction before storing it or using it for cosine search' do
+        capability = create(:project_capability, project:, description: 'needs a direction')
+        zero = Array.new(dims, 0.0)
+        on_transfer do
+          native.minted ? { predictions: [{ embeddings: { values: zero } }] } : { data: [{ index: 0, embedding: zero }] }
+        end
+        refused(:invalid_answer) do
+          described_class::Writer.call(organisation_id: org.id, authority:, type: 'ProjectCapability', ids: [capability.id])
+        end
+        expect(stored(current, type: 'ProjectCapability')).to be_empty
+        expect { ask }.to raise_error(Lalabase::Llm::Provider::Error, 'Semantic search did not answer')
+        expect(transfers.size).to eq(2)
+      end
+
       it 'files each text under its own vector and finds it again by a question to the same model' do
         degrees = { 'near' => 10, 'middle' => 30, 'far' => 60, 'question' => 0 }
         parts = %w[near middle far].index_with { |text| ticket_text(text) }
@@ -103,6 +117,30 @@ RSpec.describe Embeddings::Lifecycle, 'data through the native adapters', :aggre
     end
   end
 
+  { 1536 => [1e-25, 1e25], 3072 => [1e-8, 65_520.0] }.each do |length, unusable|
+    context "with a #{length}-dimensional OpenAI answer" do
+      include_context 'native access', 'openai'
+      let(:dims) { length }
+
+      it 'does not file a vector whose direction disappears or overflows at index precision' do
+        generation = activate.target_generation_id
+        symbol = indexed_symbol('def indexed')
+        submit = lambda do |value|
+          on_transfer { { data: [{ index: 0, embedding: [value, *Array.new(dims - 1, 0.0)] }] } }
+          next_operation
+          described_class::Writer.call(organisation_id: org.id, authority:, type: 'CodeSymbol', ids: [symbol.id])
+        end
+        unusable.each do |value|
+          refused(:invalid_answer) { submit.call(value) }
+          expect(stored(generation, type: 'CodeSymbol')).to be_empty
+          expect { ask }.to raise_error(Lalabase::Llm::Provider::Error, 'Semantic search did not answer')
+        end
+        expect(submit.call(9.0)).to eq([symbol.id])
+        expect(nearest(ask, type: 'CodeSymbol', limit: 1).sole.distance).to be_within(1e-6).of(0.0)
+      end
+    end
+  end
+
   describe 'one prediction per text' do
     include_context 'native access', 'google'
 
@@ -113,6 +151,58 @@ RSpec.describe Embeddings::Lifecycle, 'data through the native adapters', :aggre
     # The order in which a build takes them: by owner.
     let(:built) { parts.sort_by { |part| [part.fragmentable_id, part.id] } }
     let(:no_token) { -> { raise Net::ReadTimeout, wire.service_account } }
+
+    let(:long_note) { save_note(Array.new(100) { |i| "Part #{i} of the note." }.join(' ')) }
+
+    it 'never splits one write across two generations when a build starts between predictions' do
+      order = approve(kind: 'selection', package_id: publish('vectors-second').id)
+      sent = native_endpoint
+      allow_any_instance_of(described_class).to receive(:commit).and_wrap_original do |original, route, &block|
+        original.call(route, &block).tap { start(order) if transfers.one? }
+      end
+
+      refused(:stale) { write(*parts) }
+      expect(sent.to_a).to eq([texts.first(1)])
+      expect(stored(current).keys).to eq([parts.first.id])
+      expect(stored(order.target_generation_id)).to be_empty
+    end
+
+    %w[approved aborted].each do |state|
+      it "keeps unsent work on the active generation when a new order is #{state} during the token exchange" do
+        other = publish('vectors-second')
+        save_note('Words.')
+        order = nil
+        minting = lambda do
+          if mints == 1
+            order = approve(kind: 'selection', package_id: other.id)
+            step(:abort, order, reason: 'operator') if state == 'aborted'
+          end
+          { access_token: wire.key('late'), token_type: 'Bearer', expires_in: 3600 }
+        end
+        sent = native_endpoint(minting:)
+        work(take(GenerationWork).sole)
+        expect(transfers).to be_empty
+        expect(messages.sole['generation_id']).to eq(current)
+        work_off
+
+        expect(sent.to_a).to eq([['Words.']])
+        expect(filed(current)).to eq([hash_of('Words.')])
+        expect(filed(order.target_generation_id)).to be_empty
+      end
+    end
+
+    it 'does not repeat a text when another model is approved after the text left' do
+      other = publish('vectors-second')
+      save_note('Words.')
+      on_transfer do
+        approve(kind: 'selection', package_id: other.id)
+        native_answer(0)
+      end
+      work(take(GenerationWork).sole)
+      expect(messages).to be_empty
+      expect(transfers.size).to eq(1)
+      expect(filed(current)).to be_empty
+    end
 
     it 'keeps what was answered when the permission goes between two texts, and sends only the rest later' do
       parts
@@ -160,6 +250,76 @@ RSpec.describe Embeddings::Lifecycle, 'data through the native adapters', :aggre
       expect(stored(current).keys).to eq([parts.first.id])
     end
 
+    it 'does not mark a whole text as indexed when Vertex reports truncation' do
+      part = note_text('長文' * 3000)
+      on_transfer { native_answer(0).tap { |body| body[:predictions].sole[:embeddings][:statistics][:truncated] = true } }
+      refused(:invalid_answer) { write(part) }
+      expect(transfers.size).to eq(1)
+      expect(stored(current)).to be_empty
+    end
+
+    it 'defers an unsent change when the build reserves a request during the token exchange' do
+      part = ticket_text('changed')
+      order = start(approve(kind: 'selection', package_id: publish('vectors-second').id))
+      reserve = lambda do
+        step(:reserve, order, units: 0)
+        { access_token: wire.key('late'), token_type: 'Bearer', expires_in: 3600 }
+      end
+      on_transfer(minting: reserve) { raise 'a text left' }
+      refused(:unsettled, described_class::Deferred) { write(part) }
+      expect([mints, transfers]).to eq([1, []])
+
+      reserved = pending
+      step(:settle, reserved, batch_id: reserved.inflight_batch.fetch('id'))
+      sent = native_endpoint
+      expect(write(part)).to eq([part.id])
+      expect(sent.to_a).to eq([%w[changed]])
+    end
+
+    it 'does not defer an unsent change for a reservation of a later attempt' do
+      part = ticket_text('changed')
+      order = start(approve(kind: 'selection', package_id: publish('vectors-second').id))
+      restart = lambda do
+        resumed = step(:resume, step(:pause, order, reason: 'operator'))
+        step(:reserve, resumed, units: 0)
+        { access_token: wire.key('late'), token_type: 'Bearer', expires_in: 3600 }
+      end
+      on_transfer(minting: restart) { raise 'a text left' }
+      expect { write(part) }.to raise_error(described_class::Refused) do |error|
+        expect(error).not_to be_a(described_class::Deferred)
+        expect(error.reason).to eq(:stale)
+      end
+      expect([mints, transfers]).to eq([1, []])
+    end
+
+    it 'does not retry the change when a reservation arrives after the text left' do
+      part = ticket_text('changed')
+      order = start(approve(kind: 'selection', package_id: publish('vectors-second').id))
+      on_transfer do
+        step(:reserve, order, units: 0)
+        native_answer(0)
+      end
+      expect { write(part) }.to raise_error(described_class::Refused) do |error|
+        expect(error).not_to be_a(described_class::Deferred)
+        expect(error.reason).to eq(:stale)
+      end
+      expect(transfers.size).to eq(1)
+      expect(stored(order.target_generation_id)).to be_empty
+    end
+
+    it 'reuses the cut of an unchanged note across its separate requests' do
+      note = long_note
+      version = SecureRandom.uuid
+      TextProcessingService.new(note.plain_text_version).split_text_into_fragments.each { |part| fragment_of(note, part, token: version) }
+      fragments = note.fragments.to_a
+      expect(fragments.size).to be > 1
+      native_endpoint
+      allow(TextProcessingService).to receive(:new).and_call_original
+      expect(write(*fragments)).to match_array(fragments.map(&:id))
+      expect(transfers.size).to eq(fragments.size)
+      expect(TextProcessingService).to have_received(:new).with(note.plain_text_version).once
+    end
+
     it 'puts work off while there is no token, with nothing sent and nothing reserved' do
       parts
       order = start(approve(kind: 'selection', package_id: publish('vectors-second').id))
@@ -173,6 +333,28 @@ RSpec.describe Embeddings::Lifecycle, 'data through the native adapters', :aggre
       build_up(pending)
       expect(sent.to_a.flatten).to eq(built.map(&:plain_text_content))
       expect(stored(order.target_generation_id).size).to eq(3)
+    end
+
+    it 'can retry an unsent build when the first settlement after a token timeout loses its lock' do
+      ticket_text('one')
+      order = start(approve(kind: 'selection', package_id: publish('vectors-second').id))
+      on_transfer(minting: no_token) { raise 'a text left' }
+      settlements = 0
+      allow(described_class::Barrier).to receive(:share).and_wrap_original do |original, *ids|
+        raise ActiveRecord::LockWaitTimeout, 'synthetic' if mints.positive? && (settlements += 1) == 1
+
+        original.call(*ids)
+      end
+
+      GenerationWork.build(order)
+      work(take(GenerationWork).sole)
+      expect([mints, transfers, messages.size]).to eq([1, [], 1])
+      expect(pending.inflight_batch).to be_nil
+
+      sent = native_endpoint
+      work_off
+      expect(sent.to_a).to eq([['one']])
+      expect(filed(order.target_generation_id)).to eq([hash_of('one')])
     end
 
     # The exchange of a token takes a while, and it carries no text.
@@ -225,6 +407,59 @@ RSpec.describe Embeddings::Lifecycle, 'data through the native adapters', :aggre
       expect(transfers).to eq([native.request('late')])
       expect(filed(current)).to eq([hash_of(Note.find(note.id).plain_text_version)])
       expect(queued).to eq([])
+    end
+
+    it 'resumes a queued note at the first unsent fragment after a token timeout' do
+      note = long_note
+      short_token = { access_token: wire.key('short'), token_type: 'Bearer', expires_in: 1 }
+      sent = native_endpoint(minting: -> { mints == 2 ? raise(Net::ReadTimeout) : short_token })
+      work(take(GenerationWork).sole)
+      fragments = note.fragments.order(:id).pluck(:plain_text_content)
+      expect(fragments.size).to be > 1
+      expect(sent.to_a.flatten).to eq(fragments.first(1))
+      expect(messages.size).to eq(1)
+
+      work_off
+      expect(sent.to_a.flatten).to eq(fragments)
+      expect(filed(current)).to match_array(fragments.map { |text| hash_of(text) })
+    end
+
+    it 'never resends a discarded fragment when a later token timeout defers the rest of the note' do
+      note = long_note
+      next_project = create(:project, organisation: org)
+      short_token = { access_token: wire.key('short'), token_type: 'Bearer', expires_in: 1 }
+      sent = native_endpoint(minting: -> { [2, 3].include?(mints) ? raise(Net::ReadTimeout) : short_token }) do
+        Note.where(id: note.id).update_all(project_id: next_project.id) if transfers.one?
+        0
+      end
+      original = take(GenerationWork).sole
+      work(original)
+      fragments = note.fragments.order(:id).pluck(:plain_text_content)
+      expect(fragments.size).to be > 1
+      expect(sent.to_a.flatten).to eq(fragments.first(1))
+      expect(filed(current)).to be_empty
+
+      retrying, moved = take(GenerationWork).partition { |entry| entry['job_id'] == original['job_id'] }
+      work(retrying.sole)
+      expect(sent.to_a.flatten).to eq(fragments.first(1))
+      work(take(GenerationWork).sole)
+      expect(sent.to_a.flatten).to eq(fragments)
+      expect(filed(current)).to match_array(fragments.drop(1).map { |text| hash_of(text) })
+      expect(note.reload.embeddings_creation_flag).to be_nil
+
+      work(moved.sole)
+      expect(filed(current)).to match_array(fragments.map { |text| hash_of(text) })
+      expect(note.reload.embeddings_creation_flag).to be(true)
+    end
+
+    it 'keeps the first vector without retrying a queued note after an unanswered second request' do
+      note = long_note
+      bodies = sent_bodies
+      on_transfer { bodies.size == 2 ? raise(Net::ReadTimeout) : native_answer(0) }
+      work(take(GenerationWork).sole)
+      expect(bodies.size).to eq(2)
+      expect(filed(current)).to eq([hash_of(note.fragments.order(:id).first.plain_text_content)])
+      expect(messages).to be_empty
     end
 
     it 'answers a search with the error the readers know when there is no token' do

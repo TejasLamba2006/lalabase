@@ -2,6 +2,7 @@
 
 require 'rails_helper'
 require_relative 'work_support'
+require_relative 'native_support'
 
 # The real queue with its rows, and workers that come and go.
 RSpec.describe Embeddings::Lifecycle::WorkJob, :aggregate_failures, :chat_wire, :ci_guard, :real_transactions do
@@ -148,6 +149,29 @@ RSpec.describe Embeddings::Lifecycle::WorkJob, :aggregate_failures, :chat_wire, 
     run(claim(worker))
     expect(sent).to eq([['Words.']])
     expect(rows.finished.count).to eq(2)
+  end
+
+  context 'with a multipart Vertex request' do
+    include_context 'native access', 'google'
+
+    it 'hands the next worker only the ids of sent fragments and resumes without a second transfer' do
+      note = save_note(Array.new(100) { |i| "Part #{i} of the note." }.join(' '))
+      short_token = { access_token: wire.key('short'), token_type: 'Bearer', expires_in: 1 }
+      sent = native_endpoint(minting: -> { mints == 2 ? raise(Net::ReadTimeout) : short_token })
+      run(claim(worker))
+      fragments = note.fragments.order(:id).to_a
+      expect(fragments.size).to be > 1
+      expect(sent.to_a.flatten).to eq([fragments.first.plain_text_content])
+      resumed = SolidQueue::ScheduledExecution.sole.job
+      expect(resumed.arguments.fetch('sent_fragments')).to eq([fragments.first.id])
+      expect(resumed.arguments.to_json).not_to include('of the note', wire.key('short'))
+
+      SolidQueue::ScheduledExecution.update_all(scheduled_at: 1.second.ago)
+      SolidQueue::ScheduledExecution.dispatch_next_batch(10)
+      run(claim(worker))
+      expect(sent.to_a.flatten).to eq(fragments.map(&:plain_text_content))
+      expect(note.reload.embeddings_creation_flag).to be(true)
+    end
   end
 
   it 'has a build that was cut off stand still until somebody settled it' do

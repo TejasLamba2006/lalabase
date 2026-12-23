@@ -18,7 +18,7 @@
       </li>
     <% end %>
   </ul>
-<% else %>
+<% elsif overview&.state != :unclear %>
   <p class="mt-2 text-sm text-muted">
     <%= t('views.organisations.ai_overview.activation.no_recipient') %>
   </p>
@@ -27,7 +27,7 @@
   <p class="mt-2 text-sm text-muted"><%= t('views.organisations.ai_settings.show.chat_unavailable') %></p>
 <% end %>
 <% if overview %>
-  <%= render 'organisations/ai_settings/model_routes', overview: %>
+  <%= render 'organisations/ai_settings/model_routes', overview: overview unless overview.state == :unclear %>
 <% elsif !recipients.key?(:search) %>
   <%= render 'organisations/shared/ai_search_status', organisation: %>
 <% end %>

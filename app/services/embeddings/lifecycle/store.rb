@@ -30,7 +30,7 @@ module Embeddings
       end
 
       private_constant :Generation, :Transition
-      attr_reader :org, :authority, :active, :pending, :history
+      attr_reader :org, :authority, :active, :pending, :history, :selection_tier_key
 
       def initialize(org:, authority:, write:, package_id: nil, tier_key: nil)
         @org = org
@@ -71,6 +71,36 @@ module Embeddings
         org.ai_package_id unless @packages[org.ai_package_id]&.kind == 'custom'
       end
 
+      def recipient(package_id, target)
+        Lalabase::Llm::Factory.generation_recipient(org, package: package(package_id), stamp: target) if target
+      end
+
+      # Only the public facts shown by the settings.
+      Disclosure = Data.define(:name, :recipient, :effective_jurisdiction, :derived_training_usage, :derived_retention)
+
+      def disclosure(package_id, target)
+        selected = package_with_terms(package_id) if package_id
+        Disclosure.new(selected&.name, recipient(package_id, target), selected&.effective_jurisdiction,
+                       selected&.derived_training_usage, selected&.derived_retention)
+      end
+
+      # The current search can still use a different package from the one
+      # selected. Only attribute its terms to a recipient we can still verify.
+      def active_disclosure
+        return unless active
+
+        id = active.approval.fetch('package_id')
+        current = generation(active)
+        known = begin
+          current.compare(target(id, retained: current)) == :same
+        rescue Refused
+          false
+        end
+        return disclosure(id, current) if known
+
+        Disclosure.new(id && package_with_terms(id)&.name, :unknown, nil, nil, nil)
+      end
+
       def target(package_id, retained: nil)
         @targets[[package_id, retained]] ||= Lalabase::Llm::Factory.generation_target(org, package: package(package_id), authority:, retained:)
       end
@@ -88,15 +118,21 @@ module Embeddings
         credential.present? && !AiPackage.unavailable_vertex_region(credential:, model:)
       end
 
-      # Whether a request in this form can bring vectors of this length. OpenAI
-      # answers without the field in one length only. What length a compatible
-      # endpoint answers in is its own business, and is seen at the answer.
+      # Only apply known native lengths to the original provider. A compatible
+      # endpoint may give a deployment the same name with a different length.
+      NATIVE_DIMENSIONS = {
+        AiCredential::PROVIDER_OPENAI => { 'text-embedding-3-small' => 1536, 'text-embedding-3-large' => 3072, 'text-embedding-ada-002' => 1536 }.freeze,
+        AiCredential::PROVIDER_GOOGLE => { 'text-embedding-005' => 768, 'text-multilingual-embedding-002' => 768, 'gemini-embedding-001' => 3072 }.freeze
+      }.freeze
+
       def profile_fits?(target)
+        native = NATIVE_DIMENSIONS.dig(target.provider, target.model)
+        return false if native && target.dims > native
         return target.profile == Lalabase::Llm::GoogleVertexProvider::OUTPUT_DIMENSIONALITY_PROFILE if target.provider == AiCredential::PROVIDER_GOOGLE
 
         case target.profile
         when Lalabase::Llm::OpenAiProvider::NATIVE_PROFILE
-          target.provider != AiCredential::PROVIDER_OPENAI || target.dims == Lalabase::Llm::Provider::DEFAULT_EMBEDDING_DIMS
+          target.provider != AiCredential::PROVIDER_OPENAI || target.dims == (native || Lalabase::Llm::Provider::DEFAULT_EMBEDDING_DIMS)
         when Lalabase::Llm::OpenAiProvider::DIMENSIONS_PROFILE
           Lalabase::Llm::OpenAiProvider::EMBEDDING_DIMS_UNSUPPORTED_MODEL_MARKERS.none? { |marker| target.model.include?(marker) }
         end
@@ -192,13 +228,33 @@ module Embeddings
 
       private
 
+      def package_with_terms(id)
+        catalogue = AiPackage.where(kind: AiPackage::CURATED)
+        if @write
+          # Approval uses READ COMMITTED. Read both sides of the comparison
+          # and the terms of every tier together in a single statement.
+          @disclosed ||= catalogue.where(id: @packages.keys).eager_load(AiPackage::CUSTOMER_CLAIMS).index_by(&:id)
+          return @disclosed[id]
+        end
+
+        @disclosed ||= catalogue.where(id: @packages.keys).with_customer_claims.index_by(&:id)
+        @disclosed[id]
+      end
+
       # The orders name the packages to lock before they are locked themselves.
       # Under the lock on the organisation nobody else can add or finish one.
       def load_access(package_id, tier_key)
         load_orders(lock: false)
         named = [org.ai_package_id, package_id, *[active, pending].compact.map { |row| row.approval['package_id'] }]
         @packages = by_id(AiPackage, named)
-        @tier = kept(AiPackageTier).find_by(ai_package_id: package_id, key: tier_key) if @packages.key?(package_id) && tier_key.is_a?(String)
+        if @packages.key?(package_id)
+          # A review uses the tier in force on an existing choice or the
+          # card's default for a new one. An explicit offer must still match.
+          expected = package_id == selected_package_id ? org.ai_package_tier_key : AiPackageTier::DEFAULT_KEY
+          tier_key ||= expected
+          @tier = kept(AiPackageTier).find_by(ai_package_id: package_id, key: tier_key) if tier_key.is_a?(String)
+          @selection_tier_key = expected if @tier&.key == expected
+        end
         accesses = by_id(AiCredential, [*@packages.values.map(&:embedding_credential_id), @tier&.chat_credential_id])
         @packages.each_value { |row| row.association(:embedding_credential).target = accesses[row.embedding_credential_id] }
         @tier&.association(:chat_credential)&.target = accesses[@tier.chat_credential_id]

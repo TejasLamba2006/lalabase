@@ -183,13 +183,15 @@ module Organisations
       # represents a switch back to own access. A missing field is no choice.
       id = params[:ai_package_id]
       return invalid_package_selection unless valid_package_value?(id)
-      return if embedding_review && answered_by_review?
+
+      review = embedding_review
+      return if review && answered_by_review?(review)
 
       result = Actors::SelectAiPackage.call(
         organisation: @organisation,
         params: { ai_package_id: id, selection_token: params[:selection_token],
                   ai_package_tier_key: params[:ai_package_tier_key].presence },
-        current_user: current_user
+        current_user: current_user, review:
       )
 
       if result.success?
@@ -333,10 +335,10 @@ module Organisations
     # checked first. Either is answered here and never reaches the package actor,
     # whose jobs would build the standard index as well. What is left moves
     # nothing for the search and is an ordinary choice.
-    def answered_by_review?
+    def answered_by_review?(review)
       return true unless load_reviewed_package
 
-      outcome = embedding_review.decide(organisation: @organisation, user: current_user, package: @target_package, token: params[:offer_token])
+      outcome = review.decide(organisation: @organisation, user: current_user, package: @target_package, token: params[:offer_token])
       return false unless outcome
 
       message = helpers.embedding_review_text("outcomes.#{outcome.state}", reason: (helpers.embedding_review_text("reasons.#{outcome.reason}") if outcome.reason))
@@ -357,25 +359,19 @@ module Organisations
       return true if id == ''
 
       if valid_package_value?(id)
-        @target_package = published_package(id) || (current_package_claims(id) if id == @organisation.ai_package_id)
+        candidates = id == @organisation.ai_package_id ? AiPackage.where(kind: AiPackage::CURATED) : AiPackage.published
+        @target_package = candidates.includes(:embedding_credential, tiers: :chat_credential).find_by(id:)
         return true if @target_package
       end
       invalid_package_selection
       false
     end
 
-    # Also a withdrawn one. Any other kind of row stands for the own configuration.
-    def current_package_claims(id)
-      AiPackage.where(kind: AiPackage::CURATED).with_customer_claims.find_by(id:)
-    end
-
-    # What is said about today belongs to the access the active model was approved
-    # for, which is not always the package that is chosen now. Where that access
-    # has changed since, nothing on record describes the recipient of today.
+    # The review distinguishes a package choice from a change of search model.
+    # The latter can have a different source, or one that is no longer known.
     def load_reviewed_claims
-      today = @model_check.today
-      @current_package = current_package_claims(today ? today.package_id : @organisation.ai_package_id)
-      compare_claims(known: today.nil? || today.known)
+      @current_package = @model_check.source
+      compare_claims(known: @model_check.source_known?, target: @model_check.destination)
     end
 
     # Membership-scoped lookup (overrides BaseController#set_organisation).
@@ -590,19 +586,20 @@ module Organisations
     # What both sides claim, and how the claims move. known: false says that the
     # package of today describes another access than the one in use: its claims
     # would be about somebody else, so that side states nothing.
-    def compare_claims(known: true)
+    def compare_claims(known: true, target: @target_package)
       today = @current_package if known
+      @target_package_name = (target || @target_package)&.name
       @current_jurisdiction = today&.effective_jurisdiction
-      @target_jurisdiction = @target_package&.effective_jurisdiction
+      @target_jurisdiction = target&.effective_jurisdiction
       @jurisdiction_change = known ? jurisdiction_change : :unstated
       # T7: what happens to the content, not only where it is processed.
       # `@current_package` is nil for "Eigene Konfiguration", `derived_*` returns
       # nil for self_hosted. Both paths end the same way here, and the jurisdiction
       # line already describes both. That is why nothing is derived from them.
       @current_training = today&.derived_training_usage
-      @target_training = @target_package&.derived_training_usage
+      @target_training = target&.derived_training_usage
       @current_retention = today&.derived_retention
-      @target_retention = @target_package&.derived_retention
+      @target_retention = target&.derived_retention
       @training_change = training_change
     end
 

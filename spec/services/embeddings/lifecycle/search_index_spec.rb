@@ -263,6 +263,65 @@ RSpec.describe Embeddings::Lifecycle::SearchIndex, :ci_guard, :real_transactions
       expect(ids(nearest(query))).to eq([words.id])
     end
 
+    context 'when the text and its vector are replaced under the same id' do
+      let!(:capability) do
+        create(:project_capability, project:, description: 'old').tap { |record| store_vector(record, direction(10), generation_id: current) }
+      end
+
+      def replace_capability
+        participant = described_class::Participant.new(authority:)
+        Embeddings::SourceChanges.with(participant) { ProjectCapability.find(capability.id).update!(description: 'new') }
+        described_class::Writer.call(organisation_id: org.id, authority:, type: 'ProjectCapability', ids: [capability.id])
+      end
+
+      def replace_after(target)
+        allow(target).to receive(:call).and_wrap_original do |original, **options|
+          original.call(**options).tap do
+            allow(target).to receive(:call).and_call_original
+            writer, = in_thread(:replace, tenant: org) { replace_capability }
+            expect(values_of(writer).sole).to eq([capability.id])
+          end
+        end
+      end
+
+      it 'drops the previous text when confirming the hits' do
+        query = ask
+        replace_after(described_class::Neighbors)
+        expect(nearest(query, type: 'ProjectCapability').map { |hit| hit.record.description }).to be_empty
+        expect(stored(current, type: 'ProjectCapability').fetch(capability.id).first).to eq(hash_of('new'))
+      end
+
+      it 'does not combine an earlier hit with its replacement vector' do
+        query = ask
+        expect(ids(nearest(query, type: 'ProjectCapability'))).to eq([capability.id])
+        next_operation
+        expect(replace_capability).to eq([capability.id])
+        next_operation
+        access_changed { index.vectors(embeddable_type: 'ProjectCapability', organisation: org, ids: [capability.id], query_vector: query) }
+      end
+
+      it 'does not let a second lookup replace the text already shown for the same query' do
+        query = ask
+        2.times do
+          expect(nearest(query, type: 'ProjectCapability').sole.record.description).to eq('old')
+        end
+        next_operation
+        expect(replace_capability).to eq([capability.id])
+
+        access_changed { nearest(query, type: 'ProjectCapability', with_vectors: true) }
+        next_operation
+        access_changed { index.vectors(embeddable_type: 'ProjectCapability', organisation: org, ids: [capability.id], query_vector: query) }
+        expect(nearest(ask, type: 'ProjectCapability').sole.record.description).to eq('new')
+      end
+
+      it 'drops a vector replaced between both reads even for a record found by words alone' do
+        query = ask
+        next_operation
+        replace_after(described_class::Readable)
+        expect(index.vectors(embeddable_type: 'ProjectCapability', organisation: org, ids: [capability.id], query_vector: query).keys).to be_empty
+      end
+    end
+
     it 'tells a complete scope from one with an unseen source' do
       query = ask
       scope = Fragment.where(fragmentable_type: 'Ticket')

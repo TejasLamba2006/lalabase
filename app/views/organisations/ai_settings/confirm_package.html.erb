@@ -45,9 +45,17 @@
       <%= embedding_review_text('check.title') %>
     </h2>
     <p class="mt-2 break-words text-sm text-body">
-      <%= embedding_review_text('check.intro', target: @target_package&.name || t('views.organisations.ai_settings.packages.custom.title')) %>
+      <%= embedding_review_text('check.intro', target: @target_package_name || t('views.organisations.ai_settings.packages.custom.title')) %>
     </p>
-    <%= render 'organisations/ai_settings/model_check', check: @model_check, package: @target_package %>
+    <% if @model_check.state == :unclear %>
+      <%# A failed read cannot establish that either model or access is absent. %>
+      <section class="mt-4 text-sm text-body" data-model-check="<%= @model_check.verdict %>">
+        <p><%= embedding_review_text('states.unclear.body') %></p>
+        <p class="mt-2"><%= embedding_review_text('check.verdicts.refused') %> <%= embedding_review_text('next_steps.unclear') %></p>
+      </section>
+    <% else %>
+      <%= render 'organisations/ai_settings/model_check', check: @model_check, package: @target_package %>
+    <% end %>
   <% else %>
   <h2 class="text-lg font-bold text-cream-900">
     <i class="bi bi-arrow-left-right mr-2"></i>
@@ -166,7 +174,7 @@
       icon: "arrow-left-right",
       form: { action: select_package_organisation_ai_settings_path(@organisation),
               method: :post,
-              params: Actors::SelectAiPackage.selection_params(@organisation, package: @target_package) }
+              params: ai_package_selection_fields(@organisation, package: @target_package, mode: @package_mode) }
     ) do %>
       <%= t('views.organisations.ai_settings.packages.switch.confirm_button') %>
     <% end %>

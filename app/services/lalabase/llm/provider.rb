@@ -43,9 +43,23 @@ module Lalabase
       # endpoint as the same 400, so user-facing copy may name where to look and must
       # not claim the customer misconfigured anything.
       class RequestRefusedError < Error; end
+
+      # A successful request can be billed even when its answer is unusable.
+      class EmbeddingResponseError < Error
+        attr_reader :total_tokens
+
+        def initialize(message = nil, total_tokens: nil, **)
+          super(message, **)
+          @total_tokens = total_tokens
+        end
+      end
+
       # An embedding endpoint returned a vector whose dimension does not match the
       # space's expected dimension — raised by #guard_dimensions (see there).
-      class DimensionMismatchError < Error; end
+      class DimensionMismatchError < EmbeddingResponseError; end
+
+      # The response does not represent the input in the approved model.
+      class InvalidEmbeddingError < EmbeddingResponseError; end
 
       # The answer hit max_tokens before a single word of it was written: a thinking
       # model can spend the whole limit on its thoughts. Still an Error, so every
@@ -110,8 +124,8 @@ module Lalabase
       # @param organisation [Organisation, nil] For usage tracking.
       # @param uri_base [String, nil] Custom base URL for OpenAI-compatible endpoints
       #   (ignored by OpenAiProvider, which always talks to api.openai.com).
-      # @param embedding_model [String, nil] Configured embedding model; only read by
-      #   providers without a sane built-in default (OpenAiCompatibleProvider).
+      # @param embedding_model [String, nil] Model selected by the factory for
+      #   embedding requests. A chat adapter needs none.
       # @param chat_model [String, nil] The model selected by the organisation or
       #   supplied by its package tier. Without it only a model list may be requested.
       # @param chat_guard [Proc, nil] Factory check for an organisation's chat access.
@@ -228,10 +242,10 @@ module Lalabase
         raise NotImplementedError
       end
 
-      # Embeddings — only supported by providers that have an embedding model
-      # (OpenAiProvider, OpenAiCompatibleProvider). Anthropic raises here.
-      def embed(text:, model: nil) # rubocop:disable Lint/UnusedMethodArgument
-        raise NotSupportedError, "Embeddings not supported by #{self.class.provider_name}"
+      # Project indexing uses the vector-only calls. Do not silently take
+      # the first of several answers or a vector for a different text.
+      def embed(text:, model: nil)
+        embed_with_usage(text:, model:) { |positions| verify_embedding_positions!(positions, 1) }.fetch(:embedding)
       end
 
       # Embeddings WITH token usage — the metering entry point (S3). Returns
@@ -245,13 +259,17 @@ module Lalabase
         raise NotSupportedError, "Embeddings not supported by #{self.class.provider_name}"
       end
 
-      # Batch embeddings — concrete providers should override for efficiency.
-      # Delegates so #embed_batch_with_usage is the ONE batch call site, exactly
-      # as #embed delegates to #embed_with_usage. Any other arrangement lets a
-      # provider answer the two differently, and the metered path is then the one
-      # nobody exercises.
+      # Validate each single-text response before sending the next input.
+      # Providers supporting a batch still receive one request for all texts.
       def embed_batch(texts:, model: nil)
-        embed_batch_with_usage(texts: texts, model: model)[:embeddings]
+        return texts.map { |text| embed(text:, model:) } if self.class.texts_per_embedding_request == 1
+
+        positions = nil
+        vectors = embed_batch_with_usage(texts:, model:) { |reported| positions = reported }.fetch(:embeddings)
+        # SymbolPersistence checks the count against the inputs. Also check
+        # that each returned vector belongs at its place in that list.
+        verify_embedding_positions!(positions, vectors.size) if positions.present?
+        vectors
       end
 
       # Batch embeddings WITH token usage — the metering twin of #embed_batch
@@ -276,6 +294,16 @@ module Lalabase
         yield positions if block_given?
         { embeddings: results.map { |r| r[:embedding] },
           total_tokens: results.sum { |r| r[:total_tokens].to_i } }
+      end
+
+      # After adapter sorting every position must occur once. Some endpoints
+      # return ordered results without any index fields. Generation batches
+      # require explicit positions even for an otherwise ordered response.
+      def self.embedding_positions_match?(positions, count:, allow_missing: false)
+        return false unless positions.size == count
+        return true if allow_missing && positions.all?(&:nil?)
+
+        positions.each_with_index.all? { |position, index| position.eql?(index) }
       end
 
       # Lightweight probe for the settings "test connection" button. MUST NOT spend
@@ -456,6 +484,12 @@ module Lalabase
 
       protected
 
+      def verify_embedding_positions!(positions, count)
+        return if Provider.embedding_positions_match?(positions, count:, allow_missing: true)
+
+        raise InvalidEmbeddingError, 'Embedding positions do not match the returned vectors'
+      end
+
       # A caller override is valid only on an already configured chat access.
       # In particular, an embedding adapter cannot be used for chat by passing model:.
       def chat_model_for(override)
@@ -504,6 +538,20 @@ module Lalabase
         self.class::STOP_REASON_MAP.fetch(raw.to_s, raw.to_s)
       end
 
+      # Some endpoints omit usage or encode counts as strings or JSON floats.
+      def embedding_token_count(usage, key)
+        return 0 if usage.nil?
+
+        raise InvalidEmbeddingError, 'Invalid embedding usage' unless usage.is_a?(Hash)
+
+        count = usage[key]
+        return 0 if count.nil?
+        return count.to_i if count.is_a?(String) && count.match?(/\A\d+\z/)
+        return count.to_i if count.is_a?(Numeric) && count.finite? && count >= 0 && count == count.to_i
+
+        raise InvalidEmbeddingError, 'Invalid embedding token count'
+      end
+
       # Dimension guard: a vector whose length ≠ #expected_embedding_dims must fail
       # loudly HERE instead of as a pgvector 22000 on INSERT, far from the cause.
       # The expectation is the configured dim when set (so a 1024-space accepts
@@ -512,14 +560,18 @@ module Lalabase
       # store is checked — OpenAiCompatibleProvider inherits that path, and
       # GoogleVertexProvider (native 3072, truncated via outputDimensionality) guards
       # its own vectors the same way.
-      def guard_dimensions(vector)
+      def guard_dimensions(vector, total_tokens: nil)
         expected = expected_embedding_dims
         dims = vector.respond_to?(:length) ? vector.length : nil
         unless dims == expected
-          raise DimensionMismatchError,
-                "Embedding endpoint returned #{dims.inspect} dimensions, expected #{expected}"
+          message = "Embedding endpoint returned #{dims.inspect} dimensions, expected #{expected}"
+          raise DimensionMismatchError.new(message, total_tokens:)
         end
-        vector
+
+        # A writer can silently coerce a null or a string to zero.
+        return vector if vector.is_a?(Array) && vector.all? { |value| value.is_a?(Numeric) && value.real? && value.finite? }
+
+        raise InvalidEmbeddingError.new('Invalid embedding values', total_tokens:)
       end
 
       # The error for an answer with an HTTP error status: the class by

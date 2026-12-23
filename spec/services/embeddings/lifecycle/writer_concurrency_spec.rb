@@ -147,6 +147,19 @@ RSpec.describe Embeddings::Lifecycle::Writer, :aggregate_failures, :chat_wire, :
     values_of(thread).sole
   end
 
+  it 'takes the advisory lock again on a second pass with query caching enabled' do
+    id = one.id
+    ApplicationRecord.cache do
+      2.times do
+        next_operation
+        Embeddings::Lifecycle::Claims.alone(name: [current, 'Fragment', id]) do
+          expect { free?(id) }.to raise_error(Embeddings::Lifecycle::Deferred, 'busy')
+        end
+        expect(free?(id)).to be(true)
+      end
+    end
+  end
+
   it 'gives its claims back on every way out' do
     id = one.id
     writing(id).call
@@ -165,6 +178,20 @@ RSpec.describe Embeddings::Lifecycle::Writer, :aggregate_failures, :chat_wire, :
     next_operation
     expect { writing(id).call }.to raise_error(NoMemoryError)
     expect(free?(id)).to be(true)
+  end
+
+  it 'does not strand the lock if the connection is replaced just before acquisition' do
+    id = one.id
+    allow_any_instance_of(Embeddings::Lifecycle::Claims).to receive(:take).and_wrap_original do |original|
+      db.disconnect!
+      original.call
+    end
+
+    expect { writing(id).call }.to raise_error(Embeddings::Lifecycle::Deferred, 'conflict')
+    expect(wire.calls).to eq([])
+    expect(free?(id)).to be(true)
+  ensure
+    db.disconnect!
   end
 
   it 'sends nothing once the connection that held the claims is gone' do

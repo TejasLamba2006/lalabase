@@ -13,7 +13,7 @@ module NativeEmbeddings
 
   WIRES = {
     'openai' => Wire.new('text-embedding-3-large', 'api.openai.com', '/v1/embeddings', false),
-    'google' => Wire.new('text-multilingual-embedding-002', 'europe-west3-aiplatform.googleapis.com',
+    'google' => Wire.new('gemini-embedding-001', 'europe-west3-aiplatform.googleapis.com',
                          '/v1/projects/sample/locations/europe-west3/publishers/google/models/%s:predict', true)
   }.freeze
 

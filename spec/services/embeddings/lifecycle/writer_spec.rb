@@ -166,6 +166,18 @@ RSpec.describe Embeddings::Lifecycle::Writer, :aggregate_failures, :chat_wire, :
       expect(wire.calls.map { |call| call[3] }).to eq(%w[first second])
     end
 
+    it 'defers when a build reserves between resolving the writer and reading the input' do
+      order = start(approve(kind: 'selection', package_id: publish('second').id))
+      sent = endpoint
+      allow(described_class::Claims).to receive(:hold).and_wrap_original do |original, **options, &block|
+        step(:reserve, order, units: 0)
+        original.call(**options, &block)
+      end
+      refused(:unsettled, described_class::Deferred) { write(part) }
+      expect(sent).to be_empty
+      expect(stored(order.target_generation_id)).to be_empty
+    end
+
     it 'is closed while paused, unsettled, switched off or withdrawn' do
       part
       sent = endpoint
@@ -319,6 +331,25 @@ RSpec.describe Embeddings::Lifecycle::Writer, :aggregate_failures, :chat_wire, :
       expect(write(part)).to eq([part.id])
       expect(sent.size).to eq(1)
       expect(tries).to eq(2)
+    end
+
+    [false, true].each do |changed|
+      it "reports only committed vectors after rollback when the source #{changed ? 'changed' : 'stayed'}" do
+        part
+        sent = endpoint
+        tries = 0
+        allow_any_instance_of(Embeddings::Lifecycle).to receive(:commit).and_wrap_original do |original, route, &store|
+          rewrite(part, 'after') if changed && tries == 1
+          original.call(route) do |transaction|
+            store.call(transaction).tap { raise ActiveRecord::LockWaitTimeout, 'synthetic' if (tries += 1) == 1 }
+          end
+        end
+
+        expect(write(part)).to eq(changed ? [] : [part.id])
+        expect(stored(current).keys).to eq(changed ? [] : [part.id])
+        expect(sent).to eq([['before']])
+        expect(tries).to eq(2)
+      end
     end
 
     it 'gives up without a second request when the lock never comes' do

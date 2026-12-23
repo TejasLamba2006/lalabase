@@ -51,13 +51,16 @@ module Embeddings
       def pending? = @pending
 
       # True when something has to be sent.
-      def pack(route)
-        @lifecycle.read(route) do |store|
-          inputs = judge(store.org, route)
+      def pack(route, sent_ids: nil)
+        @lifecycle.read(route, before_send: true) do |store|
+          inputs = judge(store.org, route, packing: true)
           inputs.select! { |id, input| @hashes[id] == input.source_hash } if @hashes
           kept = existing(store.org, route)
           @done, open = inputs.values.partition { |input| kept[input.id] == input.source_hash }
           @done.map!(&:id)
+          # A discarded answer must neither be sent again by this retry nor
+          # count as done. A different job may still have filled the gap.
+          open.reject! { |input| sent_ids.include?(input.id) } if sent_ids
           @inputs = open.sort_by(&:id)
           @texts = texts(store.org)
         end
@@ -67,19 +70,20 @@ module Embeddings
       # The block is asked last, in the same look at the database.
       def deliver(route, &)
         answer = @lifecycle.embed(route:, input: @texts) { |org| still_open!(org, route, &) }
-        @vectors = Answer.vectors!(answer, inputs: @inputs.size, dims: route.target.dims)
+        @vectors = answer.vectors
       end
 
-      # Inside Lifecycle#commit.
+      # Inside Lifecycle#commit. The caller counts these ids only when the
+      # transaction commits. A rolled back attempt can have a different result.
       def store(org, route)
         now = judge(org, route)
         rows = @inputs.zip(@vectors).filter_map { |input, vector| row(route, input, vector) if now[input.id] == input }
         Vector.upsert_all(rows, update_only: %i[source_hash embedding embedded_at], record_timestamps: false) if rows.any?
-        @done += rows.pluck(:embeddable_id)
+        rows.pluck(:embeddable_id)
       end
 
-      # The answer is here and was paid for. A lock that is taken for the
-      # moment is no reason to lose it, and never one to ask again.
+      # Retry only the local write. A busy lock should neither lose a paid
+      # answer nor strand the reservation of an unsent request.
       def self.persist
         tries = 0
         begin
@@ -102,9 +106,11 @@ module Embeddings
         @sent = true
       end
 
-      def judge(org, route)
+      def judge(org, route, packing: false)
         inputs = Preflight::Sources.new(organisation: org, target: route.target, only: { @type => @ids }, cuts: @cuts).each_batch.to_a.flatten
-        @pending = inputs.any? { |input| input.reason == PENDING }
+        # Only the packing decision says what was left out. A repository
+        # may start or finish indexing while the other texts are away.
+        @pending = inputs.any? { |input| input.reason == PENDING } if packing
         inputs.select { |input| input.status == :ready }.index_by(&:id)
       end
 

@@ -99,7 +99,7 @@ module Embeddings
 
       # Where it may not be settled from here any more, that is left to a command.
       def give_back
-        command(:settle, batch_id: @order.inflight_batch.fetch('id'))
+        Shipment.persist { command(:settle, batch_id: @order.inflight_batch.fetch('id')) }
       rescue Refused
         nil
       end

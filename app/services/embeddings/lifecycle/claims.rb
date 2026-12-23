@@ -55,7 +55,7 @@ module Embeddings
 
       private
 
-      def live_session = @connection.select_value('SELECT pg_backend_pid()')
+      def live_session = ApplicationRecord.uncached { @connection.select_value('SELECT pg_backend_pid()') }
 
       def take
         patience = @connection.select_value('SHOW lock_timeout')
@@ -68,17 +68,31 @@ module Embeddings
       end
 
       def try
-        raise Deferred, :busy unless call('pg_try_advisory_lock').all?
+        acquired = call('pg_try_advisory_lock')
+        return if acquired.all?
+
+        @keys = @keys.zip(acquired).filter_map { |key, held| key if held }
+        raise Deferred, :busy
       end
 
       def call(function)
         list = @keys.map { |key| Integer(key) }.join(', ')
-        @connection.select_values("SELECT #{function}(key) FROM unnest(ARRAY[#{list}]::bigint[]) AS key")
+        # These SELECTs change the session. A cached success on a second
+        # pass would let two workers believe they both hold the same lock.
+        ApplicationRecord.uncached do
+          @connection.select_values("SELECT #{function}(key) FROM unnest(ARRAY[#{list}]::bigint[]) AS key")
+        end
       end
 
       # What cannot be given back goes with the connection.
       def give_back
-        call('pg_advisory_unlock') if live_session == @session
+        return if @keys.empty?
+
+        # A reconnect just before acquisition can leave the replacement
+        # session holding our locks. Do not return it to the pool in doubt.
+        return @connection.disconnect! if live_session != @session
+
+        call('pg_advisory_unlock')
       rescue ActiveRecord::ActiveRecordError
         @connection.disconnect!
       end

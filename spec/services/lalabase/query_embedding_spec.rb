@@ -99,6 +99,7 @@ RSpec.describe Lalabase::QueryEmbedding do
 
       expect(spy_provider).to have_received(:embed_with_usage)
         .with(text: 'hello', model: 'text-embedding-ada-002')
+      expect(AiUsage.sole).to have_attributes(model_used: active_space.embedding_model, tokens_used: 5)
     end
 
     it 'asks the Factory for the ACTIVE space, never the configured one' do

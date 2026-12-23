@@ -84,35 +84,18 @@ module EmbeddingReviewHelper
     recipients = Lalabase::Llm::Factory.activation_recipients(organisation).except(:search, :indexing)
     regions = Lalabase::Llm::Factory.activation_regions(organisation).except(:search, :indexing)
     open = { search: overview.search, indexing: overview.indexing }.reject { |_, way| way.reason }
-    packages = AiPackage.includes(:embedding_credential).where(id: open.values.filter_map(&:package_id)).index_by(&:id)
     open.each do |task, way|
-      recipients[task], regions[task] = embedding_review_recipient(organisation, packages[way.package_id], way.stamp)
+      recipients[task], regions[task] = way.recipient
     end
     [recipients.compact, regions]
   end
 
-  # Who gets the texts for a model through the access of a package, and where
-  # that is. nil without an access.
-  def embedding_review_recipient(organisation, package, stamp)
-    stamp && Lalabase::Llm::Factory.generation_recipient(organisation, package:, stamp:)
-  end
-
-  # The recipient of the active model can only be named while the access it was
-  # approved for is still the same one. package: whose access that was.
-  def embedding_review_today(organisation, check, package)
-    return :unknown unless check.today&.known
-
-    embedding_review_recipient(organisation, package, check.active)
-  end
-
-  # What the quota means for the estimate, in one word of the texts. In its
-  # grace the budget itself is used up. Without a price there is no estimate it
-  # could be held against.
+  # The grace buffer still permits requests despite an empty monthly budget.
   def embedding_review_quota(estimate)
-    return estimate.quota if %i[exhausted unknown not_counted].include?(estimate.quota)
+    return estimate.quota if %i[grace exhausted unknown not_counted].include?(estimate.quota)
     return :unknown if estimate.basis == :unknown
 
-    estimate.short || estimate.quota == :grace ? :short : :within
+    estimate.short ? :short : :within
   end
 
   # An amount in the one unit its price was named in. Euros keep two decimals

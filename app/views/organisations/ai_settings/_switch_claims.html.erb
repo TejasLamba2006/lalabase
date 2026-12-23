@@ -1,4 +1,4 @@
-<%# locals: (heading:, note: nil, today_unknown: nil) %>
+<%# locals: (heading:, note: nil, today_unknown: nil, model_only: false) %>
 <%# What changes legally. The two claims side by side, each with the
     restricting addendum the card shows, so the comparison reads in the same
     words the customer chose the package in.
@@ -12,14 +12,14 @@
   <% if note %><p class="mt-1 text-sm text-body"><%= note %></p><% end %>
 
   <div class="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-4">
-    <% [[t('views.organisations.ai_settings.packages.switch.side_today'), @current_package,
+    <% target_label = model_only ? embedding_review_text('check.candidate') : t('views.organisations.ai_settings.packages.switch.side_after') %>
+    <% [[t('views.organisations.ai_settings.packages.switch.side_today'), @current_package&.name,
          @current_jurisdiction, @current_training, @current_retention, today_unknown],
-        [t('views.organisations.ai_settings.packages.switch.side_after'), @target_package,
-         @target_jurisdiction, @target_training, @target_retention]].each do |label, package, jurisdiction, training_usage, retention, unknown| %>
+        [target_label, @target_package_name, @target_jurisdiction, @target_training, @target_retention]].each do |label, name, jurisdiction, training_usage, retention, unknown| %>
       <div>
         <p class="text-xs font-bold text-cream-700 uppercase tracking-wide"><%= label %></p>
         <p class="mt-1 text-sm font-bold text-cream-900">
-          <%= package&.name || t('views.organisations.ai_settings.packages.custom.title') %>
+          <%= name || t('views.organisations.ai_settings.packages.custom.title') %>
         </p>
         <%# Since T7 the same two badges as on the card, in the same order:
             the comparison should read in exactly the words in which the
@@ -55,22 +55,19 @@
     <% end %>
   </div>
 
-  <%# The one-line verdict. Four cases rather than three: a package that claims
-      nothing must not be reported as an improvement OR as a deterioration
-      (see AiSettingsController#jurisdiction_change). %>
-  <p class="mt-4 text-sm font-bold text-cream-900">
-    <%= t("views.organisations.ai_settings.packages.switch.jurisdiction_change.#{@jurisdiction_change}") %>
-  </p>
-
-  <%# T7: the same construction, one axis deeper. nil means NO line: if either
-      side says nothing about training, there is nothing to compare, and the
-      jurisdiction line above already explains why (self_hosted or "Eigene
-      Konfiguration"). This case is deliberately NOT turned into a sentence:
-      that was exactly the defect the #437 review removed from the neighbouring
-      method four times. %>
-  <% if @training_change %>
-    <p class="mt-2 text-sm font-bold text-cream-900">
-      <%= t("views.organisations.ai_settings.packages.switch.training_change.#{@training_change}") %>
+  <%# The strictest claims may come from a chat tier. Approving a search model
+      leaves that tier and the package choice untouched. %>
+  <% if model_only %>
+    <p class="mt-4 text-sm font-bold text-cream-900"><%= embedding_review_text('check.model_only') %></p>
+  <% else %>
+    <p class="mt-4 text-sm font-bold text-cream-900">
+      <%= t("views.organisations.ai_settings.packages.switch.jurisdiction_change.#{@jurisdiction_change}") %>
     </p>
+    <%# No verdict about training if either side makes no claim. %>
+    <% if @training_change %>
+      <p class="mt-2 text-sm font-bold text-cream-900">
+        <%= t("views.organisations.ai_settings.packages.switch.training_change.#{@training_change}") %>
+      </p>
+    <% end %>
   <% end %>
 </div>

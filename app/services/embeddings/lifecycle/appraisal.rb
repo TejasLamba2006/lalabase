@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 # What it would mean to approve one choice, measured for that very target.
-# Entry point: report, moves?
+# Entry point: report, moves?, selection_params
 module Embeddings
   class Lifecycle
     # Everything a person is shown in front of an approval comes from one look,
@@ -10,26 +10,39 @@ module Embeddings
     # It says how much there is to do. What may be spent is the price of the
     # offer, which only the authority can name.
     class Appraisal
-      Report = Data.define(:decision, :candidate, :moves, :refusal, :offer, :today, :estimate, :progress, :missing, :unresolved, :source_kept)
+      Report = Data.define(:decision, :candidate, :chosen, :ordered, :refusal, :offer, :today, :estimate, :progress, :missing, :unresolved,
+                           :source_kept, :source, :destination, :choice)
+      Choice = Data.define(:params, :chat)
       # The target the way the estimate reads one.
       Priced = Data.define(:provider, :model, :dims, :profile, :kind, :credential)
-      Progress = Data.define(:held, :expected)
+      Progress = Data.define(:held, :expected, :incomplete)
 
       def initialize(store:)
         @store = store
         @org = store.org
       end
 
-      def report(actor:, package_id:, tier_key:)
+      def report(actor:, package_id:)
         @decision = Resolution.new(store: @store).decision(outlook: true)
         @candidate = candidate(package_id)
         moves = moves_to?(@candidate)
-        offer = offer(actor:, package_id:, tier_key:) if moves && @decision.order.nil?
-        # The one costly step, a pass over every text. Nothing asks for it while
-        # nothing would be built. Beside an order it counts the progress of that
-        # one, and estimates no choice that stays with what is there.
-        measure(package_id, estimated: moves) if @org.ai_enabled? && (moves || @decision.order)
-        Report.new(decision: @decision, candidate: @candidate, moves:, refusal: @refusal, offer:, today:,
+        offer = offer(actor:, package_id:, tier_key: @store.selection_tier_key) if moves && @decision.order.nil?
+        # Two packages can share a deployment but make different promises.
+        # Only the package named in the order is approved for this target.
+        ordered = @decision.order && @candidate == @decision.approved && package_id == @store.pending.approval.fetch('package_id')
+        # One pass over the texts covers both progress and the estimate.
+        restoring = ordered && @decision.order_scope != 'full'
+        measure(package_id, estimated: moves && !restoring) if @org.ai_enabled? && (moves || @decision.order)
+        active = @store.active_disclosure
+        current = { package_id: @store.active.approval.fetch('package_id'), known: active.recipient != :unknown, recipient: active.recipient } if active
+        destination = @store.disclosure(package_id, @candidate)
+        chosen = @store.selected_package_id == package_id
+        choice = ordinary_choice(package_id, destination) unless moves || chosen
+        # A package change compares the chosen packages. A model change
+        # compares the accesses behind the search, which can be different.
+        source = active && !choice ? active : selected_terms
+        Report.new(decision: @decision, candidate: @candidate, chosen:, ordered:, refusal: @refusal, offer:, today: current,
+                   source:, destination:, choice:,
                    estimate: @estimate&.report, progress: @progress, missing: @missing, unresolved: @unresolved,
                    source_kept: @store.pending&.approval&.fetch('keep_source'))
       end
@@ -40,17 +53,47 @@ module Embeddings
         moves_to?(candidate(package_id))
       end
 
-      private
+      # Repeat only the eligibility and terms of the ordinary choice. There
+      # is no estimate to calculate or generation to create in this path.
+      def selection_params(package_id)
+        target = candidate(package_id)
+        return if @store.selected_package_id == package_id || moves_to?(target)
 
-      def moves_to?(target)
-        target.present? && @store.active.present? && target != @store.generation(@store.active)
+        ordinary_choice(package_id, @store.disclosure(package_id, target))&.params
       end
+
+      private
 
       def candidate(package_id)
         @store.target(package_id).tap { |target| @store.check_model!(package_id, target) }
       rescue Refused => e
         @refusal = e.reason
         nil
+      end
+
+      def moves_to?(target)
+        target.present? && @store.active.present? && target != @store.generation(@store.active)
+      end
+
+      def selected_terms
+        @selected_terms ||= @store.disclosure(@store.selected_package_id, nil)
+      end
+
+      def ordinary_choice(package_id, destination)
+        package = @store.package(package_id)
+        return if package && (!package.published? || package.selection_tier_unusable?)
+        return if Lalabase::Llm::Factory.embedding_switch?(@org, package:)
+
+        # The controller may have loaded a different chat tier before this
+        # transaction. Bind the public hint to the choice it describes.
+        chat = if package
+                 tier = package.default_selection_tier
+                 { tier: tier.label, recipient: Lalabase::Llm::Factory.tier_recipient_label(tier), model: tier.effective_chat_model }
+               else
+                 { recipient: Lalabase::Llm::Factory.own_chat_recipient_label(@org) }
+               end
+        params = Actors::SelectAiPackage.selection_params(@org, package:, review_context: [@store.active&.id, selected_terms.to_h, destination.to_h, chat])
+        Choice.new(params:, chat:)
       end
 
       # An order that is under way takes no second one beside it, and the first
@@ -62,27 +105,18 @@ module Embeddings
         nil
       end
 
-      # What is said about a package describes the access it has now. That is
-      # today's recipient only while it is still the one that was approved.
-      def today
-        return unless @store.active
-
-        package_id = @store.active.approval.fetch('package_id')
-        known = begin
-          @decision.active.compare(@store.target(package_id, retained: @decision.active)) == :same
-        rescue Refused
-          false
-        end
-        { package_id:, known: }
-      end
-
       def measure(package_id, estimated:)
         @estimate = Preflight::Estimate.new(organisation: @org, target: priced(package_id)) if estimated
         census = Census.new(org: @org, target: @candidate, generation_ids: [@store.active, @store.pending].compact.map(&:target_generation_id).uniq)
-        counted = census.count { |_type, inputs| inputs.each { |input| @estimate&.add(input) if input.status == :ready } }
-        @unresolved = census.unresolved?
+        counted = census.count do |_type, inputs|
+          inputs.each do |input|
+            @unresolved = true if Census::UNRESOLVED.include?(input.status)
+            @estimate&.add(input) if input.status == :ready
+          end
+        end
+        @unresolved ||= census.unresolved?
         @missing = lacking(counted, @store.active)&.then { |held, expected| expected - held }
-        @progress = lacking(counted, @store.pending)&.then { |held, expected| Progress.new(held:, expected:) }
+        @progress = lacking(counted, @store.pending)&.then { |held, expected| Progress.new(held:, expected:, incomplete: @unresolved) }
       end
 
       # What a generation holds of the texts as they stand, and how many there are.

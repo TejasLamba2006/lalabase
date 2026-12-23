@@ -32,23 +32,35 @@ module Lalabase
       provider ||= Lalabase::Llm::Factory.for_feature(:semantic_search, organisation, space: :active)
       source_key = provider.verify_search_access!(organisation)
       model = active_model(provider.organisation)
-      result = provider.embed_with_usage(text: query.to_s[0, MAX_QUERY_LENGTH], model: model)
-      # ONE metering row per search query (decision 1A, test 12). Best-effort —
-      # record_embedding never raises, so a metering hiccup can't break search.
-      Lalabase::Llm::UsageTracking.record_embedding(
-        organisation: organisation, provider: provider,
-        total_tokens: result[:total_tokens], action: Lalabase::Llm::ActionRegistry::SEMANTIC_SEARCH,
-        call_type: 'semantic_search'
-      )
-      # A billed response can have the right length but contain nulls.
-      # Reject it here so callers can skip similarity without losing the
-      # full-text results or the suggestions they already generated.
+      matches_query = true
+      result = provider.embed_with_usage(text: query.to_s[0, MAX_QUERY_LENGTH], model: model) do |positions|
+        matches_query = Lalabase::Llm::Provider.embedding_positions_match?(positions, count: 1, allow_missing: true)
+      end
+      record_usage(organisation, provider, model, result[:total_tokens])
+      # A billed response can contain extra predictions or name another
+      # input. Reject it after metering so callers can skip similarity.
+      raise Lalabase::Llm::Provider::InvalidEmbeddingError, 'Expected one embedding for the query' unless matches_query
+
+      # Even a vector of the right length may contain nulls.
       vector = result[:embedding]
       valid = vector.is_a?(Array) && vector.all? { |value| value.is_a?(Numeric) && value.finite? }
       raise Lalabase::Llm::Provider::Error, 'Invalid query embedding values' unless valid
 
       Vector.new(vector, source_key)
+    rescue Lalabase::Llm::Provider::EmbeddingResponseError => e
+      record_usage(organisation, provider, model, e.total_tokens) if e.total_tokens
+      raise
     end
+
+    # ONE metering row per search query (decision 1A, test 12). Best-effort —
+    # record_embedding never raises, so a metering hiccup can't break search.
+    def record_usage(organisation, provider, model, total_tokens)
+      Lalabase::Llm::UsageTracking.record_embedding(
+        organisation:, provider:, total_tokens:, action: Lalabase::Llm::ActionRegistry::SEMANTIC_SEARCH,
+        model:, call_type: 'semantic_search'
+      )
+    end
+    private_class_method :record_usage
 
     # The model of the org's ACTIVE space, passed explicitly to the embed call.
     #

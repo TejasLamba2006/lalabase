@@ -48,7 +48,7 @@ module Embeddings
     # a transfer would be refused although the way is open, and as it is once a
     # request that is under way was answered. It opens nothing.
     Decision = Data.define(:activation_id, :active, :proposal, :proposal_error, :recipient_change, :order,
-                           :approved, :reader, :writer, :build, :action, :gap, :outlook)
+                           :approved, :reader, :writer, :build, :action, :gap, :outlook, :order_scope, :recipients, :selected_package_id, :ai_enabled)
     # A request left this process and brought nothing to work with.
     UNANSWERED = %i[transport_error invalid_answer].freeze
     # The adapters a generation may be sent through. Another one joins by name.
@@ -81,11 +81,11 @@ module Embeddings
       snapshot(**options.slice(:package_id, :tier_key)) { |store| Commands.new(store:).preview(**options) }
     end
 
-    def approve(offer:, actor:)
+    def approve(offer:, actor:, disclosure: nil)
       raise Refused, :invalid_offer unless offer.is_a?(Offer) && offer.subject.is_a?(Subject)
 
       snapshot(write: :shared, package_id: offer.subject.package_id, tier_key: offer.tier_key) do |store|
-        Commands.new(store:).approve(offer:, actor:)
+        Commands.new(store:).approve(offer:, actor:, disclosure:)
       end
     end
 
@@ -111,8 +111,19 @@ module Embeddings
 
     # What approving a choice would mean. Nothing is written, sent or put into
     # the queue, whatever the answer is.
-    def appraise(actor:, package_id:, tier_key:)
-      snapshot(package_id:, tier_key:) { |store| Appraisal.new(store:).report(actor:, package_id:, tier_key:) }
+    def appraise(actor:, package_id:)
+      snapshot(package_id:) { |store| Appraisal.new(store:).report(actor:, package_id:) }
+    end
+
+    # Called only by the ordinary package actor after it locked the organisation.
+    # An activation and the package write cannot pass each other under that lock.
+    def selection_params(locked_organisation:, package_id:)
+      raise Refused, :invalid_organisation unless locked_organisation.id == @organisation_id && ApplicationRecord.connection.transaction_open?
+
+      ApplicationRecord.uncached do
+        store = Store.new(org: locked_organisation, authority: @authority, write: true, package_id:)
+        Appraisal.new(store:).selection_params(package_id)
+      end
     end
 
     # Whether a choice would move the search, see Appraisal.
@@ -152,9 +163,9 @@ module Embeddings
 
     # One consistent look for a route that is still the current one. No
     # transfer is involved, so no permission to send is asked.
-    def read(route)
+    def read(route, before_send: false)
       snapshot do |store|
-        confirm!(store, route)
+        confirm!(store, route, before_send:)
         yield store
       end
     end
@@ -183,7 +194,7 @@ module Embeddings
     # the adapter guard. The block must finish before the HTTP request.
     def with_transport_access(route)
       snapshot do |store|
-        live = confirm!(store, route)
+        live = confirm!(store, route, before_send: true)
         store.check_delivery!(live)
         yield store.org, store.package(live.package_id) if block_given?
         nil
@@ -199,13 +210,24 @@ module Embeddings
 
     private
 
-    def confirm!(store, route)
+    def confirm!(store, route, before_send: false)
       raise Refused, :stale unless route.is_a?(Route) && !route.reason && ROLES.include?(route.role)
 
-      live = Resolution.new(store:).route(route.role, batch: route.batch_id)
-      raise Refused, :stale unless route == live
+      resolution = Resolution.new(store:)
+      live = resolution.route(route.role, batch: route.batch_id)
+      return live if route == live
 
-      live
+      if before_send && route.role == :writer
+        # A build may have reserved a request while this writer waited for a token.
+        raise Refused, :unsettled if live.reason == :unsettled && resolution.route(:writer, outlook: true) == route
+
+        # Approval and cancellation can change the order history without moving
+        # the writer. Retry from a fresh route only for the same place.
+        changed = live.order_id != route.order_id || live.history_size != route.history_size
+        raise Refused, :conflict if changed && !live.reason && Place.of(live) == Place.of(route)
+      end
+
+      raise Refused, :stale
     end
 
     # write: nil, :shared (an ordinary command) or :exclusive (a step that

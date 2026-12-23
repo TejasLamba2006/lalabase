@@ -12,16 +12,17 @@
     is not known is said to be unknown and never shown as zero. %>
 <% box = 'mt-4 rounded-lg border border-cream-300 bg-surface-raised p-4' %>
 <% heading = 'text-sm font-semibold text-heading' %>
-<% recipient = embedding_review_recipient(@organisation, package, check.candidate) %>
+<% recipient = check.destination&.recipient %>
 
 <section class="<%= box %>" aria-labelledby="model_check_compare">
   <h3 class="<%= heading %>" id="model_check_compare"><%= embedding_review_text('check.compare_heading') %></h3>
   <div class="mt-3 grid grid-cols-1 gap-4 sm:grid-cols-2">
     <%= render 'organisations/ai_settings/model_stamp', role: :today, stamp: check.active,
-               recipient: embedding_review_today(@organisation, check, @current_package) %>
+               recipient: check.today&.recipient %>
     <%= render 'organisations/ai_settings/model_stamp', role: :candidate, stamp: check.candidate, recipient: %>
   </div>
 
+  <% returning = %w[activate delta].include?(check.order_scope) %>
   <% if check.changes.any? %>
     <h4 class="mt-4 <%= heading %>"><%= embedding_review_text('check.changes_heading') %></h4>
     <ul class="mt-1 list-disc space-y-1 pl-5 text-sm text-body">
@@ -29,10 +30,12 @@
         <li data-model-difference="<%= change %>"><%= embedding_review_text("check.changes.#{change}") %></li>
       <% end %>
     </ul>
-    <% if check.changes.exclude?(:model) %>
-      <p class="mt-2 text-sm text-body"><%= embedding_review_text('check.same_name') %></p>
+    <% unless returning && check.verdict == :ordered %>
+      <% if check.changes.exclude?(:model) %>
+        <p class="mt-2 text-sm text-body"><%= embedding_review_text('check.same_name') %></p>
+      <% end %>
+      <p class="mt-2 text-sm text-body"><%= embedding_review_text('check.rebuild') %></p>
     <% end %>
-    <p class="mt-2 text-sm text-body"><%= embedding_review_text('check.rebuild') %></p>
   <% elsif check.active && check.candidate %>
     <p class="mt-3 text-sm text-body"><%= embedding_review_text('check.no_changes') %></p>
   <% end %>
@@ -42,14 +45,26 @@
   <section class="<%= box %>" aria-labelledby="model_check_order" data-model-order="<%= check.state %>">
     <h3 class="<%= heading %>" id="model_check_order"><%= embedding_review_text('check.order_heading') %></h3>
     <p class="mt-1 break-words text-sm text-heading"><%= embedding_model_line(check.approved) %></p>
-    <p class="mt-1 text-sm text-body"><%= embedding_review_text("states.#{check.state}.body") %></p>
+    <% if returning %>
+      <p class="mt-1 text-sm text-body"><%= embedding_review_text("returning.#{check.state}") %></p>
+      <p class="mt-1 text-sm text-body"><%= embedding_review_text("returning.#{check.order_scope}") %></p>
+    <% else %>
+      <p class="mt-1 text-sm text-body"><%= embedding_review_text("states.#{check.state}.body") %></p>
+    <% end %>
     <% if check.overview.reason %>
       <p class="mt-1 text-sm text-body"><%= embedding_review_text("reasons.#{check.overview.reason}") %></p>
     <% end %>
-    <% if check.progress %>
-      <p class="mt-1 text-sm tabular-nums text-body">
-        <%= embedding_review_text('check.progress', held: number_with_delimiter(check.progress.held), expected: number_with_delimiter(check.progress.expected)) %>
-      </p>
+    <% if (progress = check.progress) %>
+      <% unless progress.incomplete && progress.expected.zero? %>
+        <p class="mt-1 text-sm tabular-nums text-body">
+          <%= embedding_review_text('check.progress', held: number_with_delimiter(progress.held), expected: number_with_delimiter(progress.expected)) %>
+        </p>
+      <% end %>
+      <% if progress.incomplete && !check.estimate %>
+        <p class="mt-2 text-sm text-body">
+          <i class="bi bi-exclamation-triangle mr-1 text-amber-700" aria-hidden="true"></i><%= embedding_review_text('check.incomplete') %>
+        </p>
+      <% end %>
     <% end %>
     <p class="mt-1 text-sm text-body">
       <%= embedding_review_text('next_step', step: embedding_review_text("next_steps.#{check.next_step}")) %>
@@ -59,25 +74,28 @@
 
 <%# With nothing to change there is no "after" either: beside an open order it would
     read as what follows from that one. %>
-<% if check.verdict != :unchanged %>
+<% if check.destination && check.verdict != :unchanged %>
   <%= render 'organisations/ai_settings/switch_claims',
              heading: embedding_review_text('check.legal_heading'), note: embedding_review_text('check.legal_note'),
-             today_unknown: (embedding_review_text('check.source_unknown') if check.today && !check.today.known) %>
+             model_only: check.verdict != :choosable,
+             today_unknown: (embedding_review_text('check.source_unknown') unless check.source_known?) %>
 <% end %>
 
 <% if (estimate = check.estimate) %>
   <section class="<%= box %>" aria-labelledby="model_check_scope">
     <h3 class="<%= heading %>" id="model_check_scope"><%= embedding_review_text('check.scope_heading') %></h3>
-    <p class="mt-1 text-sm tabular-nums text-body">
-      <%= embedding_review_text('check.records', count: estimate.records, number: number_with_delimiter(estimate.records)) %>
-    </p>
-    <% if %i[external unknown empty].include?(estimate.basis) %>
-      <p class="mt-1 text-sm text-body"><%= embedding_review_text("check.basis.#{estimate.basis}") %></p>
-    <% else %>
+    <% unless estimate.incomplete && estimate.records.zero? %>
       <p class="mt-1 text-sm tabular-nums text-body">
-        <%= embedding_review_text('check.credits', count: estimate.credits, number: number_with_delimiter(estimate.credits)) %>
+        <%= embedding_review_text('check.records', count: estimate.records, number: number_with_delimiter(estimate.records)) %>
       </p>
-      <p class="mt-1 text-sm text-muted"><%= embedding_review_text('check.estimate_hint') %></p>
+      <% if %i[external unknown empty].include?(estimate.basis) %>
+        <p class="mt-1 text-sm text-body"><%= embedding_review_text("check.basis.#{estimate.basis}") %></p>
+      <% else %>
+        <p class="mt-1 text-sm tabular-nums text-body">
+          <%= embedding_review_text('check.credits', count: estimate.credits, number: number_with_delimiter(estimate.credits)) %>
+        </p>
+        <p class="mt-1 text-sm text-muted"><%= embedding_review_text('check.estimate_hint') %></p>
+      <% end %>
     <% end %>
     <% if estimate.incomplete %>
       <p class="mt-2 text-sm text-body">
@@ -94,10 +112,10 @@
       <% quota = embedding_review_quota(estimate) %>
       <h4 class="mt-4 <%= heading %>"><%= embedding_review_text('check.quota_heading') %></h4>
       <p class="mt-1 text-sm tabular-nums text-body" data-model-quota="<%= quota %>">
-        <% if %i[short exhausted unknown].include?(quota) %>
+        <% if %i[short grace exhausted unknown].include?(quota) %>
           <i class="bi bi-exclamation-triangle mr-1 text-amber-700" aria-hidden="true"></i>
         <% end %>
-        <%= embedding_review_text("check.quota.#{quota}", remaining: number_with_delimiter(estimate.remaining)) %>
+        <%= embedding_review_text("check.quota.#{quota}", remaining: (embedding_review_amount(estimate.remaining, :credits) if estimate.remaining)) %>
       </p>
     <% end %>
   </section>
@@ -141,18 +159,18 @@
       <% if embedding_review_ends_indexing?(check) %><%= embedding_review_text('check.gap_after') %><% end %>
     </p>
   <% end %>
-  <% if @organisation.ai_enabled? %>
+  <% if check.ai_enabled %>
     <% if (closed = embedding_review_indexing(check)) %>
       <p class="mt-1 text-sm text-body"><%= closed %></p>
     <% end %>
     <%# Once an order was started it is the one that says where new contents go. %>
-    <% if changing && (closed.nil? || %i[changed approved].include?(check.state)) %>
+    <% if changing && check.order_scope != 'activate' && (closed.nil? || %i[changed approved].include?(check.state)) %>
       <p class="mt-1 text-sm text-body"><%= embedding_review_text('check.search_during') %></p>
     <% end %>
     <% if check.verdict == :approvable && recipient %>
       <p class="mt-1 break-words text-sm text-body"><%= embedding_review_text('check.search_after', recipient: recipient.first) %></p>
     <% end %>
-  <% else %>
+  <% elsif check.ai_enabled == false %>
     <p class="mt-1 text-sm text-body"><%= embedding_review_text('check.ai_disabled') %></p>
   <% end %>
 </section>
@@ -177,12 +195,12 @@
       <% end %>
     </div>
   <% elsif check.verdict == :choosable %>
-    <p class="mt-3 text-sm text-body"><%= package ? ai_package_selection_hint(package) : ai_deselection_hint(@organisation) %></p>
+    <p class="mt-3 text-sm text-body"><%= ai_chat_selection_hint(**check.choice.chat) %></p>
     <div class="mt-3">
       <%= render Neo::Buttons::ButtonComponent.new(
         variant: :primary, size: :medium,
         form: { action: select_package_organisation_ai_settings_path(@organisation), method: :post,
-                params: Actors::SelectAiPackage.selection_params(@organisation, package:) }
+                params: check.choice.params.merge(package_mode: @package_mode).compact }
       ) do %>
         <%= t("views.organisations.ai_settings.packages.#{package ? 'card' : 'custom'}.select_button") %>
       <% end %>

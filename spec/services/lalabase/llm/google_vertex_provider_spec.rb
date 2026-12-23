@@ -927,6 +927,25 @@ RSpec.describe Lalabase::Llm::GoogleVertexProvider do
       expect(result[:total_tokens]).to eq(9)
     end
 
+    it 'reports a malformed prediction as a provider error' do
+      stub_post(body: JSON.generate(predictions: [{ embeddings: 'unavailable' }]))
+      expect { provider.embed_with_usage(text: 'hello') }.to raise_error(described_class::InvalidEmbeddingError)
+    end
+
+    it 'keeps integral token counts reported as JSON floats' do
+      stub_post(body: predict_body(values: Array.new(1536, 0.5), token_count: 7.0))
+      expect(provider.embed_with_usage(text: 'hello')[:total_tokens]).to eql(7)
+    end
+
+    it 'keeps the usage of an invalid prediction and rejects it before normalisation' do
+      values = Array.new(1536, 0.5)
+      values[3] = nil
+      stub_post(body: predict_body(values:, token_count: 7))
+      expect { provider.embed_with_usage(text: 'hello') }.to raise_error(described_class::InvalidEmbeddingError) do |error|
+        expect(error.total_tokens).to eq(7)
+      end
+    end
+
     it 'L2-normalises the truncated vector (gemini-embedding-001 only normalises native 3072 output)' do
       stub_post(body: predict_body(values: Array.new(1536, 0.5)))
       vector = provider.embed_with_usage(text: 'hello')[:embedding]
@@ -964,6 +983,19 @@ RSpec.describe Lalabase::Llm::GoogleVertexProvider do
   end
 
   describe '#embed' do
+    it 'refuses multiple predictions for one project text, including in a batch of symbols' do
+      stub_post(body: JSON.generate(predictions: Array.new(2) { { embeddings: { values: Array.new(1536, 0.1) } } }))
+      expect { provider.embed(text: 'vision') }.to raise_error(described_class::InvalidEmbeddingError)
+      expect { provider.embed_batch(texts: %w[alpha beta]) }.to raise_error(described_class::InvalidEmbeddingError)
+    end
+
+    it 'stops sending project symbols once a prediction has an ambiguous number of vectors' do
+      stub_post(body: JSON.generate(predictions: Array.new(2) { { embeddings: { values: Array.new(1536, 0.1) } } }))
+      expect { provider.embed_batch(texts: %w[alpha beta gamma]) }.to raise_error(described_class::InvalidEmbeddingError)
+      expect(captured.size).to eq(1)
+      expect(last_payload.fetch('instances')).to eq([{ 'content' => 'alpha' }])
+    end
+
     it 'delegates to embed_with_usage and returns only the vector' do
       values = Array.new(1536) { |i| i.zero? ? 1.0 : 0.0 }
       allow(connection).to receive(:post) do |_path, &block|

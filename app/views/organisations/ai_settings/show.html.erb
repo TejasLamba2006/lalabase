@@ -31,9 +31,10 @@
 
     No second truth here: the line states the boolean and links onwards, it repeats no
     date and no name (those live on the hub, with the switch). %>
-<p class="mt-2 max-w-4xl text-sm <%= @organisation.ai_enabled? ? 'text-cream-700' : 'text-amber-800' %>">
-  <% unless @organisation.ai_enabled? %><i class="bi bi-exclamation-triangle mr-1.5"></i><% end %>
-  <%= t("views.organisations.ai_settings.show.status_line_#{@organisation.ai_enabled? ? 'active' : 'inactive'}_html",
+<% ai_enabled = @model_overview&.ai_enabled.nil? ? @organisation.ai_enabled? : @model_overview.ai_enabled %>
+<p class="mt-2 max-w-4xl text-sm <%= ai_enabled ? 'text-cream-700' : 'text-amber-800' %>">
+  <% unless ai_enabled %><i class="bi bi-exclamation-triangle mr-1.5"></i><% end %>
+  <%= t("views.organisations.ai_settings.show.status_line_#{ai_enabled ? 'active' : 'inactive'}_html",
         link: link_to(t('views.organisations.ai_settings.show.status_line_overview_link'),
                       organisation_ai_overview_path(@organisation),
                       class: 'font-bold underline decoration-2 underline-offset-2')) %>

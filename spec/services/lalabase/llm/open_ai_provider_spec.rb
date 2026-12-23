@@ -478,6 +478,29 @@ RSpec.describe Lalabase::Llm::OpenAiProvider do
   # embed
   # -------------------------------------------------------------------------
   describe '#embed_batch' do
+    it 'checks a native answer against the requested model even when it overrides the default' do
+      model = 'text-embedding-3-large'
+      vector = Array.new(1536, 0.1)
+      response = { 'model' => model, 'data' => [{ 'index' => 0, 'embedding' => vector }] }
+      allow(fake_client).to receive(:embeddings).and_return(response, response.merge('model' => 'text-embedding-3-small'))
+      expect(provider.embed_batch(texts: ['alpha'], model:)).to eq([vector])
+      expect { provider.embed_batch(texts: ['alpha'], model:) }.to raise_error(described_class::InvalidEmbeddingError)
+    end
+
+    it 'rejects repeated, missing or foreign positions even with one vector per symbol' do
+      [[0, 0], [0, nil], [0, 2]].each do |positions|
+        rows = positions.map { |index| { 'index' => index, 'embedding' => Array.new(1536, 0.1) } }
+        allow(fake_client).to receive(:embeddings).and_return('data' => rows)
+        expect { provider.embed_batch(texts: %w[alpha beta]) }.to raise_error(described_class::InvalidEmbeddingError)
+      end
+    end
+
+    it 'still accepts an ordered batch without index fields' do
+      vectors = [Array.new(1536, 0.1), Array.new(1536, 0.2)]
+      allow(fake_client).to receive(:embeddings).and_return('data' => vectors.map { |vector| { 'embedding' => vector } })
+      expect(provider.embed_batch(texts: %w[alpha beta])).to eq(vectors)
+    end
+
     it 'sends the input array to the OpenAI API as-is' do
       vecs = [[0.1] * 1536, [0.2] * 1536]
       response = { 'data' => [{ 'index' => 0, 'embedding' => vecs[0] },
@@ -533,6 +556,17 @@ RSpec.describe Lalabase::Llm::OpenAiProvider do
   # usage block was in this response all along and nothing read it, which is exactly
   # how the reindex became a blind cost path.
   describe '#embed_batch_with_usage' do
+    it 'preserves string counts and rejects malformed usage instead of charging zero or a negative amount' do
+      row = { 'data' => [{ 'index' => 0, 'embedding' => Array.new(1536, 0.1) }] }
+      replies = ['7', -1, {}, 2.5].map { |count| row.merge('usage' => { 'total_tokens' => count }) }
+      allow(fake_client).to receive(:embeddings).and_return(*replies)
+
+      expect(provider.embed_batch_with_usage(texts: ['x'])[:total_tokens]).to eql(7)
+      3.times do
+        expect { provider.embed_batch_with_usage(texts: ['x']) }.to raise_error(described_class::InvalidEmbeddingError)
+      end
+    end
+
     it 'returns the vectors AND the total_tokens the API reported' do
       vecs = [[0.1] * 1536, [0.2] * 1536]
       response = { 'data' => [{ 'index' => 0, 'embedding' => vecs[0] },
@@ -561,6 +595,14 @@ RSpec.describe Lalabase::Llm::OpenAiProvider do
   end
 
   describe '#embed' do
+    it 'refuses a vector for another position or multiple answers for one project text' do
+      [[1], [0, 1]].each do |positions|
+        rows = positions.map { |index| { 'index' => index, 'embedding' => Array.new(1536, 0.1) } }
+        allow(fake_client).to receive(:embeddings).and_return('data' => rows)
+        expect { provider.embed(text: 'vision') }.to raise_error(described_class::InvalidEmbeddingError)
+      end
+    end
+
     it 'returns the embedding vector' do
       vec = Array.new(1536, &:to_f)
       allow(fake_client).to receive(:embeddings).and_return({ 'data' => [{ 'embedding' => vec }] })

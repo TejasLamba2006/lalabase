@@ -933,8 +933,9 @@ Directory overview (selection):
     `#check` measures the one target that was asked about and never writes, `#decide` approves
     the offer that was shown and nothing else. nil from `#decide` hands the choice to
     `Actors::SelectAiPackage`, only for a tier of the package in force or a package that moves
-    the search neither here nor in the standard index: that actor starts the jobs of the
-    standard index, and a choice never does both. The offer travels encrypted for one person and
+    the search neither here nor in the standard index. For a package change the actor checks
+    the active generation, both packages' terms and the ordinary selection token again
+    under the organisation lock. A tier change keeps the ordinary token. The offer travels encrypted for one person and
     organisation, because its seal can be read and names an account. Texts:
     `views.organisations.ai_overview.model_change`, one line per word of the review
     (`spec/locales/embedding_model_review_keys_spec.rb`). ⚠️ An estimate is no price: without
@@ -945,7 +946,8 @@ Directory overview (selection):
   * **Reading**: `Lifecycle::SearchIndex` is a `search_index:` for one organisation. A query
     vector belongs to the index that issued it, by identity. Permission, parents, release and
     text are conditions of the statement in front of its limit (`Lifecycle::Readable`, built
-    from `ContentTypes`), and the hits are confirmed in a second transaction. No reader falls
+    from `ContentTypes`). A second transaction confirms each hit's ID and source hash.
+    A later vector lookup must match the text version that produced the hit. No reader falls
     back to the vectors of the standard index, only to the words.
   * **Changing a source**: `Embeddings::SourceChanges.with(participant)` is the one seam. Inside
     of it `EmbeddingSource` and `EmbeddingSourcePart` (concerns of the source models, bulk

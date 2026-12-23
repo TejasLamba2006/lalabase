@@ -228,10 +228,6 @@ module Lalabase
         { content: captured_content, model_used: model, token_usage: usage }
       end
 
-      def embed(text:, model: nil)
-        embed_with_usage(text: text, model: model)[:embedding]
-      end
-
       # Metering variant (S3): returns the vector AND the API's total_tokens so the
       # caller can book credits. #embed delegates here, so there is ONE embeddings
       # API call site. Inherited by OpenAiCompatibleProvider.
@@ -245,13 +241,9 @@ module Lalabase
         params = embedding_parameters(model: embedding_model_for(model), input: text)
         verify_embedding_dispatch!
         response = with_mapped_errors { client.embeddings(parameters: params) }
-        yield Array(response['data']).pluck('index') if block_given?
-        result = {
-          embedding: response.dig('data', 0, 'embedding'),
-          total_tokens: response.dig('usage', 'total_tokens').to_i
-        }
-        guard_dimensions(result[:embedding])
-        result
+        data, total_tokens = embedding_response(response, params[:model])
+        yield data.pluck('index') if block_given?
+        { embedding: guard_dimensions(data.dig(0, 'embedding'), total_tokens:), total_tokens: }
       end
 
       # Metering variant of the batch path (KI-Pakete P4a+), in the same shape as
@@ -274,12 +266,13 @@ module Lalabase
         params = embedding_parameters(model: embedding_model_for(model), input: texts)
         verify_embedding_dispatch!
         response = with_mapped_errors { client.embeddings(parameters: params) }
-        data = response['data'] || []
-        # API guarantees order matches input order — but be defensive and sort by index.
-        sorted = data.sort_by { |row| row['index'].to_i }
+        data, total_tokens = embedding_response(response, params[:model])
+        # Preserve response order for unnumbered batches. Pass malformed
+        # positions through unchanged so callers can still book usage before
+        # rejecting the answer.
+        sorted = data.all? { |row| row['index'].is_a?(Integer) } ? data.sort_by { |row| row['index'] } : data
         yield sorted.pluck('index') if block_given?
-        { embeddings: sorted.map { |row| row['embedding'] }.each { |vector| guard_dimensions(vector) },
-          total_tokens: response.dig('usage', 'total_tokens').to_i }
+        { embeddings: sorted.map { |row| guard_dimensions(row['embedding'], total_tokens:) }, total_tokens: }
       end
 
       # Lightweight connectivity probe for the settings "test connection" button —
@@ -293,6 +286,21 @@ module Lalabase
       end
 
       private
+
+      # Two native models can return vectors of the same length. A compatible
+      # endpoint may expose a deployment alias and report the underlying model.
+      def embedding_response(response, requested_model)
+        raise InvalidEmbeddingError, 'Invalid embedding response' unless response.is_a?(Hash)
+
+        total_tokens = embedding_token_count(response['usage'], 'total_tokens')
+        native_model = provider_name == AiCredential::PROVIDER_OPENAI && response.key?('model')
+        raise InvalidEmbeddingError.new('Embedding model differs from request', total_tokens:) if native_model && response['model'] != requested_model
+
+        data = response['data'] || []
+        raise InvalidEmbeddingError.new('Invalid embedding rows', total_tokens:) unless data.is_a?(Array) && data.all?(Hash)
+
+        [data, total_tokens]
+      end
 
       # Builds the embeddings request params, appending `dimensions:` only when a
       # dim is EXPLICITLY configured and the model accepts it (see #send_dimensions?).

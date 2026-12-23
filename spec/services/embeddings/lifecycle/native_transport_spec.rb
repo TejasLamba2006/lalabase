@@ -113,6 +113,23 @@ RSpec.describe Embeddings::Lifecycle, 'the native adapters', :aggregate_failures
         expect(transfers.size).to eq(3)
       end
 
+      it 'does not return an unusable direction or send any later text for it' do
+        activate
+        route = lifecycle.resolve.writer
+        bodies = sent_bodies
+        zero = Array.new(dims, 0.0)
+        on_transfer do
+          if native.minted
+            { predictions: [{ embeddings: { values: zero } }] }
+          else
+            { data: Array(texts_of(bodies.last)).each_index.map { |index| { index:, embedding: index.zero? ? zero : Array.new(dims, 0.1) } } }
+          end
+        end
+        expect_refusal(:invalid_answer) { send_input(route) }
+        expect_refusal(:invalid_answer) { send_input(route, %w[one two]) }
+        expect(bodies.map { |body| texts_of(body) }).to eq(native.minted ? [%w[synthetic], %w[one]] : ['synthetic', %w[one two]])
+      end
+
       it 'keeps the priced way, the default permission and an unknown adapter closed' do
         activate
         route = lifecycle.resolve.writer
@@ -217,6 +234,7 @@ RSpec.describe Embeddings::Lifecycle, 'the native adapters', :aggregate_failures
       ['openai', 'text-embedding-3-large', 1536, 'v1:dimensions', 1536],
       ['openai', 'text-embedding-3-large', 3072, 'v1:dimensions', 3072],
       ['openai', 'text-embedding-ada-002', 1536, 'v1:native', :none],
+      ['google', 'text-multilingual-embedding-002', 768, 'v1:output_dimensionality', 768],
       ['google', 'gemini-embedding-001', 768, 'v1:output_dimensionality', 768],
       ['google', 'gemini-embedding-001', 1024, 'v1:output_dimensionality', 1024],
       ['google', 'gemini-embedding-001', 1536, 'v1:output_dimensionality', 1536],
@@ -248,31 +266,59 @@ RSpec.describe Embeddings::Lifecycle, 'the native adapters', :aggregate_failures
       end
     end
 
-    # The own access of an organisation names no length, so no request does.
+    # Without a configured length the provider returns the model's native length.
     context 'of an own access to openai' do
       include_context 'native access', 'openai'
 
-      it 'is v1:native without the field, for the model the organisation named, also after it named another one or the length' do
+      it 'refuses a native length mismatch before approval when no dimensions were requested' do
         org.update!(ai_package: nil, ai_package_tier_key: nil, embedding_provider: 'openai', embedding_model: 'text-embedding-3-large',
-                    embedding_access_token: wire.key('own'))
+                    embedding_access_token: wire.key('own'), embedding_dims: nil)
+        authority.attest(nil, wire.key('own'), account:)
+        expect_refusal(:invalid_profile) { preview(package_id: nil, tier_key: nil) }
+        expect(wire.calls).to be_empty
+      end
+
+      it 'is v1:native without the field, for the model the organisation named, also after it named another one or the length' do
+        org.update!(ai_package: nil, ai_package_tier_key: nil, embedding_provider: 'openai', embedding_model: 'text-embedding-3-small',
+                    embedding_access_token: wire.key('own'), embedding_dims: nil)
         authority.attest(nil, wire.key('own'), account:)
         activate(package_id: nil, tier_key: nil)
-        expect(lifecycle.resolve.active).to have_attributes(model: 'text-embedding-3-large', dims: 1536, profile: 'v1:native')
+        expect(lifecycle.resolve.active).to have_attributes(model: 'text-embedding-3-small', dims: 1536, profile: 'v1:native')
         bodies = sent_bodies
         send_input(lifecycle.resolve.reader)
-        org.update_column(:embedding_model, 'text-embedding-3-small')
+        org.update_column(:embedding_model, 'text-embedding-3-large')
         send_input(lifecycle.resolve.writer, %w[one two])
         # The same model and the same length, now asked for by name: another form of request.
-        org.update_columns(embedding_model: 'text-embedding-3-large', embedding_dims: 1536)
+        org.update_columns(embedding_model: 'text-embedding-3-small', embedding_dims: 1536)
         expect(lifecycle.resolve).to have_attributes(action: :review, order: nil, proposal: have_attributes(dims: 1536, profile: 'v1:dimensions'))
         send_input(lifecycle.resolve.reader)
         expect(bodies.map { |body| dimensions_of(body) }).to eq(%i[none none none])
-        expect(transfers).to eq([native.request('own')] * 3)
+        expect(transfers).to eq([native.request('own', name: 'text-embedding-3-small')] * 3)
         expect(counts).to eq([1, 1])
       end
     end
 
+    it 'allows a compatible endpoint to use the same name for a different native length' do
+      package.update!(embedding_model: 'text-embedding-3-small', embedding_dims: 3072)
+      expect(preview.subject.target).to have_attributes(provider: 'openai_compatible', dims: 3072, profile: 'v1:native')
+      expect(wire.calls).to be_empty
+    end
+
     # In front of the approval already, so nothing is approved that cannot be sent.
+    [['openai', 'text-embedding-3-small', 3072], ['google', 'text-multilingual-embedding-002', 1536], ['google', 'text-embedding-005', 1024]].each do |provider, name, length|
+      context "of #{provider} for #{name} with #{length} dimensions" do
+        include_context 'native access', provider
+        let(:model) { name }
+        let(:dims) { length }
+
+        it 'refuses a request above the model maximum before approval' do
+          expect(lifecycle.resolve).to have_attributes(proposal: nil, proposal_error: :invalid_profile)
+          expect_refusal(:invalid_profile) { preview }
+          expect(wire.calls).to be_empty
+        end
+      end
+    end
+
     { 'text-embedding-ada-002' => 1024, 'azure-ada-002-eastus' => 3072 }.each do |name, configured|
       context "of openai for #{name} with #{configured} dimensions" do
         include_context 'native access', 'openai'
@@ -306,8 +352,37 @@ RSpec.describe Embeddings::Lifecycle, 'the native adapters', :aggregate_failures
     end
   end
 
+  it 'allows a compatible endpoint to report the model behind its deployment name' do
+    activate
+    wire.on_request = lambda do |_call|
+      { model: 'vectors-internal', data: [{ index: 0, embedding: Array.new(1536, 0.1) }] }
+    end
+    expect(send_input(lifecycle.resolve.reader).vectors.sole.size).to eq(1536)
+    expect(wire.calls.sole[3]).to eq('first')
+  end
+
   describe 'OpenAI' do
     include_context 'native access', 'openai'
+
+    it 'refuses a response that names another model even when the vector length matches' do
+      activate
+      route = lifecycle.resolve.reader
+      reported = 'text-embedding-3-small'
+      on_transfer { native_answer(0).merge(model: reported) }
+      expect_refusal(:invalid_answer) { send_input(route) }
+      expect_refusal(:invalid_answer) { send_input(lifecycle.resolve.writer, %w[one]) }
+      reported = model
+      expect(send_input(route).vectors.sole.size).to eq(dims)
+      expect(transfers).to eq([native.request(marker)] * 3)
+    end
+
+    it 'treats a non-numeric index as an invalid answer, without repeating the request' do
+      activate
+      route = lifecycle.resolve.writer
+      on_transfer { native_answer(0, 10).tap { |body| body[:data].last[:index] = false } }
+      expect_refusal(:invalid_answer) { send_input(route, %w[one two]) }
+      expect(transfers).to eq([native.request(marker)])
+    end
 
     it 'takes a list in one request and files each vector by the position the answer names' do
       activate
@@ -376,6 +451,18 @@ RSpec.describe Embeddings::Lifecycle, 'the native adapters', :aggregate_failures
       on_transfer { { predictions: [{ embeddings: { values: Array.new(1536, 0.5), statistics: { token_count: 3 } } }] } }
       vector = send_input(lifecycle.resolve.writer).vectors.sole
       expect(Math.sqrt(vector.sum { |value| value * value })).to be_within(1e-9).of(1.0)
+    end
+
+    it 'rejects a truncated prediction for a generation and preserves the standard adapter response' do
+      activate
+      route = lifecycle.resolve.reader
+      truncated = true
+      on_transfer { native_answer(0).tap { |body| body[:predictions].sole[:embeddings][:statistics][:truncated] = truncated } }
+      expect_refusal(:invalid_answer) { send_input(route) }
+      standard = Lalabase::Llm::Factory.for_embeddings(org, space: :configured)
+      expect(standard.embed(text: 'one').size).to eq(dims)
+      truncated = false
+      expect(send_input(route).vectors.sole.size).to eq(dims)
     end
 
     it 'exchanges no token and sends nothing while the location has no such model' do
@@ -472,6 +559,34 @@ RSpec.describe Embeddings::Lifecycle, 'the native adapters', :aggregate_failures
       on_transfer(minting: -> { mints == 3 ? minting.call.merge(expires_in: 1) : raise(Net::ReadTimeout) }) { nil }
       expect_refusal(:transport_error) { send_input(route, texts) }
       expect([mints, transfers.size]).to eq([4, 1])
+    end
+
+    it 'never sends a text or reuses a token when the exchange returns a structured value instead of a token' do
+      activate
+      route = lifecycle.resolve.writer
+      on_transfer(minting: -> { { access_token: { error: 'unavailable' }, expires_in: 3600 } }) { nil }
+      expect_refusal(:not_sent) { send_input(route) }
+      expect(transfers).to be_empty
+
+      on_transfer { nil }
+      send_input(route)
+      expect([mints, transfers]).to eq([2, [native.request('vertex')]])
+    end
+
+    it 'does not reuse the previous token when a refresh returns no access token' do
+      activate
+      route = lifecycle.resolve.writer
+      on_transfer(minting: mint) { nil }
+      send_input(route)
+      travel_to(90.minutes.from_now) do
+        on_transfer(minting: -> { { error: 'no token here', expires_in: 3600 } }) { nil }
+        expect_refusal(:not_sent) { send_input(route) }
+        expect(transfers.map(&:last)).to eq(%w[token-1])
+        on_transfer { nil }
+        send_input(route)
+        expect(transfers.map(&:last)).to eq(%w[token-1 vertex])
+        expect(mints).to eq(3)
+      end
     end
 
     it 'gets another token before the old one ends, after another look at the permission' do

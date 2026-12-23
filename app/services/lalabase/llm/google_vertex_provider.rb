@@ -289,10 +289,6 @@ module Lalabase
         { content: captured_content, model_used: model, token_usage: usage }
       end
 
-      def embed(text:, model: nil)
-        embed_with_usage(text: text, model: model)[:embedding]
-      end
-
       # Metering variant — the ONE embeddings call site (#embed delegates,
       # parity with OpenAiProvider). outputDimensionality is the CONFIGURED dim
       # when set, else the 1536 default (doc/embedding_v2_multidim_plan.md §3.2);
@@ -308,10 +304,21 @@ module Lalabase
           parameters: { outputDimensionality: expected_embedding_dims }
         }
         response = post_json(model_path(model, :predict), payload)
-        yield Array(response['predictions']).each_index.to_a if block_given?
-        embeddings = response.dig('predictions', 0, 'embeddings') || {}
-        vector = guard_dimensions(normalise_vector(Array(embeddings['values'])))
-        { embedding: vector, total_tokens: embeddings.dig('statistics', 'token_count').to_i }
+        predictions = response['predictions'] if response.is_a?(Hash)
+        raise InvalidEmbeddingError, 'Invalid predictions' unless predictions.is_a?(Array) && predictions.all?(Hash)
+
+        yield predictions.each_index.to_a if block_given?
+        embeddings = predictions.dig(0, 'embeddings')
+        raise InvalidEmbeddingError, 'Invalid prediction' unless embeddings.is_a?(Hash)
+
+        total_tokens = embedding_token_count(embeddings['statistics'], 'token_count')
+        # A generation stores the hash of the whole input. A vector for only
+        # its prefix would pass every subsequent completeness check.
+        truncated = embeddings.dig('statistics', 'truncated') == true
+        raise InvalidEmbeddingError.new('Embedding input was truncated', total_tokens:) if embedding_profile && truncated
+
+        values = guard_dimensions(embeddings['values'] || [], total_tokens:)
+        { embedding: normalise_vector(values), total_tokens: }
       end
 
       # A real, token-cost-free auth probe: minting the OAuth token round-trips
@@ -346,7 +353,15 @@ module Lalabase
           # googleauth's bang method retries transport errors internally.
           # Make one authorised exchange per organisation request.
           @embedding_guard ? verify_embedding_access! : verify_chat_access!
-          creds.update_token!(creds.fetch_access_token)
+          response = creds.fetch_access_token
+          # Signet keeps the old token if the field is absent, even when it
+          # updates the expiry. Check the response before changing the cache.
+          if @embedding_guard
+            token = response['access_token']
+            raise AuthError, 'google token mint brought no token' unless token.is_a?(String) && token.present?
+          end
+
+          creds.update_token!(response)
         else
           creds.fetch_access_token!
         end
@@ -418,10 +433,7 @@ module Lalabase
       end
 
       def apply_json_headers(req)
-        token = fresh_access_token
-        raise AuthError, 'google token mint brought no token' if @embedding_guard && token.blank?
-
-        req.headers['Authorization'] = "Bearer #{token}"
+        req.headers['Authorization'] = "Bearer #{fresh_access_token}"
         req.headers['Content-Type'] = 'application/json'
         # Access may have changed during the token exchange. This is also the last
         # step in front of the request, so nothing that can fail comes after it.

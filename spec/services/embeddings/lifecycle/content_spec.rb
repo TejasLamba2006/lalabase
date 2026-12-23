@@ -153,6 +153,65 @@ RSpec.describe EmbeddingProcessingService, :aggregate_failures, :chat_wire, :ci_
     expect(verdict(meeting)).to eq([true, nil])
   end
 
+  it 'does not let an old empty meeting purge a transcript that was indexed in the meantime' do
+    empty = create(:meeting, organisation: org, project:, creator: admin, create_embeddings: true, transcript: nil, notes: nil)
+    expect(empty.plain_text_version).to be_blank
+    Meeting.find(empty.id).update!(transcript: 'New transcript.')
+    sent = endpoint
+    process(empty)
+    before = stored(current)
+    expect(before.size).to eq(1)
+
+    Embeddings::SourceChanges.with(meant_for) do
+      EmbeddingProcessingService.new(empty).process(expected_hash: hash_of(nil))
+    end
+    expect(texts(empty)).to eq(['New transcript.'])
+    expect(stored(current)).to eq(before)
+    expect(verdict(empty)).to eq([true, nil])
+    expect(sent).to eq([['New transcript.']])
+  end
+
+  %i[answer failure].each do |outcome|
+    it "keeps the result of an undo when the original request ends with a late #{outcome}" do
+      original_id = nil
+      sent = endpoint do |text|
+        if text == 'First text.' && !original_id
+          original_id = Fragment.sole.id
+          ['Edit.', 'First text.'].each do |revision|
+            rewrite(revision)
+            process
+          end
+          raise Errno::ECONNRESET if outcome == :failure
+        end
+        0
+      end
+
+      process
+      expect(sent).to eq([['First text.'], ['Edit.'], ['First text.']])
+      expect(Fragment.sole.id).not_to eq(original_id)
+      expect(stored(current)).to eq(Fragment.sole.id => [hash_of('First text.'), 0])
+      expect(verdict).to eq([true, nil])
+    end
+
+    it "keeps the newer transcript's success when the older request ends with a late #{outcome}" do
+      meeting = create(:meeting, organisation: org, project:, creator: admin, create_embeddings: true, transcript: 'Original.', notes: nil)
+      sent = endpoint do |text|
+        if text == 'Original.'
+          Meeting.find(meeting.id).update!(transcript: 'Revision.')
+          process(meeting)
+          raise Errno::ECONNRESET if outcome == :failure
+        end
+        0
+      end
+
+      process(meeting)
+      expect(sent).to eq([['Original.'], ['Revision.']])
+      expect(texts(meeting)).to eq(['Revision.'])
+      expect(stored(current)).to eq(Fragment.sole.id => [hash_of('Revision.'), 0])
+      expect(verdict(meeting)).to eq([true, nil])
+    end
+  end
+
   it 'leaves a version that is no longer in front alone' do
     document = create(:document, organisation: org, project:)
     old, new = Array.new(2) { create(:document_version, organisation: org, document:, plain_text_version: 'Words.').tap { next_operation } }
