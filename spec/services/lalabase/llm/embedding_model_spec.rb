@@ -438,20 +438,42 @@ RSpec.describe 'The model of an embedding request', :chat_wire, :ci_guard do
       expect(ContentEmbedding.find_by!(embeddable_id: changed.id).source_hash).to eq(ContentEmbedding.source_hash_for(changed.plain_text_content))
     end
 
-    it 'books a successful Vertex request even if the second one fails before the batch can be written' do
-      use('google', model: 'vectors-wanted')
-      texts_for_reindex
+    it 'splits a standard OpenAI rebuild by input bytes and books all requests in one run' do
+      use('openai', model: 'vectors-wanted')
+      project = create(:project, organisation:)
+      create_list(:project_capability, 40, project:, description: 'ä' * 4000)
       wire.on_request = lambda do |_call|
         next_operation
-        wire.status = '503 Service Unavailable' if embedded.size == 2
         nil
       end
 
-      expect { Embeddings::OrganisationReindexer.call(organisation:, metered: true) }.to raise_error(Lalabase::Llm::Provider::Error, /503/)
+      result = Embeddings::OrganisationReindexer.call(organisation:, metered: true)
+      expect(result.fetch('ProjectCapability')).to have_attributes(reindexed: 40, skipped: 0)
+      expect(embedded.size).to eq(2)
+      expect(AiUsage.quota_counted.sole).to have_attributes(tokens_used: 6, metadata: include('fragment_count' => 40))
+    end
+
+    it 'stores and meters successful Vertex predictions so a retry resumes at the failed text', :aggregate_failures do
+      use('google', model: 'vectors-wanted')
+      first, second = texts_for_reindex
+      wire.on_request = lambda do |call|
+        next_operation
+        wire.status = '503 Service Unavailable' if call[2].end_with?(':predict') && embedded.size == 2
+        nil
+      end
+
+      reindex = -> { Embeddings::OrganisationReindexer.call(organisation:, metered: true) }
+      expect { reindex.call }.to raise_error(Lalabase::Llm::Provider::Error, /503/)
       expect(embedded.map { |call| call[3] }).to eq([standard.fetch('google')] * 2)
-      expect(ContentEmbedding.all).to be_empty
-      expect(AiUsage.sole).to have_attributes(tokens_used: 3, model_used: standard.fetch('google'))
-      expect(AiUsage.sole.metadata).to include('fragment_count' => 0)
+      expect(ContentEmbedding.pluck(:embeddable_id)).to eq([first.id])
+      expect(AiUsage.quota_counted.sole).to have_attributes(tokens_used: 3, model_used: standard.fetch('google'), metadata: include('fragment_count' => 1))
+
+      wire.status = '200 OK'
+      next_operation
+      expect(reindex.call.fetch('Fragment')).to have_attributes(reindexed: 1, skipped: 1)
+      expect(ContentEmbedding.pluck(:embeddable_id)).to match_array([first.id, second.id])
+      expect(embedded.size).to eq(3)
+      expect(AiUsage.quota_counted.sum(:tokens_used)).to eq(6)
     end
 
     {

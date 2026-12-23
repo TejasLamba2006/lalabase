@@ -389,20 +389,22 @@ module Embeddings
     end
 
     def reembed_batch(records, target)
-      # Vertex sends a separate request per text. Count each success before
-      # the next request can fail, but still write the entire batch atomically.
-      limit = Lalabase::Llm::Factory.texts_per_embedding_request(target_provider_name)
-      answers = records.each_slice(limit || records.size).flat_map do |slice|
+      # Commit each request before the next one can fail. The next run skips
+      # completed rows, including earlier predictions in a Vertex batch.
+      requests = RequestBatch.split(records, provider: target_provider_name) { |record| record.public_send(target[:text]).to_s.bytesize }
+      requests.flat_map do |slice|
         current = source_hashes(slice)
         ready = slice.select { |record| current[record.id] == ContentEmbedding.source_hash_for(record.public_send(target[:text])) }
         next [] if ready.empty?
 
-        ready.zip(request_vectors(ready, target))
+        reembed_slice(ready, target)
       end
-      return [] if answers.empty?
+    end
 
+    def reembed_slice(records, target)
+      vectors = request_vectors(records, target)
       triple = target_triple
-      sidecar_rows = answers.map do |record, vector|
+      sidecar_rows = records.zip(vectors).map do |record, vector|
         {
           organisation_id: record.organisation_id,
           embeddable_type: record.class.name, embeddable_id: record.id,

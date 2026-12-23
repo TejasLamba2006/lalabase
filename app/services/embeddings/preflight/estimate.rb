@@ -9,7 +9,7 @@ module Embeddings
       # deployment can use the same name with an entirely different tokenizer.
       OPENAI_BPE_MODELS = %w[text-embedding-ada-002 text-embedding-3-small text-embedding-3-large].freeze
       OPENAI_INPUT_SCREEN = 8191
-      OPENAI_BATCH_SCREEN = 300_000
+      OPENAI_BATCH_SCREEN = RequestBatch::OPENAI_BYTES
       VERTEX_INPUT_SCREEN = 2048
 
       def initialize(organisation:, target:)
