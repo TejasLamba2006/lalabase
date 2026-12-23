@@ -4,8 +4,10 @@ require 'rails_helper'
 
 RSpec.describe Lalabase::Llm::OpenAiProvider do
   let(:fake_client) { instance_double(OpenAI::Client) }
-  let(:provider)    { described_class.new(api_key: 'sk-test', organisation_id_param: nil, chat_model: 'gpt-test-selected') }
-  let(:messages)    { [{ role: 'system', content: 'Du bist ein Assistent.' }, { role: 'user', content: 'Hallo' }] }
+  let(:provider) do
+    described_class.new(api_key: 'sk-test', organisation_id_param: nil, chat_model: 'gpt-test-selected', embedding_model: 'text-embedding-3-small')
+  end
+  let(:messages) { [{ role: 'system', content: 'Du bist ein Assistent.' }, { role: 'user', content: 'Hallo' }] }
 
   before { allow(OpenAI::Client).to receive(:new).and_return(fake_client) }
 
@@ -499,7 +501,7 @@ RSpec.describe Lalabase::Llm::OpenAiProvider do
       expect(provider.embed_batch(texts: [])).to eq([])
     end
 
-    it 'uses the hardcoded default embedding model unless overridden' do
+    it 'names the embedding model it was built with unless overridden' do
       allow(fake_client).to receive(:embeddings).and_return({ 'data' => [] })
       provider.embed_batch(texts: ['x'])
       expect(fake_client).to have_received(:embeddings)
@@ -565,7 +567,7 @@ RSpec.describe Lalabase::Llm::OpenAiProvider do
       expect(provider.embed(text: 'hello')).to eq(vec)
     end
 
-    it 'uses the hardcoded default embedding model unless overridden' do
+    it 'names the embedding model it was built with unless overridden' do
       # 1536-dim stub so the base dimension guard (embedding v2 PR 2) passes — this
       # case only asserts the request params, the vector content is irrelevant.
       allow(fake_client).to receive(:embeddings)
@@ -624,6 +626,10 @@ RSpec.describe Lalabase::Llm::OpenAiProvider do
   # configured AND the model accepts it (ada-002 rejects it, 400).
   # -------------------------------------------------------------------------
   describe 'dimensions: request parameter (v2 §3.2)' do
+    def adapter(**)
+      described_class.new(api_key: 'sk-test', embedding_model: 'text-embedding-3-small', **)
+    end
+
     before do
       allow(fake_client).to receive(:embeddings)
         .and_return({ 'data' => [{ 'index' => 0, 'embedding' => Array.new(1536, 0.1) }],
@@ -631,13 +637,13 @@ RSpec.describe Lalabase::Llm::OpenAiProvider do
     end
 
     it 'omits dimensions: when no dim is configured (byte-identical to pre-v2)' do
-      described_class.new(api_key: 'sk-test').embed(text: 'x')
+      adapter.embed(text: 'x')
       expect(fake_client).to have_received(:embeddings)
         .with(parameters: { model: 'text-embedding-3-small', input: 'x' })
     end
 
     it 'sends dimensions: when a dim is explicitly configured (text-embedding-3-small accepts it)' do
-      described_class.new(api_key: 'sk-test', embedding_dims: 1536).embed(text: 'x')
+      adapter(embedding_dims: 1536).embed(text: 'x')
       expect(fake_client).to have_received(:embeddings)
         .with(parameters: { model: 'text-embedding-3-small', input: 'x', dimensions: 1536 })
     end
@@ -647,7 +653,7 @@ RSpec.describe Lalabase::Llm::OpenAiProvider do
     # then got a param they 400 on. All four names below carry the ada-002 marker.
     %w[text-embedding-ada-002 ada-002-prod my-ada-002 azure-ada-002-eastus].each do |model|
       it "NEVER sends dimensions: for #{model} even when a dim is configured (ada-002 400s on it)" do
-        described_class.new(api_key: 'sk-test', embedding_dims: 1536).embed(text: 'x', model: model)
+        adapter(embedding_dims: 1536).embed(text: 'x', model: model)
         expect(fake_client).to have_received(:embeddings)
           .with(parameters: { model: model, input: 'x' })
       end
@@ -656,14 +662,13 @@ RSpec.describe Lalabase::Llm::OpenAiProvider do
     # Counter-control: the marker must not swallow the 3-family. Without it, a
     # `include?('ada')` mutation would look green on every example above.
     it 'still sends dimensions: for a model that merely LOOKS similar' do
-      described_class.new(api_key: 'sk-test', embedding_dims: 1536)
-                     .embed(text: 'x', model: 'text-embedding-3-large-ada')
+      adapter(embedding_dims: 1536).embed(text: 'x', model: 'text-embedding-3-large-ada')
       expect(fake_client).to have_received(:embeddings)
         .with(parameters: { model: 'text-embedding-3-large-ada', input: 'x', dimensions: 1536 })
     end
 
     it 'threads dimensions: through embed_batch too' do
-      described_class.new(api_key: 'sk-test', embedding_dims: 1536).embed_batch(texts: %w[a b])
+      adapter(embedding_dims: 1536).embed_batch(texts: %w[a b])
       expect(fake_client).to have_received(:embeddings)
         .with(parameters: { model: 'text-embedding-3-small', input: %w[a b], dimensions: 1536 })
     end

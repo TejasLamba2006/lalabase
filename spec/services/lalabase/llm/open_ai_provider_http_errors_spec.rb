@@ -16,7 +16,7 @@ require 'rails_helper'
 RSpec.describe Lalabase::Llm::OpenAiProvider, 'the HTTP status of an answer', :ci_guard do
   include LlmHttpStatuses::OpenAiSocket
 
-  subject(:provider) { described_class.new(api_key: 'sk-test-secret', chat_model: 'gpt-test-selected') }
+  subject(:provider) { described_class.new(api_key: 'sk-test-secret', chat_model: 'gpt-test-selected', embedding_model: 'text-embedding-3-small') }
 
   let(:messages) { [{ role: 'user', content: 'hi' }] }
 

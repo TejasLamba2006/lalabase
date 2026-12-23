@@ -10,7 +10,7 @@ module Lalabase
     # — INCLUDING #chat / #stream_chat, which route through the overridden #client
     # (so they talk to the configured uri_base) — and only overrides:
     #   - #build_client            → injects the configured uri_base
-    #   - #default_embedding_model → the configured model (no ada-002 default)
+    #   - #default_embedding_model → the configured model, with its own words for a missing one
     #   - .provider_name           → "openai_compatible" routing key (the honest
     #                                DISPLAY name is carried separately via
     #                                Provider#effective_provider_name)

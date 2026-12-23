@@ -721,6 +721,22 @@ module Lalabase
       end
       private_class_method :validate_space!
 
+      # What a request of the standard way names, whatever model the package
+      # names: a native access has always been asked for the one model below, and
+      # its stored vectors are stamped with it. Another name here would search them
+      # with vectors of another space. A compatible endpoint is asked for the model
+      # that was configured. Only a generation is bound to the resolved model of
+      # every provider (.generation_client).
+      STANDARD_EMBEDDING_MODELS = {
+        ::AiCredential::PROVIDER_OPENAI => OpenAiProvider::DEFAULT_EMBEDDING_MODEL,
+        ::AiCredential::PROVIDER_GOOGLE => GoogleVertexProvider::DEFAULT_EMBEDDING_MODEL
+      }.freeze
+
+      def standard_embedding_model(descriptor)
+        STANDARD_EMBEDDING_MODELS.fetch(descriptor.provider_name, descriptor.model)
+      end
+      private_class_method :standard_embedding_model
+
       def configured_descriptor(organisation, package = :current)
         raise MissingCredentialError.new(reason: :not_configured) unless organisation
 
@@ -738,9 +754,12 @@ module Lalabase
                        own_embedding_access(organisation)
                      end
         validate_embedding!(descriptor)
-        # Preserve the adapter's effective stamp for new writes. A stored
-        # reader, in contrast, must keep its original model (see below).
-        descriptor.triple = ::Lalabase::Indexer::EmbeddingColumns.from(build_provider(descriptor, organisation, nil, :configured))
+        # `model` stays the one that was configured, so that a missing one is
+        # seen. What is sent and stamped is the standard way's (see above). A
+        # stored reader, in contrast, keeps the model of its row (see below).
+        descriptor.triple = ::Lalabase::Indexer::EmbeddingColumns.from(
+          build_provider(descriptor, organisation, nil, :configured, model: standard_embedding_model(descriptor))
+        )
         descriptor.retired_at = check_held_destination!(organisation, descriptor)&.retired_at
         descriptor
       rescue ActiveRecord::Encryption::Errors::Decryption
@@ -783,20 +802,45 @@ module Lalabase
       class RotatedBeforeSend < StandardError; end
       private_constant :RotatedBeforeSend
 
-      def embed_generation(lifecycle, route:, input:, &)
-        result = begin
-          generation_request(generation_client(lifecycle, route, &), route, input)
-        rescue RotatedBeforeSend
-          generation_request(generation_client(lifecycle, route, &), route, input)
+      # Where a provider takes one text per request, a list is that many requests,
+      # each with its own look at the permission and its own second construction.
+      # One text that was sent is never sent again for the sake of the next one.
+      #
+      # `not_sent` is said only while nothing of the whole call has left. After
+      # that, a failure is a transport error, whichever request it came from.
+      def embed_generation(lifecycle, route:, input:, &last_check)
+        sent = false
+        question = lambda do |org|
+          last_check&.call(org)
+          sent = true
         end
+        answers = generation_inputs(route, input).map { |part| generation_answer(lifecycle, route, part, &question) }
         raise ::Embeddings::Lifecycle::Refused, :stale unless lifecycle.current?(route)
 
-        result
+        { embeddings: answers.flat_map { |answer| answer.fetch(:embeddings) }, total_tokens: answers.sum { |answer| answer.fetch(:total_tokens) } }
       rescue ::Embeddings::Lifecycle::Refused
         raise
       rescue StandardError
-        raise ::Embeddings::Lifecycle::Refused.new(:transport_error), cause: nil
+        raise ::Embeddings::Lifecycle::Refused.new(sent ? :transport_error : :not_sent), cause: nil
       end
+
+      # How many texts one request to this provider may carry, nil without a limit.
+      def texts_per_embedding_request(provider_name)
+        PROVIDER_CLASSES.fetch(provider_name).texts_per_embedding_request
+      end
+
+      def generation_inputs(route, input)
+        limit = texts_per_embedding_request(route.target.provider) if input.is_a?(Array)
+        limit ? input.each_slice(limit).to_a : [input]
+      end
+      private_class_method :generation_inputs
+
+      def generation_answer(lifecycle, route, input, &)
+        generation_request(generation_client(lifecycle, route, &), route, input)
+      rescue RotatedBeforeSend
+        generation_request(generation_client(lifecycle, route, &), route, input)
+      end
+      private_class_method :generation_answer
 
       def generation_request(provider, route, input)
         if input.is_a?(Array)
@@ -806,7 +850,10 @@ module Lalabase
           end
         end
 
-        result = provider.embed_with_usage(text: input, model: route.target.model)
+        # A single answer may leave its position out, and name no other one.
+        result = provider.embed_with_usage(text: input, model: route.target.model) do |positions|
+          raise ::Embeddings::Lifecycle::Refused, :invalid_answer unless [[0], [nil]].include?(positions)
+        end
         { embeddings: [result.fetch(:embedding)], total_tokens: result.fetch(:total_tokens) }
       end
       private_class_method :generation_request
@@ -817,24 +864,33 @@ module Lalabase
         provider = nil
         lifecycle.with_transport_access(route) do |org, package|
           access = generation_descriptor(org, package, retained: route.target)
-          flag = OpenAiCompatibleProvider::SEND_DIMENSIONS_KEY
-          access.additional_config = { flag => route.target.profile == 'v1:dimensions' }
-          guard = lambda do
+          guard = lambda do |&question|
             lifecycle.with_transport_access(route) do |current, selection|
               fresh = generation_descriptor(current, selection, retained: route.target)
               raise RotatedBeforeSend unless access.api_key == fresh.api_key
 
-              last_check&.call(current)
+              question&.call(current)
             end
           end
-          provider = build_provider(access, org, guard, :generation)
+          # The guard also stands in front of the exchange of a token, which
+          # carries no text. Only the dispatch says that one is about to leave.
+          provider = build_provider(access, org, guard, :generation, model: route.target.model, embedding_profile: route.target.profile,
+                                                                     embedding_dispatch: -> { guard.call(&last_check) },
+                                                                     **token_options(lifecycle, access))
         end
-        # The compatible adapter normally builds its SDK client lazily, after
-        # its guard. Finish construction before the final access check.
-        provider.send(:client)
+        # An adapter normally builds what it sends with lazily, after its
+        # guard. Finish construction before the final access check.
+        provider.prepare_embedding_transport!
         provider
       end
       private_class_method :generation_client
+
+      # A token of Google belongs to the key, not to the route, and is kept for
+      # one lifecycle object, which is one pass.
+      def token_options(lifecycle, access)
+        access.provider_name == AiCredential::PROVIDER_GOOGLE ? { service_accounts: lifecycle.service_accounts } : {}
+      end
+      private_class_method :token_options
 
       def own_embedding_access(organisation)
         name = AiCredential.normalize_provider(organisation.embedding_provider)
@@ -1011,19 +1067,21 @@ module Lalabase
           current, latest = current_embedding_access(org, space, **options)
           raise MissingCredentialError.new(reason: :access_changed) unless original == [current.ai_package_id, current.active_embedding_space_id, latest.key]
         end
-        build_provider(access, org, guard, rollback ? :rollback : space)
+        build_provider(access, org, guard, rollback ? :rollback : space, model: access.triple.fetch(:embedding_model))
       end
       private_class_method :provider_for_space
 
-      def build_provider(descriptor, organisation, guard, space)
+      # model: what the requests name. For the standard way that is the model of
+      # the stamp, for a generation the one of its target.
+      def build_provider(descriptor, organisation, guard, space, model:, **)
         klass = PROVIDER_CLASSES.fetch(descriptor.provider_name)
         klass.new(api_key: descriptor.api_key, organisation_id_param: descriptor.organization_id,
                   organisation: organisation, uri_base: descriptor.api_base,
-                  embedding_model: descriptor.model, additional_config: descriptor.additional_config,
+                  embedding_model: model, additional_config: descriptor.additional_config,
                   embedding_dims: descriptor.dims, billing_credential: descriptor.credential,
                   embedding_guard: guard, embedding_space: space,
                   search_key: (embedding_source_key(organisation, descriptor) if space == :active),
-                  operator_endpoint: operator_endpoint?(descriptor.api_base, descriptor.credential))
+                  operator_endpoint: operator_endpoint?(descriptor.api_base, descriptor.credential), **)
       end
       private_class_method :build_provider
 

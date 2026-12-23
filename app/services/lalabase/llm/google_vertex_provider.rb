@@ -25,11 +25,17 @@ require 'timeout'
 # Matryoshka outputDimensionality to the configured dim (default 1536,
 # doc/embedding_v2_multidim_plan.md §3.2) — the sovereign embedding path. The
 # endpoint accepts a single instance per :predict call, so #embed_batch keeps
-# the base-class one-call-per-text fallback.
+# the base-class one-call-per-text fallback (.texts_per_embedding_request).
 module Lalabase
   module Llm
     class GoogleVertexProvider < Provider
+      # Read by the factory for the standard way of an organisation, never by this
+      # adapter: a request carries the model the adapter was built with
+      # (Factory::STANDARD_EMBEDDING_MODELS).
       DEFAULT_EMBEDDING_MODEL = 'gemini-embedding-001'
+
+      # The one form of a request for vectors: always with the length it asks for.
+      OUTPUT_DIMENSIONALITY_PROFILE = 'v1:output_dimensionality'
 
       TOKEN_SCOPE = 'https://www.googleapis.com/auth/cloud-platform'
       # Re-mint the OAuth token BEFORE it actually expires so it cannot lapse
@@ -95,6 +101,19 @@ module Lalabase
       # carries the EU embedding story in v1.
       def self.supports_embeddings?
         true
+      end
+
+      def self.texts_per_embedding_request
+        1
+      end
+
+      # @param service_accounts [Hash] Service accounts with the token they were
+      #   given, by the digest of their key. A caller that builds an adapter per
+      #   request hands the same one in, so a token is exchanged once per key. A token
+      #   is no permission: that is asked in front of every request.
+      def initialize(service_accounts: {}, **options)
+        super(**options)
+        @service_accounts = service_accounts
       end
 
       # ---- shared auth/endpoint class API (shared with VertexAvailabilityProbe) --
@@ -166,11 +185,18 @@ module Lalabase
         CHAT_MODELS.map { |id, label| ChatModel.new(id: id, label: label) }
       end
 
-      # Constant wins deliberately (parity with OpenAiProvider): a google
-      # credential's default_model is its CHAT model; honouring it here would
-      # send :predict calls to a chat model for purpose=both credentials.
+      # Never the default_model of the credential: that is its CHAT model, and a
+      # credential with purpose=both would send :predict calls to it.
       def default_embedding_model
-        DEFAULT_EMBEDDING_MODEL
+        configured_embedding_model.presence || raise(missing_embedding_model)
+      end
+
+      def prepare_embedding_transport!
+        raise Error, 'The request profile does not fit this embedding model' unless embedding_profile == OUTPUT_DIMENSIONALITY_PROFILE
+
+        model_path(default_embedding_model, :predict)
+        credentials
+        connection
       end
 
       def chat(messages:, tools: nil, model: nil, max_tokens: 1500, temperature: 0.7, provider_options: {})
@@ -275,13 +301,14 @@ module Lalabase
       # client-side for EVERY configured dim (m4), otherwise cosine/inner-product
       # scores drift against the normalised vectors sharing the space.
       def embed_with_usage(text:, model: nil)
+        model = embedding_model_for(model)
         verify_embedding_access!
-        model ||= default_embedding_model
         payload = {
           instances: [{ content: text }],
           parameters: { outputDimensionality: expected_embedding_dims }
         }
         response = post_json(model_path(model, :predict), payload)
+        yield Array(response['predictions']).each_index.to_a if block_given?
         embeddings = response.dig('predictions', 0, 'embeddings') || {}
         vector = guard_dimensions(normalise_vector(Array(embeddings['values'])))
         { embedding: vector, total_tokens: embeddings.dig('statistics', 'token_count').to_i }
@@ -306,7 +333,7 @@ module Lalabase
       # ---- auth -----------------------------------------------------------
 
       def credentials
-        @credentials ||= self.class.build_service_account_credentials(api_key)
+        @credentials ||= @service_accounts[Digest::SHA256.digest(api_key.to_s)] ||= self.class.build_service_account_credentials(api_key)
       end
 
       # Returns a currently-valid OAuth2 access token, minting or re-minting
@@ -381,19 +408,24 @@ module Lalabase
       end
 
       def post_json(path, payload)
+        body = JSON.generate(payload)
         response = connection.post(path) do |req|
+          req.body = body
           apply_json_headers(req)
-          req.body = JSON.generate(payload)
         end
         raise_mapped_http_error(response.status, response.body) unless response.status == 200
         JSON.parse(response.body)
       end
 
       def apply_json_headers(req)
-        req.headers['Authorization'] = "Bearer #{fresh_access_token}"
+        token = fresh_access_token
+        raise AuthError, 'google token mint brought no token' if @embedding_guard && token.blank?
+
+        req.headers['Authorization'] = "Bearer #{token}"
         req.headers['Content-Type'] = 'application/json'
-        # Access may have changed during the token exchange.
-        @embedding_guard ? verify_embedding_access! : verify_chat_access!
+        # Access may have changed during the token exchange. This is also the last
+        # step in front of the request, so nothing that can fail comes after it.
+        @embedding_guard ? verify_embedding_dispatch! : verify_chat_access!
       end
 
       # HTTP status → canonical provider error, by the one table of the providers

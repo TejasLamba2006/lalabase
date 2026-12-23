@@ -139,6 +139,13 @@ module Lalabase
       #   (KI-Pakete P0, doc/ki_pakete_plan.md §4.1 — with packages, several
       #   credentials of the same provider are in service at once and a name-based
       #   second resolution would be ambiguous).
+      # @param embedding_dispatch [Proc, nil] The last question of a caller that has to
+      #   know whether a text may have left: asked directly in front of the one request
+      #   that carries it (#verify_embedding_dispatch!), never for the exchange of a
+      #   token. nil = the embedding_guard answers there as well.
+      # @param embedding_profile [String, nil] The request profile this adapter is bound
+      #   to, together with its model and its dimensions. nil = not bound: a caller may
+      #   name another model, and the adapter works out the dimensions field as ever.
       # @param operator_endpoint [Boolean] true only when uri_base is the endpoint an
       #   operator put on an AiCredential (Factory#operator_endpoint?). Anything else,
       #   above all an endpoint a customer typed, is judged again for every connection
@@ -147,9 +154,11 @@ module Lalabase
       def initialize(api_key:, organisation_id_param: nil, organisation: nil, uri_base: nil,
                      embedding_model: nil, chat_model: nil, provider_name: nil, additional_config: nil,
                      embedding_dims: nil, billing_credential: nil, operator_endpoint: false, chat_guard: nil,
-                     embedding_guard: nil, embedding_space: nil, search_key: nil)
+                     embedding_guard: nil, embedding_space: nil, search_key: nil, embedding_dispatch: nil, embedding_profile: nil)
         @chat_guard = chat_guard
         @embedding_guard = embedding_guard
+        @embedding_dispatch = embedding_dispatch
+        @embedding_profile = embedding_profile
         @embedding_space = embedding_space
         @search_key = search_key
         @api_key = api_key
@@ -229,6 +238,9 @@ module Lalabase
       # { embedding: Array<Float>, total_tokens: Integer } so the caller can book
       # credits for the run/search. #embed is the vector-only convenience wrapper
       # over this. Only embedding-capable providers implement it; Anthropic raises.
+      #
+      # @yieldparam positions [Array] the place each returned vector names, for a
+      #   caller that has to know that the text got exactly one.
       def embed_with_usage(text:, model: nil) # rubocop:disable Lint/UnusedMethodArgument
         raise NotSupportedError, "Embeddings not supported by #{self.class.provider_name}"
       end
@@ -253,8 +265,15 @@ module Lalabase
       # path"). Summing there is exactly as correct as reading a batch usage
       # block — the bill hangs on the token count, not on how many HTTP calls
       # carried it.
+      #
+      # @yieldparam positions [Array] the place in +texts+ of each vector that came
+      #   back. An answer without a vector or with two of them shows there.
       def embed_batch_with_usage(texts:, model: nil)
-        results = texts.map { |t| embed_with_usage(text: t, model: model) }
+        positions = []
+        results = texts.each_with_index.map do |text, index|
+          embed_with_usage(text: text, model: model) { |own| positions.concat(own.map { |position| index + position }) }
+        end
+        yield positions if block_given?
         { embeddings: results.map { |r| r[:embedding] },
           total_tokens: results.sum { |r| r[:total_tokens].to_i } }
       end
@@ -341,6 +360,12 @@ module Lalabase
         false
       end
 
+      # How many texts one request for vectors may carry. nil: a batch is one
+      # request. A caller that keeps track of each request cuts its work by this.
+      def self.texts_per_embedding_request
+        nil
+      end
+
       # The name for ATTRIBUTION / provenance / Art. 13 transparency, which may be a
       # configured display name (e.g. "Mistral EU") set by the Factory from the
       # credential. Falls back to the routing key when nothing is configured, so an
@@ -374,6 +399,18 @@ module Lalabase
         @embedding_guard&.call
       end
 
+      # Directly in front of a request that carries a text, and of no other.
+      def verify_embedding_dispatch!
+        @embedding_dispatch ? @embedding_dispatch.call : verify_embedding_access!
+      end
+
+      # Builds what a bound adapter sends with, before the last look at its
+      # permission. Nothing leaves the process here. Raises for a profile this
+      # adapter cannot put into a request.
+      def prepare_embedding_transport!
+        raise NotSupportedError, "Embeddings not supported by #{self.class.provider_name}"
+      end
+
       def verify_chat_access!
         raise Factory::MissingCredentialError.new(reason: :invalid_embedding_access) if @embedding_guard
 
@@ -394,7 +431,11 @@ module Lalabase
         nil
       end
 
-      # Subclasses that support embeddings should override this; default raises.
+      # The model this adapter was built with, for its requests and for the stamp of
+      # their vectors. Subclasses that support embeddings override this and raise
+      # without one: no adapter fills in a name of its own. What the standard way of
+      # an organisation has always sent is resolved in front of the adapter
+      # (Factory::STANDARD_EMBEDDING_MODELS). Default raises.
       def default_embedding_model
         raise NotSupportedError, "Embeddings not supported by #{self.class.provider_name}"
       end
@@ -420,6 +461,22 @@ module Lalabase
       def chat_model_for(override)
         selected = default_chat_model
         override.presence || selected
+      end
+
+      attr_reader :embedding_profile
+
+      # The model a request for vectors names. Asked before the access, the token and
+      # the request, so a missing name never costs one of them.
+      def embedding_model_for(override)
+        model = override.nil? ? default_embedding_model : override
+        raise missing_embedding_model if model.blank?
+        raise Error, 'This access is bound to another embedding model' if embedding_profile && model != default_embedding_model
+
+        model
+      end
+
+      def missing_embedding_model
+        Factory::MissingCredentialError.new(reason: :missing_embedding_model)
       end
 
       # Normalize OpenAI-style messages into (system_prompt, conversation_messages) for

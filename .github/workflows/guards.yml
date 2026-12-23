@@ -954,6 +954,7 @@ jobs:
           spec/requests/organisations/meeting_suggestion_matching_spec.rb
           spec/services/embeddings/embedding_lifecycle_access_spec.rb
           spec/services/lalabase/llm/embedding_transport_spec.rb
+          spec/services/lalabase/llm/embedding_model_spec.rb
           spec/system/meeting_suggestion_matching_spec.rb
           spec/system/semantic_search_availability_spec.rb
           spec/services/lalabase/llm/connection_check_spec.rb

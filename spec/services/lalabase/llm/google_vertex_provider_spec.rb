@@ -46,8 +46,8 @@ RSpec.describe Lalabase::Llm::GoogleVertexProvider do
     allow(fake_creds).to receive(:expires_within?).and_return(false)
   end
 
-  def build_provider(config: default_config, chat_model: 'gemini-2.5-flash', **kwargs)
-    described_class.new(api_key: sa_json, additional_config: config, chat_model:, **kwargs)
+  def build_provider(config: default_config, chat_model: 'gemini-2.5-flash', embedding_model: 'gemini-embedding-001', **kwargs)
+    described_class.new(api_key: sa_json, additional_config: config, chat_model:, embedding_model:, **kwargs)
   end
 
   # Stubs connection.post: runs the request-configuration block against a fake
@@ -115,8 +115,13 @@ RSpec.describe Lalabase::Llm::GoogleVertexProvider do
       expect(build_provider(chat_model: 'gemini-2.5-pro').default_chat_model).to eq('gemini-2.5-pro')
     end
 
-    it 'pins the embedding model constant regardless of configuration (a google credential default_model is its CHAT model)' do
-      expect(build_provider(embedding_model: 'gemini-2.0-flash').default_embedding_model).to eq('gemini-embedding-001')
+    # What an organisation gets when its package names another model is the factory's
+    # answer (embedding_model_spec.rb), not this adapter's.
+    it 'names the embedding model it was built with, never its chat model and never one of its own' do
+      expect(build_provider(embedding_model: 'text-multilingual-embedding-002').default_embedding_model)
+        .to eq('text-multilingual-embedding-002')
+      expect { build_provider(embedding_model: nil, chat_model: 'gemini-2.0-flash').default_embedding_model }
+        .to raise_error(Lalabase::Llm::Provider::Error, I18n.t('shared.ai.unavailable.missing_embedding_model'))
     end
   end
 
