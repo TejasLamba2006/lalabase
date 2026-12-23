@@ -171,11 +171,36 @@ RSpec.describe Lalabase::PluginApi, 'translations', :ci_guard do
       I18n.with_locale(:de) { expect_rejected(register(plugin_directory('views'), 'views'), :translation_root_taken, 'views', id: 'views') }
     end
 
+    # What an engine does that names a further folder with locale files.
+    def add_locale_folder(root, name) = Rails.application.config.i18n.railties_load_path << Rails::Paths::Root.new(root.to_s).add(name, glob: '*.yml')
+
     it 'is the files of the plugin, by whichever path they were registered' do
       root = plugin_directory
-      link = plugin_directory('unused').join('link')
-      link.make_symlink(root)
-      expect(register(link)).to have_attributes(accepted?: true)
+      elsewhere = plugin_directory('unused')
+      elsewhere.join('plugin').make_symlink(root)
+      elsewhere.join('texts').make_symlink(root.join('config/locales'))
+      separately { expect(register(elsewhere.join('plugin'))).to have_attributes(rejection_reason: nil) }
+      add_locale_folder(elsewhere, 'texts')
+      expect(register(root)).to have_attributes(rejection_reason: nil)
+    end
+
+    it 'is every file that is found through the plugin, also behind a folder that is a link' do
+      root = plugin_directory
+      root.join('config/more').make_symlink(plugin_directory('unused', 'views.yml': { 'de' => { 'views' => { 'save' => 'Changed' } } }.to_yaml))
+      link = plugin_directory('unused').join('plugin').tap { |path| path.make_symlink(root) }
+      [[root, root], [root, link], [link, root]].each do |registered_as, plugin|
+        separately do
+          add_locale_folder(registered_as, 'config/more')
+          expect_rejected(register(plugin), :translation_outside_root, 'config/more/views.yml', ':views')
+        end
+      end
+    end
+
+    it 'is the files of the plugin also where the folder of its locale files is a link' do
+      root = plugin_directory
+      root.join('config/locales').rmtree
+      root.join('config/locales').make_symlink(plugin_directory.join('config/locales'))
+      expect(register(root)).to have_attributes(rejection_reason: nil)
     end
 
     it 'is a file that lies in the plugin also where it is a link itself' do

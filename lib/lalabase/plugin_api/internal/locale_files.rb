@@ -27,20 +27,20 @@ module Lalabase
 
         # While Rails boots, the files stand in the configuration only. After that I18n has them
         # as well, together with what somebody added to it directly.
-        #
-        # Each path goes through the real name of its directory, so a file is found below the
-        # directory of its plugin also where one of the two was written with a link.
         def registered
           config = Rails.application.config.i18n
           paths = [config.railties_load_path.map(&:existent), config.load_path, I18n.load_path].flatten
-          paths.select { |path| ::File.file?(path) }.map { |path| ::File.join(::File.realpath(::File.dirname(path)), ::File.basename(path)) }.uniq
+          paths.map { |path| ::File.expand_path(path) }.uniq.select { |path| ::File.file?(path) }
         end
 
         # The files below a directory, by their path in it, and the paths of all others.
         def split(root)
-          directory = "#{::File.realpath(root)}/"
-          own, others = registered.partition { |path| path.start_with?(directory) }
-          [own.index_by { |path| path.delete_prefix(directory) }, others]
+          own = {}
+          others = registered.group_by { |path| ::File.dirname(path) }.reject do |folder, paths|
+            name = name_below(root, folder) || name_below(root, ::File.realpath(folder))
+            own.merge!(paths.index_by { |path| name.join(::File.basename(path)).to_s }) if name
+          end
+          [own, others.values.flatten]
         end
 
         # The top keys a file creates, by language. A file that is no readable YAML is not run to
@@ -65,6 +65,17 @@ module Lalabase
           tree.transform_values { |texts| texts || {} }
         rescue ::Psych::Exception => e
           raise Unreadable, "cannot be read as plain YAML: #{e.message.delete_prefix("(#{path}): ")}"
+        end
+
+        private
+
+        # A folder lies below a directory when its path goes through it, by whatever name. A
+        # plugin can lie behind a link, and a folder in it can be one: Rails loads the files there
+        # as files of the plugin.
+        def name_below(root, folder)
+          path = ::Pathname.new(folder)
+          directory = path.ascend.find { |parent| ::File.identical?(parent, root) }
+          path.relative_path_from(directory) if directory
         end
       end
     end

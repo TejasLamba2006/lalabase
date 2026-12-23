@@ -48,6 +48,7 @@ module Lalabase
         # How a reason names a file outside the plugin: in a gem with the directory of the gem, in
         # Lalabase by its path there.
         def place(path)
+          path = ::File.realpath(path)
           gems = ::Gem.loaded_specs.each_value.map(&:full_gem_path).select { |directory| ::File.directory?(directory) }
           gem = gems.map { |directory| ::File.realpath(directory) }.find { |directory| path.start_with?("#{directory}/") }
           return path.delete_prefix("#{::File.dirname(gem)}/") if gem
