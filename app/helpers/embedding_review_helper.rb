@@ -16,7 +16,6 @@ module EmbeddingReviewHelper
   # States in which the page of the current choice has more to say than the notice.
   EMBEDDING_REVIEW_DETAILS = { changed: :check_link, unavailable: :details_link, approved: :details_link, building: :details_link,
                                ready: :details_link, paused: :details_link }.freeze
-  MICRO_EUR_DECIMALS = 6
 
   def embedding_review_text(key, **)
     t("#{EMBEDDING_REVIEW_SCOPE}.#{key}", **)
@@ -98,12 +97,11 @@ module EmbeddingReviewHelper
     estimate.short ? :short : :within
   end
 
-  # An amount in the one unit its price was named in. Euros keep two decimals
-  # and as many more as the amount has.
+  # An amount in the one unit its price was named in. Euros go through the one
+  # owner of prices.
   def embedding_review_amount(units, unit)
-    return embedding_review_text("check.units.#{unit}_amount", number: number_with_delimiter(units), count: units) unless unit == 'micro_eur'
+    return format_price_micros(units) if unit == 'micro_eur'
 
-    amount = BigDecimal(units) / (10**MICRO_EUR_DECIMALS)
-    number_to_currency(amount, unit: '€', precision: [2, amount.scale].max)
+    embedding_review_text("check.units.#{unit}_amount", number: number_with_delimiter(units), count: units)
   end
 end

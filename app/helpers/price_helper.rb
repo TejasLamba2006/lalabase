@@ -4,6 +4,9 @@
 # One place, not three: the same rule is needed on the public pricing page, in
 # the admin ladder and in the amount preview.
 module PriceHelper
+  # Decimal places of an amount in millionths (#format_price_micros).
+  MICRO_DECIMALS = 6
+
   # Renders cents as currency, dropping the decimals on round amounts ("29 €"
   # rather than "29,00 €") and keeping them otherwise. The unit sits BEFORE or
   # AFTER the number depending on locale, and the separator with it: the German
@@ -19,6 +22,16 @@ module PriceHelper
 
     precision = (cents % 100).zero? ? 0 : 2
     number_to_currency(cents / 100.0, unit: currency_unit(currency), precision: precision)
+  end
+
+  # Renders millionths of the currency, the unit an embedding price is named in.
+  # Two decimals, and as many more as the amount carries: a price for a few texts
+  # can be a fraction of a cent, and rounding it would show another price.
+  def format_price_micros(micros, currency = Subscriptions::Constants::DEFAULT_CURRENCY)
+    return nil if micros.nil?
+
+    amount = BigDecimal(micros) / (10**MICRO_DECIMALS)
+    number_to_currency(amount, unit: currency_unit(currency), precision: [2, amount.scale].max)
   end
 
   # The monthly equivalent of a period amount -- divided by the interval's
