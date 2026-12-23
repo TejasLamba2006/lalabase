@@ -29,7 +29,7 @@ module Lalabase
           manifest.check_asset_names
           check_gem
           Translations.new(names, @package.root, @locale_files).check(manifest.translation_keys)
-          AssetFiles.new(@package.root).check(manifest.assets)
+          AssetFiles.new(names, @package.root).check(manifest.assets)
           warnings.freeze
         end
 

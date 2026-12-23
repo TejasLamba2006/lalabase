@@ -66,13 +66,18 @@ RSpec.describe Lalabase::PluginApi, 'assets', :ci_guard do
       end
     end
 
-    it 'does not lead out of the plugin through a link' do
-      root = plugin_directory('app/assets/stylesheets/sample_plugin/base.css': '')
+    it 'stays in the folder also behind a link' do
+      root = plugin_directory('app/assets/stylesheets/sample_plugin/base.css': '', 'app/assets/stylesheets/sample_plugin_more/base.css': '', 'config/settings.yml': '')
       folder = root.join('app/assets/stylesheets/sample_plugin')
       folder.join('inside.css').make_symlink('base.css')
-      folder.join('outside.css').make_symlink(sample_plugin_root.join('app/assets/stylesheets/sample_plugin/base.css'))
       separately { expect(register({ stylesheets: ['sample_plugin/inside.css'] }, root:)).to have_attributes(rejection_reason: nil) }
-      expect_rejected(register({ stylesheets: ['sample_plugin/outside.css'] }, root:), :asset_outside_folder, 'sample_plugin/outside.css')
+      ['../sample_plugin_more/base.css', '../../../../config/settings.yml', sample_plugin_root.join('app/assets/stylesheets/sample_plugin/base.css')].each_with_index do |target, number|
+        folder.join("#{number}.css").make_symlink(target)
+        separately do
+          expect_rejected(register({ stylesheets: ["sample_plugin/#{number}.css"] }, root:), :asset_outside_folder,
+                          "assets.stylesheets: \"sample_plugin/#{number}.css\" is a link that leads out of app/assets/stylesheets/sample_plugin of the plugin")
+        end
+      end
     end
   end
 

@@ -3,8 +3,8 @@
 module Lalabase
   module PluginApi
     module Internal
-      # Checks the files behind the names under `assets:`. Each lies in the plugin, where the
-      # asset pipeline looks for files of its kind.
+      # Checks the files behind the names under `assets:`. Each lies in the asset folder of the
+      # plugin, where the asset pipeline looks for files of its kind.
       class AssetFiles
         DIRECTORIES = { stylesheets: 'app/assets/stylesheets', controllers: 'app/assets/javascripts', modules: 'app/assets/javascripts' }.freeze
 
@@ -15,7 +15,8 @@ module Lalabase
           files.map { |file| file.delete_suffix('_controller.js').gsub('/', '--').tr('_', '-') }
         end
 
-        def initialize(root)
+        def initialize(names, root)
+          @names = names
           @root = ::File.realpath(root)
         end
 
@@ -38,9 +39,10 @@ module Lalabase
         def check_file(name, directory, file)
           path = ::File.join(@root, directory, file)
           reject :asset_missing, "#{name} is no file below #{directory} of the plugin" unless ::File.file?(path)
-          return if ::File.realpath(path).start_with?("#{@root}/")
+          folder = ::File.join(directory, @names.folder)
+          return if ::File.realpath(path).start_with?("#{::File.join(@root, folder)}/")
 
-          reject :asset_outside_folder, "#{name} is a link that leads out of the plugin"
+          reject :asset_outside_folder, "#{name} is a link that leads out of #{folder} of the plugin"
         end
 
         def reject(code, reason) = raise(Rejection.new(code, reason))
