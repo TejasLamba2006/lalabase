@@ -28,6 +28,9 @@ RSpec.describe Lalabase::PluginApi, 'while Lalabase boots', :ci_guard do
     expect(first['locale_files']).to be < booted['locale_files']
     expect(booted['known']).to match_array(results.keys)
     expect(after_reload.first).to include('results' => results, 'known' => [], 'locale_files' => booted['locale_files'])
+    # Of two texts for one key the last one counts. So the first question already needs the order that I18n gets later.
+    expect(first['order']).to eq(booted['order'])
+    expect(after_reload.first['order']).to eq(booted['order'])
     expect(result['test_kit']).to be(false)
   end
 end

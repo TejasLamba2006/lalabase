@@ -31,7 +31,7 @@ Rails.application.config.to_prepare do
     )
     [id, registration.accepted? ? 'accepted' : registration.rejection_reason]
   end
-  prepared << { known:, results:, locale_files: I18n.load_path.size }
+  prepared << { known:, results:, locale_files: I18n.load_path.size, order: Lalabase::PluginApi::Internal::LocaleFiles.new.registered }
 end
 
 # As in development. A server boots in the same order and never reloads.
@@ -39,7 +39,7 @@ Rails.application.config.before_initialize { Rails.application.config.enable_rel
 
 require_relative '../../config/environment'
 
-booted = { locale_files: I18n.load_path.size, known: Lalabase::PluginApi::Internal::Registry.entries.map(&:id) }
+booted = { locale_files: I18n.load_path.size, order: I18n.load_path.flatten.map { |path| File.expand_path(path) }, known: Lalabase::PluginApi::Internal::Registry.entries.map(&:id) }
 Rails.application.reloader.reload!
 Rails.application.eager_load!
 puts({ prepared:, booted:, test_kit: Lalabase::PluginApi.const_defined?(:TestKit, false) }.to_json)

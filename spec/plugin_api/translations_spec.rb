@@ -23,6 +23,16 @@ RSpec.describe Lalabase::PluginApi, 'translations', :ci_guard do
   # What an engine does that names a folder with locale files.
   def add_locale_folder(root, name) = Rails.application.config.i18n.railties_load_path << Rails::Paths::Root.new(root.to_s).add(name, glob: '*.yml')
 
+  # What I18n finds once it has read these files, one after the other.
+  def i18n_finds(paths, key = 'sample_plugin.name', language = :de)
+    backend = I18n::Backend::Simple.new
+    backend.load_translations(paths.map(&:to_s))
+    backend.exists?(language, key) && backend.translate(language, key)
+  end
+
+  # The locale files of a plugin in the order in which its engine registers them.
+  def engine_files(root) = Rails::Engine::Configuration.new(root.to_s).paths['config/locales'].existent
+
   let(:texts) { { name: 'Name', description: 'Description', overview: 'Overview' } }
 
   it 'accepts German and English in one file or in several' do
@@ -44,6 +54,34 @@ RSpec.describe Lalabase::PluginApi, 'translations', :ci_guard do
             - :month
     YAML
     expect(register(plugin_directory('config/locales/de.yml': german)).rejection_reason).to be_nil
+  end
+
+  describe 'a text that several files have' do
+    # The first file lies in a folder of its own: the order is that of the files, not of the folders.
+    { 'is there when the last one has it' => ['', 'Name'], 'is missing when the last one has none' => ['Name', ''] }.each do |title, (first, last)|
+      it title do
+        root = plugin_directory('config/locales/de.yml': yaml(:de, **texts.except(:name)), 'config/locales/names/de.yml': yaml(:de, name: first), 'config/locales/other.yml': yaml(:de, name: last))
+        expect(engine_files(root).map { |path| File.basename(path) }).to eq(%w[de.yml en.yml de.yml other.yml])
+        expect(i18n_finds(engine_files(root))).to eq(last)
+        expect(register(root).accepted?).to be(last.present?)
+      end
+    end
+
+    it 'counts behind the files that I18n has already, as long as it lacks those of the configuration' do
+      { '' => 'Name', 'Name' => '' }.each do |direct, engine|
+        root = plugin_directory('config/locales/de.yml': yaml(:de, **texts, name: engine), 'more/de.yml': yaml(:de, name: direct))
+        allow(I18n).to receive(:load_path).and_return([root.join('more/de.yml').to_s])
+        separately { expect(register(root).accepted?).to be(engine.present?) }
+      end
+    end
+
+    it 'counts in the order of I18n as soon as that has all files' do
+      { '' => 'Name', 'Name' => '' }.each do |first, last|
+        root = plugin_directory('config/locales/de.yml': yaml(:de, **texts, name: last), 'config/locales/names/de.yml': yaml(:de, name: first))
+        allow(I18n).to receive(:load_path).and_return([*Lalabase::PluginApi::Internal::LocaleFiles.new.registered, *engine_files(root).reverse])
+        separately { expect(register(root).accepted?).to be(last.present?) }
+      end
+    end
   end
 
   describe 'the texts of the manifest' do
@@ -270,8 +308,8 @@ RSpec.describe Lalabase::PluginApi, 'translations', :ci_guard do
   it 'takes every registered file for one of the plugin or for one of somebody else' do
     files = Lalabase::PluginApi::Internal::LocaleFiles.new
     own, others = files.split(Rails.root.join('config').to_s)
-    expect(own).to include('locales/de.yml' => Rails.root.join('config/locales/de.yml').to_s)
-    expect(own.values + others).to match_array(files.registered)
+    expect(own).to include(['locales/de.yml', Rails.root.join('config/locales/de.yml').to_s])
+    expect(own.map(&:last) + others).to match_array(files.registered)
   end
 
   it 'reads the files of the core and of the gems once' do

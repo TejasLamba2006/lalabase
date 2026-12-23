@@ -26,22 +26,21 @@ module Lalabase
           @top_keys = {}
         end
 
-        # While Rails boots, the files stand in the configuration only. After that I18n has them
-        # as well, together with what somebody added to it directly.
+        # The files in the order in which I18n reads them. Of two texts for one key the last one
+        # counts. While Rails boots, I18n has only what somebody added to it directly and will read
+        # the files of the configuration after that. Later it has them all.
         def registered
           config = Rails.application.config.i18n
-          paths = [config.railties_load_path.map(&:existent), config.load_path, I18n.load_path].flatten
-          paths.map { |path| ::File.expand_path(path) }.uniq.select { |path| ::File.file?(path) }
+          known = existing(I18n.load_path)
+          configured = existing([config.railties_load_path.map(&:existent), config.load_path])
+          (configured - known).empty? ? known : known + configured
         end
 
-        # The files below a directory, by their path in it, and the paths of all others.
+        # The files below a directory, each with its path in it, and the paths of all others.
         def split(root)
-          own = {}
-          others = registered.group_by { |path| ::File.dirname(path) }.reject do |folder, paths|
-            name = name_below(root, folder) || name_below(root, ::File.realpath(folder))
-            own.merge!(paths.index_by { |path| name.join(::File.basename(path)).to_s }) if name
-          end
-          [own, others.values.flatten]
+          names = ::Hash.new { |known, folder| known[folder] = name_below(root, folder) || name_below(root, ::File.realpath(folder)) }
+          own, others = registered.partition { |path| names[::File.dirname(path)] }
+          [own.map { |path| [names[::File.dirname(path)].join(::File.basename(path)).to_s, path] }, others.uniq]
         end
 
         # The top keys a file creates, by language. A file that is no readable YAML is not run to
@@ -69,6 +68,8 @@ module Lalabase
         end
 
         private
+
+        def existing(paths) = paths.flatten.map { |path| ::File.expand_path(path) }.select { |path| ::File.file?(path) }
 
         # A folder lies below a directory when its path goes through it, by whatever name. A
         # plugin can lie behind a link, and a folder in it can be one: Rails loads the files there
