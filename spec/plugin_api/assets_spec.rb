@@ -94,6 +94,36 @@ RSpec.describe Lalabase::PluginApi, 'assets', :ci_guard do
         end
       end
     end
+
+    # A build may write the files elsewhere in the plugin and leave a link where they are looked for.
+    it 'lies in a folder that may be a link to another folder of the plugin' do
+      [%w[app/assets/stylesheets/sample_plugin frontend/css/sample_plugin frontend/css], %w[app/assets dist dist/stylesheets]].each do |link, target, folder|
+        root = plugin_directory("#{folder}/sample_plugin/base.css": '', "#{folder}/more.css": '')
+        root.join(folder, 'sample_plugin/out.css').make_symlink('../more.css')
+        root.join(link).dirname.mkpath
+        root.join(link).make_symlink(root.join(target))
+        separately { expect(register({ stylesheets: ['sample_plugin/base.css'] }, root:)).to have_attributes(rejection_reason: nil) }
+        separately do
+          expect_rejected(register({ stylesheets: ['sample_plugin/out.css'] }, root:), :asset_outside_folder,
+                          'assets.stylesheets: "sample_plugin/out.css" is a link that leads out of app/assets/stylesheets/sample_plugin of the plugin')
+        end
+      end
+    end
+
+    it 'lies in no folder that is a link out of the plugin, or to the plugin itself' do
+      root = plugin_directory('base.css': '')
+      link = root.join('app/assets/stylesheets/sample_plugin')
+      link.dirname.mkpath
+      [plugin_directory('other', 'base.css': ''), root].each do |target|
+        link.delete if link.symlink?
+        link.make_symlink(target)
+        separately do
+          registration = register({ stylesheets: ['sample_plugin/base.css'] }, root:)
+          expect_rejected(registration, :asset_outside_folder, 'assets.stylesheets: "sample_plugin/base.css"')
+          expect(registration.rejection_reason).to eq('assets.stylesheets: "sample_plugin/base.css" lies behind a link to a folder that is not inside the plugin')
+        end
+      end
+    end
   end
 
   describe 'the identifier of a controller' do

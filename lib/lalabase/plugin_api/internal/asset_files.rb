@@ -40,7 +40,10 @@ module Lalabase
           path = ::File.join(@root, directory, file)
           reject :asset_missing, "#{name} is no file below #{directory} of the plugin" unless ::File.file?(path)
           folder = ::File.join(directory, @names.folder)
-          return if ::File.realpath(path).start_with?("#{::File.join(@root, folder)}/")
+          # The folder itself may be a link to another folder of the plugin, as a build leaves it.
+          real_folder = ::File.realpath(::File.join(@root, folder))
+          reject :asset_outside_folder, "#{name} lies behind a link to a folder that is not inside the plugin" unless real_folder.start_with?("#{@root}/")
+          return if ::File.realpath(path).start_with?("#{real_folder}/")
 
           reject :asset_outside_folder, "#{name} is a link that leads out of #{folder} of the plugin"
         end
