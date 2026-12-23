@@ -42,18 +42,22 @@ RSpec.describe Lalabase::PluginApi, 'translations', :ci_guard do
     expect(register(root)).to have_attributes(accepted?: true, rejection_reason: nil)
   end
 
-  it 'reads YAML with anchors and symbols, as I18n does' do
+  it 'reads YAML with anchors, symbols and a byte order mark, as I18n does' do
     german = <<~YAML
-      de:
+      :de:
         sample_plugin:
-          <<: &texts { name: "Name", description: "Description" }
+          <<: &texts
+            :name: "Name"
+            description: "Description"
           overview: "Overview"
           copy: *texts
           order:
             - :year
             - :month
     YAML
-    expect(register(plugin_directory('config/locales/de.yml': german)).rejection_reason).to be_nil
+    root = plugin_directory('config/locales/de.yml': "\uFEFF#{german}")
+    expect(i18n_finds(engine_files(root))).to eq('Name')
+    expect(register(root).rejection_reason).to be_nil
   end
 
   describe 'a text that several files have' do
@@ -158,10 +162,39 @@ RSpec.describe Lalabase::PluginApi, 'translations', :ci_guard do
     it 'can be read' do
       { '' => 'holds no translations by language', "- de\n" => 'holds no translations by language', "de: {}\nen: sample_plugin\n" => 'holds no translations by language',
         "de:\n  sample_plugin: [1" => 'cannot be read as plain YAML: did not find', "de:\n  sample_plugin: *missing\n" => 'cannot be read as plain YAML: An alias',
-        "de:\n  sample_plugin:\n    name: !ruby/object:Object {}\n" => 'cannot be read as plain YAML: Tried to load' }.each do |content, words|
+        "de:\n  sample_plugin:\n    name: !ruby/object:Object {}\n" => 'cannot be read as plain YAML: Tried to load', "de:\n  sample_plugin: &itself\n    more: *itself\n" => 'holds a table that contains itself',
+        "de:\n  sample_plugin: {}\n".encode('UTF-16').b => 'cannot be read as plain YAML: ' }.each do |content, words|
         separately { expect_rejected(register(plugin_directory('config/locales/a b/menü/more.yml': content)), :locale_file_unreadable, "translations: config/locales/a b/menü/more.yml #{words}") }
       end
     end
+  end
+
+  # Where Bootsnap has kept a file, I18n finds another one of the two than where it parses the file.
+  describe 'a key that stands in a file as text and as a symbol' do
+    let(:own) { '{ sample_plugin: { name: "Name", description: "Description", overview: "Overview" } }' }
+    let(:foreign) { '{ views: { common: { save: "Changed" } } }' }
+
+    it 'is a reason to reject the plugin, whatever stands below the two' do
+      { "de:\n:de: #{foreign}\nde: #{own}\n" => ':de', "de: #{own}\n:de: #{own}\n" => ':de', "de:\n  sample_plugin: { name: 'Name' }\n  :sample_plugin: { name: '' }\n" => ':sample_plugin',
+        "de:\n  sample_plugin:\n    name: Name\n    :name: ''\n" => ':name', "de:\n  sample_plugin:\n    steps:\n      <<:\n        :first: One\n      first: Two\n" => ':first' }.each do |content, key|
+        root = plugin_directory('config/locales/more.yml': content)
+        separately { expect_rejected(register(root), :locale_file_unreadable, "translations: config/locales/more.yml has the key #{key} twice, as text and as a symbol") }
+      end
+    end
+
+    it 'counts for everything in the file where that is outside of the plugin' do
+      other = plugin_directory('unused', 'more/de.yml': "de:\n:de: #{own}\nde: #{foreign}\n")
+      expect(i18n_finds([other.join('more/de.yml')])).to eq('Name')
+      add_locale_folder(other, 'more')
+      expect_rejected(register(sample_plugin_root), :translation_root_taken, 'sample_plugin is taken by de.yml')
+    end
+  end
+
+  # Such a file is small and names more tables than any computer has room for.
+  it 'reads a table once that a file names in many places' do
+    levels = (1..60).map { |level| "    level#{level}: &level#{level} { one: *level#{level - 1}, two: *level#{level - 1} }\n" }
+    root = plugin_directory('config/locales/more.yml': "de:\n  sample_plugin:\n    level0: &level0 { text: 'Text' }\n#{levels.join}")
+    expect(Timeout.timeout(20) { register(root) }).to have_attributes(rejection_reason: nil)
   end
 
   describe 'the root of the plugin' do
@@ -321,7 +354,7 @@ RSpec.describe Lalabase::PluginApi, 'translations', :ci_guard do
       original.call(path, *rest, **options)
     end
     %i[safe_load_file parse_file load_file unsafe_load_file].each { |name| allow(YAML).to receive(name).and_wrap_original(&count) }
-    allow(File).to receive(:binread).and_wrap_original(&count)
+    %i[read binread open].each { |name| allow(File).to receive(name).and_wrap_original(&count) }
     register(plugin_directory('second-plugin'), 'second-plugin')
     register(plugin_directory('third-plugin'), 'third-plugin')
     expect(read).not_to be_empty

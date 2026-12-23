@@ -55,11 +55,11 @@ module Lalabase
 
         def creates?(path, key) = top_keys(path).each_value.any? { |keys| keys.include?(key) }
 
-        # The translations of a YAML file by language.
+        # The translations of a YAML file by language, as I18n holds them.
         def read(path)
           raise Unreadable unless self.class.yaml?(path)
 
-          tree = ::YAML.safe_load_file(path, aliases: true, symbolize_names: true, permitted_classes: [::Symbol])
+          tree = symbolize(::YAML.safe_load(::File.read(path, encoding: ::Encoding::UTF_8), filename: path, aliases: true, permitted_classes: [::Symbol]))
           raise Unreadable, 'holds no translations by language' unless tree.is_a?(::Hash) && tree.values.all? { |texts| texts.nil? || texts.is_a?(::Hash) }
 
           tree.transform_values { |texts| texts || {} }
@@ -70,6 +70,21 @@ module Lalabase
         private
 
         def existing(paths) = paths.flatten.map { |path| ::File.expand_path(path) }.select { |path| ::File.file?(path) }
+
+        # For I18n every key is a symbol. It becomes one while the file is parsed, or only after
+        # that where Bootsnap reads the file. So a key that stands there as text and as a symbol
+        # can have one value the first way and another one the second way. A table that the file
+        # names in many places is done once, and one that holds itself has no end.
+        def symbolize(node, done = {}.compare_by_identity)
+          return node unless node.is_a?(::Hash)
+          return done[node] || raise(Unreadable, 'holds a table that contains itself') if done.key?(node)
+
+          twice = node.keys.find { |key| key.is_a?(::Symbol) && node.key?(key.name) }
+          raise Unreadable, "has the key #{Wording.show(twice)} twice, as text and as a symbol" if twice
+
+          done[node] = nil
+          done[node] = node.to_h { |key, value| [key.is_a?(::String) ? key.to_sym : key, symbolize(value, done)] }
+        end
 
         # A folder lies below a directory when its path goes through it, by whatever name. A
         # plugin can lie behind a link, and a folder in it can be one: Rails loads the files there

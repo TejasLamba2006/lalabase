@@ -31,7 +31,7 @@ module PluginApiHelpers
     { 'config/locales/de.yml': { 'de' => texts }.to_yaml, 'config/locales/en.yml': { 'en' => texts }.to_yaml, **files }.compact.each do |path, content|
       file = root.join(path.to_s)
       file.dirname.mkpath
-      file.write(content)
+      file.binwrite(content)
     end
     root
   end
