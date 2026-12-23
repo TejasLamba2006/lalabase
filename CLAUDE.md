@@ -3224,7 +3224,21 @@ for each organisation. It asks `ProjectPolicy::Scope` for visible projects,
 `TicketPolicy::Scope` for ticket access and `Tickets::OpenWork` for counts.
 Without ticket access, `tickets` is `nil`. Four zeroes mean a readable, empty list.
 
-Guard: `spec/plugin_api/reader_spec.rb`. The public names and signatures are in
+A plugin registers in `config.to_prepare` with `Lalabase::PluginApi.register(id, **manifest)`.
+Nothing in Lalabase does so yet. The manifest is data: copied, checked and never run. `register`
+never raises. A plugin that breaks a rule stays in `Internal::Registry` with its reason and is
+never called, and the operator gets one log line and one `Rails.error` report. The order of the
+checks is in `Internal::Inspection#call`, the closed lists of keys, surfaces and data uses are in
+`Internal::Manifest`, the names derived from the identifier in `Internal::Names`. Translations are
+checked on files: at the first `to_prepare` of a boot I18n has not loaded them yet. A plugin is off
+until the system setting `plugin.<id>.enabled` (`data_type` `boolean`) is `true`, which
+`Internal::Switches.enabled` reads. Nothing behind `Internal` is part of the API.
+
+A spec registers a fixture with `kit` after `require 'lalabase/plugin_api/test_kit'`. That file loads
+in the test environment only and is left out of the autoloader (`config/application.rb`).
+Guards: `spec/plugin_api/{registration,manifest,translations,assets,switches,test_kit,boot}_spec.rb`.
+
+Guard of the reader: `spec/plugin_api/reader_spec.rb`. The public names and signatures are in
 `spec/plugin_api/fingerprint.txt`, checked by `spec/plugin_api/fingerprint_spec.rb`.
 
 ---
