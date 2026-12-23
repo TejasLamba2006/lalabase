@@ -38,10 +38,13 @@ module PluginApiHelpers
 
   # Runs the block as an example of its own: nothing it registers is there for the next one.
   def separately
-    before = Lalabase::PluginApi::Internal::Registry.entries
+    entries = Lalabase::PluginApi::Internal::Registry.entries
+    locale_paths = Rails.application.config.i18n.railties_load_path
+    registered = locale_paths.dup
     yield
   ensure
-    Lalabase::PluginApi::Internal::Registry.restore(before)
+    Lalabase::PluginApi::Internal::Registry.restore(entries)
+    locale_paths.replace(registered)
   end
 end
 
