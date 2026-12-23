@@ -144,6 +144,45 @@ RSpec.describe Embeddings::Lifecycle, 'the native adapters', :aggregate_failures
         expect(lifecycle.resolve.recipient_change).to eq(:different)
       end
 
+      it 'asks for no token and sends no text once any part of the recipient is another one, under the same model and length' do
+        activate
+        routes = lifecycle.resolve.then { |decision| [decision.reader, decision.writer] }
+        send_input(routes.first)
+        attached = { region: credential.region, organization_id: credential.organization_id, additional_config: credential.additional_config }
+        parts = [{ region: 'us' }]
+        parts += if native.minted
+                   [{ 'project_id' => 'another' }, { 'location' => 'europe-west4' }].map { |part| { additional_config: attached[:additional_config].merge(part) } }
+                 else
+                   [{ organization_id: 'org-another' }]
+                 end
+        parts.each do |part|
+          credential.update_columns(attached.merge(part))
+          routes.product(['one', %w[one two]]) { |route, input| expect_closed(route, input:) }
+          expect(lifecycle.resolve.recipient_change).to eq(:different)
+        end
+        credential.update_columns(attached)
+        { SecureRandom.uuid => :different, nil => :unknown }.each do |binding, change|
+          authority.attest(package, credential.access_token, account: binding)
+          routes.each { |route| expect_closed(route) }
+          expect(lifecycle.resolve.recipient_change).to eq(change)
+        end
+        authority.attest(package, credential.access_token, account:)
+        expect { send_input(routes.first) }.to change { transfers.size }.by(1)
+      end
+
+      it 'serves no other organisation, although it chose the same package' do
+        activate
+        route = lifecycle.resolve.reader
+        neighbour = create(:organisation, ai_package: package, ai_package_tier_key: 'fast')
+        grants = GenerationGrants.new(neighbour).tap { |own| own.allow_delivery = true }
+        grants.attest(package, credential.access_token, account:)
+        other = described_class.new(organisation_id: neighbour.id, authority: grants)
+        ActsAsTenant.with_tenant(neighbour) do
+          expect_closed(route, through: other)
+          expect(other.resolve).to have_attributes(activation_id: nil, reader: have_attributes(generation_id: nil))
+        end
+      end
+
       it 'does not repeat a request without an answer, and says nothing about it' do
         activate
         on_transfer { raise Net::ReadTimeout, credential.access_token }
@@ -213,7 +252,7 @@ RSpec.describe Embeddings::Lifecycle, 'the native adapters', :aggregate_failures
     context 'of an own access to openai' do
       include_context 'native access', 'openai'
 
-      it 'is v1:native without the field, for the model the organisation named, also after it named another one' do
+      it 'is v1:native without the field, for the model the organisation named, also after it named another one or the length' do
         org.update!(ai_package: nil, ai_package_tier_key: nil, embedding_provider: 'openai', embedding_model: 'text-embedding-3-large',
                     embedding_access_token: wire.key('own'))
         authority.attest(nil, wire.key('own'), account:)
@@ -223,8 +262,13 @@ RSpec.describe Embeddings::Lifecycle, 'the native adapters', :aggregate_failures
         send_input(lifecycle.resolve.reader)
         org.update_column(:embedding_model, 'text-embedding-3-small')
         send_input(lifecycle.resolve.writer, %w[one two])
-        expect(bodies.map { |body| dimensions_of(body) }).to eq(%i[none none])
-        expect(transfers).to eq([native.request('own')] * 2)
+        # The same model and the same length, now asked for by name: another form of request.
+        org.update_columns(embedding_model: 'text-embedding-3-large', embedding_dims: 1536)
+        expect(lifecycle.resolve).to have_attributes(action: :review, order: nil, proposal: have_attributes(dims: 1536, profile: 'v1:dimensions'))
+        send_input(lifecycle.resolve.reader)
+        expect(bodies.map { |body| dimensions_of(body) }).to eq(%i[none none none])
+        expect(transfers).to eq([native.request('own')] * 3)
+        expect(counts).to eq([1, 1])
       end
     end
 
