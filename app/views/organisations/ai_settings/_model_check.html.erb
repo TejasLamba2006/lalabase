@@ -156,7 +156,7 @@
     <p class="mt-1 text-sm text-body">
       <%= embedding_review_text('gap') %>
       <% if check.verdict == :unchanged && check.next_step == :gap %><%= embedding_review_text('next_steps.gap') %><% end %>
-      <% if embedding_review_ends_indexing?(check) %><%= embedding_review_text('check.gap_after') %><% end %>
+      <% if check.choice&.ends_indexing %><%= embedding_review_text('check.gap_after') %><% end %>
     </p>
   <% end %>
   <% if check.ai_enabled %>

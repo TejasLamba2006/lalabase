@@ -59,12 +59,6 @@ module EmbeddingReviewHelper
     embedding_review_closed(:indexing, check.indexing, named: [check.search.reason, (:gap if check.gap)]) if check.indexing.reason
   end
 
-  # While contents may be missing, new ones are prepared for the active model alone, and only
-  # as long as the choice in force names it. Whether this choice would end that.
-  def embedding_review_ends_indexing?(check)
-    check.gap && check.verdict == :choosable && check.candidate.nil? && check.indexing.reason.nil? && %i[building ready].exclude?(check.state)
-  end
-
   # named: the reasons that stand beside it already. One without words of its own is left out.
   def embedding_review_closed(task, way, named:)
     reason = way.reason unless [:unclear, *named].include?(way.reason)

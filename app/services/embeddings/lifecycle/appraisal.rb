@@ -12,7 +12,7 @@ module Embeddings
     class Appraisal
       Report = Data.define(:decision, :candidate, :chosen, :ordered, :refusal, :offer, :today, :estimate, :progress, :missing, :unresolved,
                            :source_kept, :source, :destination, :choice)
-      Choice = Data.define(:params, :chat)
+      Choice = Data.define(:params, :chat, :ends_indexing)
       # The target the way the estimate reads one.
       Priced = Data.define(:provider, :model, :dims, :profile, :kind, :credential)
       Progress = Data.define(:held, :expected, :incomplete)
@@ -23,8 +23,7 @@ module Embeddings
       end
 
       def report(actor:, package_id:)
-        @decision = Resolution.new(store: @store).decision(outlook: true)
-        @candidate = candidate(package_id)
+        read_choice(package_id)
         moves = moves_to?(@candidate)
         offer = offer(actor:, package_id:, tier_key: @store.selection_tier_key) if moves && @decision.order.nil?
         # Two packages can share a deployment but make different promises.
@@ -53,16 +52,21 @@ module Embeddings
         moves_to?(candidate(package_id))
       end
 
-      # Repeat only the eligibility and terms of the ordinary choice. There
-      # is no estimate to calculate or generation to create in this path.
+      # Under the organisation lock, check the terms and the effect on new
+      # content again. This needs no estimate or new generation.
       def selection_params(package_id)
-        target = candidate(package_id)
-        return if @store.selected_package_id == package_id || moves_to?(target)
+        read_choice(package_id)
+        return if @store.selected_package_id == package_id || moves_to?(@candidate)
 
-        ordinary_choice(package_id, @store.disclosure(package_id, target))&.params
+        ordinary_choice(package_id, @store.disclosure(package_id, @candidate))&.params
       end
 
       private
+
+      def read_choice(package_id)
+        @decision = Resolution.new(store: @store).decision(outlook: true)
+        @candidate = candidate(package_id)
+      end
 
       def candidate(package_id)
         @store.target(package_id).tap { |target| @store.check_model!(package_id, target) }
@@ -92,8 +96,13 @@ module Embeddings
                else
                  { recipient: Lalabase::Llm::Factory.own_chat_recipient_label(@org) }
                end
-        params = Actors::SelectAiPackage.selection_params(@org, package:, review_context: [@store.active&.id, selected_terms.to_h, destination.to_h, chat])
-        Choice.new(params:, chat:)
+        # A cancelled build can leave a gap without changing the activation.
+        # Bind the same warning the page shows to the choice.
+        writer = @decision.outlook.fetch(:writer)
+        ends_indexing = @decision.gap && @candidate.nil? && writer.reason.nil? && %w[building ready].exclude?(writer.state)
+        review_context = [@decision.activation_id, @decision.gap, ends_indexing, selected_terms.to_h, destination.to_h, chat]
+        params = Actors::SelectAiPackage.selection_params(@org, package:, review_context:)
+        Choice.new(params:, chat:, ends_indexing:)
       end
 
       # An order that is under way takes no second one beside it, and the first

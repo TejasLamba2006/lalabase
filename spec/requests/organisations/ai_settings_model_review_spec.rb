@@ -844,6 +844,41 @@ RSpec.describe 'Checking the search model in the AI settings', :aggregate_failur
       expect(org.reload.ai_package_id).to eq(same.id)
     end
 
+    it 'requires a fresh choice if a cancelled build changes what happens to new content' do
+      activate
+      shown = open_check(nil)
+      fields = ordinary_fields(nil, shown:)
+      expect(shown).to have_no_text(text('check.gap_after'))
+
+      step(:abort, start(approve(kind: 'selection', package_id: second.id)), reason: 'operator')
+      fresh = open_check(nil)
+      expect(fresh).to have_text(text('check.gap_after'))
+      expect(lifecycle.resolve.writer.reason).to be_nil
+
+      confirm(nil, **fields)
+      expect(org.reload.ai_package_id).to eq(package.id)
+      expect(lifecycle.resolve.writer.reason).to be_nil
+      expect(flash[:alert]).to eq(I18n.t('activerecord.errors.models.organisation.attributes.ai_package.stale_selection'))
+
+      confirm(nil, **ordinary_fields(nil, shown: fresh))
+      expect(org.reload.ai_package_id).to be_nil
+      expect(lifecycle.resolve.writer.reason).to eq(:gap)
+    end
+
+    it 'checks the indexing warning again even if the gap itself has not changed' do
+      activate
+      step(:abort, start(approve(kind: 'selection', package_id: second.id)), reason: 'operator')
+      authority.denied << :writer
+      shown = open_check(nil)
+      expect(shown).to have_text(text('gap')).and have_no_text(text('check.gap_after'))
+
+      authority.denied.clear
+      expect(open_check(nil)).to have_text(text('check.gap_after'))
+      confirm(nil, **ordinary_fields(nil, shown:))
+      expect(flash[:alert]).to eq(I18n.t('activerecord.errors.models.organisation.attributes.ai_package.stale_selection'))
+      expect(org.reload.ai_package_id).to eq(package.id)
+    end
+
     it 'allows a confirmed return to own settings without a search model and leaves the index alone' do
       activate
       confirm(nil, **ordinary_fields(nil))
