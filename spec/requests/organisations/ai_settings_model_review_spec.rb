@@ -262,7 +262,11 @@ RSpec.describe 'Checking the search model in the AI settings', :aggregate_failur
       get notice.find('a')[:href]
       expect(page.find('[data-model-order="approved"]')).to have_text('second').and have_text(text('check.progress', held: 0, expected: 1))
       expect(page).to have_css('[data-model-check="unchanged"]').and have_no_text(text('check.scope_heading')).and have_no_css('[data-model-quota]')
-      [second, publish('third')].each { |choice| expect(open_check(choice)).to have_text(text('check.scope_heading')).and have_css('[data-model-quota]') }
+      # Nor does it compare the package with itself, as if that were the change that was approved.
+      expect(page).to have_no_text(text('check.legal_heading')).and have_no_text(I18n.t('views.organisations.ai_settings.packages.switch.jurisdiction_change.unchanged'))
+      [second, publish('third')].each do |choice|
+        expect(open_check(choice)).to have_text(text('check.scope_heading')).and have_css('[data-model-quota]').and have_text(text('check.legal_heading'))
+      end
     end
 
     it 'measures nothing for a card, and leaves no trace however often it is looked at' do

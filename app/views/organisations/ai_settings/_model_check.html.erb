@@ -57,9 +57,13 @@
   </section>
 <% end %>
 
-<%= render 'organisations/ai_settings/switch_claims',
-           heading: embedding_review_text('check.legal_heading'), note: embedding_review_text('check.legal_note'),
-           today_unknown: (embedding_review_text('check.source_unknown') if check.today && !check.today.known) %>
+<%# With nothing to change there is no "after" either: beside an open order it would
+    read as what follows from that one. %>
+<% if check.verdict != :unchanged %>
+  <%= render 'organisations/ai_settings/switch_claims',
+             heading: embedding_review_text('check.legal_heading'), note: embedding_review_text('check.legal_note'),
+             today_unknown: (embedding_review_text('check.source_unknown') if check.today && !check.today.known) %>
+<% end %>
 
 <% if (estimate = check.estimate) %>
   <section class="<%= box %>" aria-labelledby="model_check_scope">
