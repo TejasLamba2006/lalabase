@@ -47,8 +47,10 @@ end
 
 RSpec.configure do |config|
   config.include(Module.new do
+    # Between the two hooks below, and nowhere else: not in a hook of a whole group, and not in
+    # an around hook outside of `example.run`.
     def kit
-      raise 'kit works inside an example: only there the registry is put back afterwards' unless RSpec.current_example
+      raise 'kit works inside an example: only there the registry is put back afterwards' unless @plugin_api_before
 
       Lalabase::PluginApi::TestKit.new
     end
@@ -65,6 +67,7 @@ RSpec.configure do |config|
     next unless @plugin_api_before
 
     entries, locale_paths, registered = @plugin_api_before
+    @plugin_api_before = nil
     Lalabase::PluginApi::Internal::Registry.restore(entries)
     locale_paths.replace(registered)
   end

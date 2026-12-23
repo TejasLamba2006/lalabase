@@ -6,12 +6,12 @@ require 'lalabase/plugin_api/test_kit'
 # The entrance of the test kit: how a spec registers a plugin that is no gem. That a server
 # never has its constant is in boot_spec.rb, which starts a process of its own.
 RSpec.describe 'Lalabase::PluginApi::TestKit', :ci_guard do
-  before(:context) do
-    @outside_an_example = begin
-      kit
-    rescue StandardError => e
-      e
-    end
+  before(:context) { @outside_an_example = kit_or_error }
+
+  def kit_or_error
+    kit
+  rescue StandardError => e
+    e
   end
 
   def registry = Lalabase::PluginApi::Internal::Registry
@@ -106,6 +106,23 @@ RSpec.describe 'Lalabase::PluginApi::TestKit', :ci_guard do
 
   it 'is out of reach where nothing would be put back' do
     expect(@outside_an_example).to be_a(RuntimeError).and have_attributes(message: include('inside an example'))
+  end
+
+  # Some hooks run around those of the kit: before them nothing is kept yet, and after them
+  # everything is put back already.
+  describe 'in a hook around those of the kit' do
+    out_of_reach = -> { be_a(RuntimeError).and(have_attributes(message: include('inside an example'))) }
+
+    around do |example|
+      @before_the_hooks = kit_or_error
+      example.run
+      expect(kit_or_error).to instance_exec(&out_of_reach)
+    end
+
+    it 'is out of reach before they have kept the registry, and after they have put it back' do
+      expect(@before_the_hooks).to instance_exec(&out_of_reach)
+      expect(kit_or_error).to be_a(Lalabase::PluginApi::TestKit)
+    end
   end
 
   it 'raises where the environment is another one' do
