@@ -75,6 +75,12 @@ RSpec.describe Lalabase::PluginApi, 'assets', :ci_guard do
       end
     end
 
+    it 'is found where the plugin itself lies behind a link' do
+      link = plugin_directory('unused').join('plugin').tap { |path| path.make_symlink(sample_plugin_root) }
+      registration = kit.register_fixture('sample-plugin', root: link, **plugin_manifest(assets: { stylesheets: ['sample_plugin/base.css'] }))
+      expect(registration).to have_attributes(rejection_reason: nil)
+    end
+
     it 'stays in the folder also behind a link' do
       root = plugin_directory('app/assets/stylesheets/sample_plugin/base.css': '', 'app/assets/stylesheets/sample_plugin_more/base.css': '', 'config/settings.yml': '')
       folder = root.join('app/assets/stylesheets/sample_plugin')

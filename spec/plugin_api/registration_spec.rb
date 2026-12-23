@@ -322,6 +322,13 @@ RSpec.describe Lalabase::PluginApi, '.register', :ci_guard do
       end
     end
 
+    it 'is one line also where a value of the manifest has several' do
+      separately { rejected(register(**plugin_manifest(api: "~> 2.0\n")), 'needs plugin API ~> 2.0 , Lalabase offers') }
+      bundle_with(sample_gem)
+      expect(register('sample-plugin', **plugin_manifest(experimental: { "theme\n/srv/lalabase/dark" => 1 }))).to have_attributes(accepted?: true)
+      expect(registry.entry('sample-plugin').warnings.map(&:text)).to eq(['experimental: ignores the unknown theme .../dark'])
+    end
+
     it 'names a mistake also where its message is no valid text, or text in another encoding' do
       messages = ["closed \xFF stream", "closed \xFF stream".b, 'closed stream'.encode('UTF-16LE'), 'closed stream'.dup.force_encoding('UTF-7')]
       messages.each do |message|
