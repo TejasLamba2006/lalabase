@@ -11,6 +11,10 @@ module Embeddings
         return %i[repair stale_fragments] if text.blank?
 
         expected = cuts.of(text)
+        cuts.compare(owner, expected) { compare(parts, expected) }
+      end
+
+      def self.compare(parts, expected)
         actual = parts.map(&:plain_text_content)
         return %i[repair empty_fragment] if actual.any?(&:blank?)
         return [:repair, expected.problem] if expected.problem
@@ -24,6 +28,7 @@ module Embeddings
 
         %i[ready current]
       end
+      private_class_method :compare
     end
   end
 end

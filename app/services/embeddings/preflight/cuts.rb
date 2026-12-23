@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 # What cutting a text into fragments yields, kept by the checksum of the text.
-# Entry point: of
+# Entry point: of, compare
 module Embeddings
   module Preflight
     # The expensive part of judging an owner, and always the same for the same
@@ -18,10 +18,24 @@ module Embeddings
 
       def initialize
         @known = {}
+        @comparisons = {}
       end
 
       def of(text)
         @known[Digest::SHA256.digest(text)] ||= cut(text)
+      end
+
+      # A separate request for each fragment still has to see edits, moves,
+      # inserts and deletions among its siblings. Compare the PostgreSQL row
+      # versions in the current snapshot, including writes that leave timestamps
+      # and version_token alone. Keep only the verdict and digests for this pass.
+      def compare(owner, expected)
+        parts = owner.fragments
+        return yield if parts.loaded? || expected.size < 2
+
+        revision = parts.pick(Arel.sql("sha256(convert_to(string_agg(ROW(id, xmin, ctid)::text, ',' ORDER BY id), 'UTF8'))"))
+        key = [owner.organisation_id, owner.class.name, owner.id, expected, revision]
+        @comparisons[key] ||= yield
       end
 
       private

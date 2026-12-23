@@ -352,17 +352,50 @@ RSpec.describe Embeddings::Lifecycle, 'data through the native adapters', :aggre
       expect(stored(order.target_generation_id)).to be_empty
     end
 
-    it 'reuses the cut of an unchanged note across its separate requests' do
+    def note_parts
       note = long_note
       version = SecureRandom.uuid
-      TextProcessingService.new(note.plain_text_version).split_text_into_fragments.each { |part| fragment_of(note, part, token: version) }
-      fragments = note.fragments.to_a
+      TextProcessingService.new(note.plain_text_version).split_text_into_fragments.map { |part| fragment_of(note, part, token: version) }.sort_by(&:id)
+    end
+
+    def fragment_loads(&)
+      loaded = 0
+      count = ->(*, payload) { loaded += payload[:record_count] if payload[:class_name] == 'Fragment' }
+      ActiveSupport::Notifications.subscribed(count, 'instantiation.active_record', &)
+      loaded
+    end
+
+    it 'checks a long note once and loads only the requested fragment on each fresh look' do
+      fragments = note_parts
       expect(fragments.size).to be > 1
       native_endpoint
       allow(TextProcessingService).to receive(:new).and_call_original
-      expect(write(*fragments)).to match_array(fragments.map(&:id))
+      loads = fragment_loads { expect(write(*fragments)).to match_array(fragments.map(&:id)) }
       expect(transfers.size).to eq(fragments.size)
-      expect(TextProcessingService).to have_received(:new).with(note.plain_text_version).once
+      expect(TextProcessingService).to have_received(:new).with(long_note.plain_text_version).once
+      expect(loads).to be <= 5 * fragments.size
+    end
+
+    it 'keeps fragment loads linear during a build with one prediction per fragment' do
+      fragments = note_parts
+      order = start(approve(kind: 'selection', package_id: publish('vectors-second').id))
+      native_endpoint
+      scan_batches_apart
+      loads = fragment_loads { build_up(order) }
+      expect(stored(order.target_generation_id).keys).to match_array(fragments.map(&:id))
+      expect(loads).to be <= 5 * fragments.size
+    end
+
+    it 'rejects the answer and stops sending if another fragment changes without a new timestamp or version token' do
+      fragments = note_parts
+      native_endpoint do
+        Fragment.where(id: fragments.last.id).update_all(plain_text_content: 'changed') if transfers.one?
+        0
+      end
+      scan_batches_apart
+      expect(write(*fragments)).to be_empty
+      expect(transfers.size).to eq(1)
+      expect(filed(current)).to be_empty
     end
 
     it 'puts work off while there is no token, with nothing sent and nothing reserved' do
