@@ -104,8 +104,7 @@ RSpec.describe Lalabase::PluginApi, '.register', :ci_guard do
         { name: "sample_plugin.\xFF".b.to_sym } => 'name: must be a Symbol, not text that is no valid UTF-8',
         { version: ['x' * 116] } => "version: must be a non-empty String, not [\"#{'x' * 116}\"]",
         { version: ['x' * 117] } => "version: must be a non-empty String, not [\"#{'x' * 117}\"...",
-        { surfaces: [*1..10_001] } => 'surfaces: must be a Hash, not an Array that is too large',
-        { surfaces: (1..10_001).index_by(&:to_s) } => 'surfaces: must be a Hash, not a Hash that is too large' }.each do |changes, reason|
+        { surfaces: [[[[[[[[[[[1]]]]]]]]]]] } => 'surfaces: must be a Hash, not [[[[[[[[[an Array that is too large]]]]]]]]]' }.each do |changes, reason|
         separately { expect(register(**plugin_manifest(**changes)).rejection_reason).to eq(reason) }
       end
     end
@@ -149,8 +148,11 @@ RSpec.describe Lalabase::PluginApi, '.register', :ci_guard do
       loop_list = []
       loop_list.push(loop_list, loop_list)
       deep = 100_000.times.reduce({}) { |inner, _| { personal_overview: inner } }
-      [loop_hash, { personal_overview: loop_hash }, loop_list, deep, { loop_list => deep }].each do |value|
+      [loop_list, deep, { loop_list => deep }].each do |value|
         separately { rejected(register(**plugin_manifest(surfaces: value)), 'surfaces') }
+      end
+      [loop_hash, { personal_overview: loop_hash }].each do |value|
+        separately { rejected(register(**plugin_manifest(surfaces: value)), 'the manifest: must be a Hash, not a Hash that is too large') }
       end
     end
 
@@ -161,6 +163,19 @@ RSpec.describe Lalabase::PluginApi, '.register', :ci_guard do
           expect(registry.entry('sample-plugin').code).to eq(code)
         end
       end
+    end
+
+    it 'rejects a manifest that is too large as a whole wherever the many values stand' do
+      bundle_with(sample_gem)
+      many = { list: [*1..10_001] }
+      [plugin_manifest(experimental: many), { experimental: many, **plugin_manifest }, plugin_manifest(surfaces: many),
+       plugin_manifest(surfaces: [*1..10_001]), plugin_manifest(surfaces: (1..10_001).index_by(&:to_s))].each do |manifest|
+        separately do
+          expect(register(**manifest).rejection_reason).to eq('the manifest: must be a Hash, not a Hash that is too large')
+          expect(registry.entry('sample-plugin').code).to eq(:wrong_type)
+        end
+      end
+      separately { expect(register(**plugin_manifest(experimental: { list: [*1..9_000] }))).to be_accepted }
     end
 
     it 'never calls a method that a subclass of a core class overrides' do

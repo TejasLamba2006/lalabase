@@ -26,10 +26,25 @@ module Lalabase
         CLASS_OF = ::Kernel.instance_method(:class)
         NAME_OF = ::Module.instance_method(:name)
 
-        def self.call(value) = new.copy(value)
+        # One count for the whole value, so the verdict is one for the whole value: which part
+        # crosses the limit depends on the order of the keys.
+        def self.call(value)
+          copier = new
+          copy = copier.copy(value)
+          copier.full? ? copier.too_large(value) : copy
+        end
 
         def initialize
           @values = 0
+        end
+
+        def full? = @values > MAX_VALUES
+
+        def too_large(value)
+          case value
+          when ::Hash then Mark.new('a Hash that is too large')
+          else Mark.new('an Array that is too large')
+          end
         end
 
         def copy(value, depth = 0)
@@ -39,8 +54,8 @@ module Lalabase
           when ::Integer, true, false, nil then value
           # The one value that does not equal itself, and a repetition is known by `==`.
           when ::Float then value.nan? ? Mark.new('a number that is not a number') : value
-          when ::Hash then room?(::Hash, value, depth) ? table(value, depth + 1) : Mark.new('a Hash that is too large')
-          when ::Array then room?(::Array, value, depth) ? list(value, depth + 1) : Mark.new('an Array that is too large')
+          when ::Hash then room?(::Hash, value, depth) ? table(value, depth + 1) : too_large(value)
+          when ::Array then room?(::Array, value, depth) ? list(value, depth + 1) : too_large(value)
           else Mark.new("an object of #{class_name(value)}")
           end
         end
@@ -59,7 +74,7 @@ module Lalabase
 
         def room?(type, value, depth)
           @values += SIZES.fetch(type).bind_call(value)
-          depth < MAX_DEPTH && @values <= MAX_VALUES
+          depth < MAX_DEPTH && !full?
         end
 
         def table(value, depth)
