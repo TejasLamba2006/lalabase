@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 # Decide which generation may serve and serialize explicit changes for one tenant.
-# Entry point: resolve, status, preview, approve, execute, embed, current?, read, commit, discard
+# Entry point: resolve, status, appraise, moves?, preview, approve, execute, embed, current?, read, commit, discard
 module Embeddings
   # Internal only. Reads use a fresh snapshot. Each command owns its commit,
   # including the deferred predecessor check. Never wrap transport in either.
@@ -16,7 +16,18 @@ module Embeddings
     Subject = Data.define(:organisation_id, :from_activation_id, :kind, :approver_kind, :approved_by_id, :package_id,
                           :target, :tariff, :scope, :keep_source, :restore_activation_id, :restore_generation_id)
     Command = Data.define(:order, :actor_kind, :actor_id, :reason, :units, :batch_id)
-    Offer = Data.define(:id, :subject, :tier_key, :selection, :history_size, :price, :seal)
+    Offer = Data.define(:id, :subject, :tier_key, :selection, :history_size, :price, :seal) do
+      # An offer that was away and came back. Whether it is still the one that
+      # was made is for its seal to say, which is taken over what is built here.
+      def self.from_json(text)
+        parts = JSON.parse(text).symbolize_keys
+        subject = parts.fetch(:subject).symbolize_keys
+        target = Target.new(**subject.fetch(:target).symbolize_keys)
+        new(**parts, subject: Subject.new(**subject, target:), price: Authority::Price.new(**parts.fetch(:price).symbolize_keys))
+      rescue JSON::ParserError, KeyError, ArgumentError, NoMethodError
+        raise Refused.new(:invalid_offer), cause: nil
+      end
+    end
     Route = Data.define(:organisation_id, :role, :activation_id, :generation_id, :target, :package_id,
                         :order_id, :attempt, :state, :history_size, :batch_id, :reason)
     # What a piece of work was meant for. A return to an earlier generation is
@@ -93,6 +104,17 @@ module Embeddings
     # What stands and what would answer. Looking changes nothing.
     def status
       snapshot { |store| Status.new(store:).report }
+    end
+
+    # What approving a choice would mean. Nothing is written, sent or put into
+    # the queue, whatever the answer is.
+    def appraise(actor:, package_id:, tier_key:)
+      snapshot(package_id:, tier_key:) { |store| Appraisal.new(store:).report(actor:, package_id:, tier_key:) }
+    end
+
+    # Whether a choice would move the search, see Appraisal.
+    def moves?(package_id:)
+      snapshot(package_id:) { |store| Appraisal.new(store:).moves?(package_id) }
     end
 
     # Removes the vectors of one generation that was cancelled, in slices so
