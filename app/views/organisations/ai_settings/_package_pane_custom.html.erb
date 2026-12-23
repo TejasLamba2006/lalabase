@@ -68,6 +68,7 @@
       <i class="bi bi-arrow-right ml-1.5"></i>
     <% end %>
   </div>
+  <%= render 'organisations/ai_settings/model_check_link', package: nil if custom_selected && @model_overview %>
   <% unless custom_selected %>
     <div class="mt-5">
       <p class="mb-3 text-sm text-body"><%= ai_deselection_hint(@organisation) %></p>
@@ -80,16 +81,17 @@
           consequence dialog too. Blank id = "Eigene Konfiguration" there as
           well (E1-C), which is why the link carries no ai_package_id. %>
       <% if @custom_switch_blocked %>
-        <p class="text-sm text-cream-800 mb-3"><%= t('views.organisations.ai_settings.packages.custom.switch_notice') %></p>
+        <p class="text-sm text-cream-800 mb-3"><%= @model_overview ? embedding_review_text('card_notice') : t('views.organisations.ai_settings.packages.custom.switch_notice') %></p>
         <%= render Neo::Buttons::ButtonComponent.new(
           variant: :secondary,
           size: :medium,
           icon: "arrow-left-right",
           url: confirm_package_organisation_ai_settings_path(
-            @organisation, package_mode: Organisations::AiSettingsController::MODE_CUSTOM
+            @organisation, package_mode: Organisations::AiSettingsController::MODE_CUSTOM,
+                           ai_package_id: ('' if @model_overview)
           )
         ) do %>
-          <%= t('views.organisations.ai_settings.packages.card.switch_button') %>
+          <%= @model_overview ? embedding_review_text('card_link') : t('views.organisations.ai_settings.packages.card.switch_button') %>
         <% end %>
       <% else %>
         <%= render 'organisations/ai_settings/search_after_selection', package: nil %>

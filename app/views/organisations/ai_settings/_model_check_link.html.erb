@@ -1,0 +1,10 @@
+<%# locals: (package:) %>
+<%# At the choice in force (package: nil is the own configuration), next to what it
+    says about itself: the same way as from the notice above the two panes. Only
+    where the choice and the search are not of one mind. %>
+<% if (link = EmbeddingReviewHelper::EMBEDDING_REVIEW_DETAILS[@model_overview.state]) %>
+  <p class="mt-3">
+    <%= link_to embedding_review_text(link), embedding_review_path(@organisation, package, mode: @package_mode),
+                class: 'text-sm font-semibold text-heading underline underline-offset-2' %>
+  </p>
+<% end %>

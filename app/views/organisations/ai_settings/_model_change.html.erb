@@ -1,0 +1,52 @@
+<%# locals: (overview:) %>
+<%# Where a change of the search model stands, in the place where the standard way
+    shows a rebuild under way (_switch_progress). Only for a review that was handed
+    to the controller, see AiSettingsController#embedding_review.
+
+    What answers, what was approved and what the choice names are three different
+    things, and each is named by itself: an approval stays what it is when another
+    package is chosen after it. Nothing is counted here. The numbers stand on the
+    page behind the link, which is about one choice. %>
+<% icon, edge = EmbeddingReviewHelper::EMBEDDING_REVIEW_TONES.fetch(overview.state) %>
+<% link = EmbeddingReviewHelper::EMBEDDING_REVIEW_DETAILS[overview.state] %>
+<section class="mt-4 rounded-lg border bg-surface p-4 <%= edge %>" data-model-change="<%= overview.state %>" aria-labelledby="ai_model_change_title">
+  <h4 class="text-sm font-semibold text-heading" id="ai_model_change_title">
+    <i class="bi <%= icon %> mr-1" aria-hidden="true"></i>
+    <%= embedding_review_text("states.#{overview.state}.title") %>
+  </h4>
+  <p class="mt-1 text-sm text-body"><%= embedding_review_text("states.#{overview.state}.body") %></p>
+  <% if overview.reason %>
+    <p class="mt-1 text-sm text-body" data-model-reason="<%= overview.reason %>"><%= embedding_review_text("reasons.#{overview.reason}") %></p>
+  <% end %>
+
+  <% if (models = embedding_review_models(overview)).any? %>
+    <dl class="mt-3 space-y-1 text-sm">
+      <% models.each do |role, stamp| %>
+        <div class="sm:flex sm:gap-2" data-model-role="<%= role %>">
+          <dt class="shrink-0 text-muted sm:w-28"><%= embedding_review_text("models.#{role}") %></dt>
+          <dd class="min-w-0 break-words text-heading"><%= embedding_model_line(stamp) %></dd>
+        </div>
+      <% end %>
+    </dl>
+  <% end %>
+  <% if overview.later && overview.approved && overview.proposed %>
+    <p class="mt-3 text-sm text-body"><%= embedding_review_text('later') %></p>
+  <% end %>
+  <% if overview.gap %>
+    <p class="mt-3 text-sm text-body"><%= embedding_review_text('gap') %></p>
+  <% end %>
+
+  <p class="mt-3 text-sm text-body">
+    <%= embedding_review_text('next_step', step: embedding_review_text("states.#{overview.state}.next")) %>
+  </p>
+  <% if link %>
+    <div class="mt-3">
+      <%= render Neo::Buttons::ButtonComponent.new(
+        variant: :secondary, size: :medium,
+        url: embedding_review_path(@organisation, @current_package, mode: @package_mode)
+      ) do %>
+        <%= embedding_review_text(link) %>
+      <% end %>
+    </div>
+  <% end %>
+</section>

@@ -1,10 +1,14 @@
-<% recipients = Lalabase::Llm::Factory.activation_recipients(organisation) %>
+<%# overview: what a review says about the search (AiSettingsController#embedding_review).
+    The access page alone may have one. Without it the search and the indexing are
+    the ones of the standard index, as on every other page. %>
+<% overview = local_assigns[:overview] %>
+<% recipients, regions = overview ? ai_recipients_with_review(organisation, overview) : [Lalabase::Llm::Factory.activation_recipients(organisation)] %>
 <% if recipients.any? %>
   <p class="mt-2 text-sm font-bold text-muted">
     <%= t('views.organisations.ai_overview.activation.recipients') %>
   </p>
   <ul class="list-disc break-words pl-5 text-sm text-muted">
-    <% ai_activation_recipients(organisation, recipients).each do |(recipient, region), tasks| %>
+    <% ai_activation_recipients(organisation, recipients, regions:).each do |(recipient, region), tasks| %>
       <li>
         <%= tasks %>
         <span aria-hidden="true">·</span>
@@ -22,6 +26,8 @@
 <% if recipients.any? && !recipients.key?(:chat) %>
   <p class="mt-2 text-sm text-muted"><%= t('views.organisations.ai_settings.show.chat_unavailable') %></p>
 <% end %>
-<% unless recipients.key?(:search) %>
+<% if overview %>
+  <%= render 'organisations/ai_settings/model_routes', overview: %>
+<% elsif !recipients.key?(:search) %>
   <%= render 'organisations/shared/ai_search_status', organisation: %>
 <% end %>

@@ -3,8 +3,8 @@
 # Display of the organisation's AI settings.
 module AiConfigurationHelper
   # Distinct processing regions must stay visible even for the same recipient.
-  def ai_activation_recipients(organisation, recipients)
-    regions = Lalabase::Llm::Factory.activation_regions(organisation)
+  def ai_activation_recipients(organisation, recipients, regions: nil)
+    regions ||= Lalabase::Llm::Factory.activation_regions(organisation)
     recipients.group_by { |task, label| [label, regions[task]] }.transform_values do |pairs|
       pairs.map { |task, _| t("views.organisations.ai_overview.activation.tasks.#{task}") }.join(', ')
     end
