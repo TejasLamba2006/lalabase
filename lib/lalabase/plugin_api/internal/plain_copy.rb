@@ -36,7 +36,9 @@ module Lalabase
           case value
           when ::String then text(value)
           when ::Symbol then symbol(value)
-          when ::Integer, ::Float, true, false, nil then value
+          when ::Integer, true, false, nil then value
+          # The one value that does not equal itself, and a repetition is known by `==`.
+          when ::Float then value.nan? ? Mark.new('a number that is not a number') : value
           when ::Hash then room?(::Hash, value, depth) ? table(value, depth + 1) : Mark.new('a Hash that is too large')
           when ::Array then room?(::Array, value, depth) ? list(value, depth + 1) : Mark.new('an Array that is too large')
           else Mark.new("an object of #{class_name(value)}")

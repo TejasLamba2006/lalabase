@@ -97,6 +97,7 @@ RSpec.describe Lalabase::PluginApi, '.register', :ci_guard do
         { version: Class.new.new } => 'version: must be a non-empty String, not an object of an unnamed class',
         { version: oddly_named.new } => 'version: must be a non-empty String, not an object of odd<class>',
         { version: Class.new.tap { |odd| odd.set_temporary_name("odd<\xFF>") }.new } => 'version: must be a non-empty String, not an object of a class with an unreadable name',
+        { version: 0.0 / 0.0 } => 'version: must be a non-empty String, not a number that is not a number',
         { version: "0.1\0" } => 'version: must be a non-empty String, not text with a null byte',
         { version: "0.1\xFF" } => 'version: must be a non-empty String, not text that is no valid UTF-8',
         { version: "0.1\x81".dup.force_encoding('Windows-1252') } => 'version: must be a non-empty String, not text that is no valid UTF-8',
@@ -397,6 +398,15 @@ RSpec.describe Lalabase::PluginApi, '.register', :ci_guard do
       registration = register(**plugin_manifest)
       expect(register(**plugin_manifest)).to equal(registration)
       expect(registry.entries.size).to eq(1)
+    end
+
+    it 'gives a repetition the same result also where a number of the manifest does not equal itself' do
+      bundle_with(sample_gem)
+      manifest = -> { plugin_manifest(experimental: { ratio: 0.0 / 0.0, limit: 1.0 / 0, share: 0.5 }) }
+      registration = register(**manifest.call)
+      expect(registration).to be_accepted
+      expect(register(**manifest.call)).to equal(registration)
+      expect(registry.entry('sample-plugin').manifest[:experimental]).to include(limit: Float::INFINITY, share: 0.5)
     end
 
     it 'rejects a second registration with other data and leaves the first as it was' do
