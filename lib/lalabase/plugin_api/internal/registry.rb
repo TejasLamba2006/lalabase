@@ -9,15 +9,17 @@ module Lalabase
       # `lib/` is autoloaded: a code reload replaces this module with an empty registry, and the
       # plugins register again in `config.to_prepare`.
       module Registry
-        # What a check or a report can raise by mistake. The last two are no StandardError.
-        UNEXPECTED = [::StandardError, ::ScriptError, ::SystemStackError].freeze
+        # What a check or a report can raise by mistake. The last three are no StandardError.
+        # Whatever else there is has to end the process: no memory left, a signal, an exit.
+        UNEXPECTED = [::StandardError, ::ScriptError, ::SystemStackError, ::SecurityError].freeze
 
         @entries = {}.freeze
         @locale_files = LocaleFiles.new
         @mutex = ::Mutex.new
 
         class << self
-          # The block finds the package of an identifier, or nil. Never raises.
+          # The block finds the package of an identifier, or nil. Raises nothing that UNEXPECTED
+          # names.
           def register(id, manifest, &)
             entry, error, repeated = @mutex.synchronize { settle(id, manifest, &) }
             Report.call(entry, error) unless repeated

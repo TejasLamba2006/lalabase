@@ -394,7 +394,7 @@ RSpec.describe Lalabase::PluginApi, '.register', :ci_guard do
     end
 
     it 'covers a mistake that is no StandardError' do
-      [NotImplementedError, LoadError, SystemStackError].each do |mistake|
+      [NotImplementedError, LoadError, SystemStackError, SecurityError].each do |mistake|
         allow(Gem::Requirement).to receive(:new).and_raise(mistake)
         separately { rejected(register(**plugin_manifest), mistake.name) }
       end
@@ -402,13 +402,13 @@ RSpec.describe Lalabase::PluginApi, '.register', :ci_guard do
 
     # The real Rails.error lets everything through that is no StandardError.
     it 'fails neither with the log nor with a subscriber, whatever they raise' do
-      [IOError, NotImplementedError, LoadError, SystemStackError].each do |mistake|
+      [IOError, NotImplementedError, LoadError, SystemStackError, SecurityError].each do |mistake|
         allow(subscriber).to receive(:report).and_raise(mistake)
         separately { rejected(register(**plugin_manifest), 'bundle') }
         allow(Rails.logger).to receive(:warn).and_raise(mistake)
         separately { rejected(register(**plugin_manifest), 'bundle') }
       end
-      expect(subscriber).to have_received(:report).exactly(8).times
+      expect(subscriber).to have_received(:report).exactly(10).times
     end
 
     it 'does without a log' do

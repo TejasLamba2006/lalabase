@@ -4,7 +4,8 @@ module Lalabase
   module PluginApi
     module Internal
       # Tells the operator what came of a registration: a rejection is one line in the log and
-      # one report to Rails.error, a warning is one line. Neither can fail the registration.
+      # one report to Rails.error, a warning is one line. A log or a subscriber that fails does not
+      # fail the registration, unless with what has to end the process (Registry::UNEXPECTED).
       module Report
         SOURCE = 'lalabase.plugin_api'
 
