@@ -294,12 +294,18 @@ module Lalabase
 
         total_tokens = embedding_token_count(response['usage'], 'total_tokens')
         native_model = provider_name == AiCredential::PROVIDER_OPENAI && response.key?('model')
-        raise InvalidEmbeddingError.new('Embedding model differs from request', total_tokens:) if native_model && response['model'] != requested_model
+        raise InvalidEmbeddingError.new('Embedding model differs from request', total_tokens:) if native_model && !answered_by?(response['model'], requested_model)
 
         data = response['data'] || []
         raise InvalidEmbeddingError.new('Invalid embedding rows', total_tokens:) unless data.is_a?(Array) && data.all?(Hash)
 
         [data, total_tokens]
+      end
+
+      # OpenAI may name the version it served behind the requested model
+      # (text-embedding-ada-002 is answered as text-embedding-ada-002-v2).
+      def answered_by?(answered, requested_model)
+        answered == requested_model || (answered.is_a?(String) && answered.sub(/-v\d+\z/, '') == requested_model)
       end
 
       # Builds the embeddings request params, appending `dimensions:` only when a

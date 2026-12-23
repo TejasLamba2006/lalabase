@@ -487,6 +487,22 @@ RSpec.describe Lalabase::Llm::OpenAiProvider do
       expect { provider.embed_batch(texts: ['alpha'], model:) }.to raise_error(described_class::InvalidEmbeddingError)
     end
 
+    # OpenAI names the version it served behind the model that was asked for: a
+    # request for text-embedding-ada-002 is answered as text-embedding-ada-002-v2.
+    it 'takes a version suffix behind the requested model as that model, and nothing else' do
+      model = 'text-embedding-ada-002'
+      vector = Array.new(1536, 0.1)
+      response = { 'model' => "#{model}-v2", 'data' => [{ 'index' => 0, 'embedding' => vector }] }
+      allow(fake_client).to receive(:embeddings).and_return(response)
+      expect(provider.embed_batch(texts: ['alpha'], model:)).to eq([vector])
+      expect(provider.embed_with_usage(text: 'alpha', model:)).to include(embedding: vector)
+
+      %W[text-embedding-3-small-v2 #{model}-v2-large #{model}v2 #{model}-v].each do |answered|
+        allow(fake_client).to receive(:embeddings).and_return(response.merge('model' => answered))
+        expect { provider.embed_batch(texts: ['alpha'], model:) }.to raise_error(described_class::InvalidEmbeddingError)
+      end
+    end
+
     it 'rejects repeated, missing or foreign positions even with one vector per symbol' do
       [[0, 0], [0, nil], [0, 2]].each do |positions|
         rows = positions.map { |index| { 'index' => index, 'embedding' => Array.new(1536, 0.1) } }
