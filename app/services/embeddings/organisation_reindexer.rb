@@ -113,10 +113,9 @@ module Embeddings
     # @param target_space [EmbeddingSpace, nil] re-embed into THIS held space instead of
     #   the org's configured one — the roll-back path (PR 6a). Its provider is built
     #   from the space's own credential snapshot (B2), and its TRIPLE is taken from the
-    #   row rather than derived from the provider: OpenAiProvider and
-    #   GoogleVertexProvider answer #default_embedding_model from a constant, so
-    #   deriving it would stamp rows into today's space while claiming to rebuild an
-    #   older one (sheet §0.1, the same trap as on the read side).
+    #   row rather than derived from the provider: the row says which space is rebuilt,
+    #   and a stamp from anywhere else could put its vectors into today's one
+    #   (sheet §0.1, the same trap as on the read side).
     # @param metered [Boolean] does this run go on the ORGANISATION's bill? REQUIRED,
     #   deliberately without a default — the same reasoning that keeps `space:`
     #   defaultless one layer down (app/services/lalabase/CLAUDE.md §4): both
@@ -251,10 +250,11 @@ module Embeddings
       drifted = 0
       candidates(klass).find_in_batches(batch_size: BATCH_SIZE) do |records|
         batch, batch_drifted = select_for_embedding(records, target)
-        drifted += batch_drifted
         next if batch.empty?
 
-        reindexed += reembed_batch(batch, target)
+        written = reembed_batch(batch, target)
+        reindexed += written.size
+        drifted += (written & batch_drifted).size
       end
 
       Result.new(reindexed: reindexed, skipped: total - reindexed, total: total,
@@ -266,27 +266,26 @@ module Embeddings
       end
     end
 
-    # Splits a batch into "must be embedded" and counts how many of those are DRIFT
-    # (as opposed to plain build work). Outside delta mode nothing is filtered and the
-    # drift count is 0 — the concept does not apply there.
+    # Keep the ids of changed sources until the write. A source may change
+    # again while the provider is working and then does not count as repaired.
     #
     # In delta mode the SQL candidate set is the whole corpus (see #candidates), so the
     # decision happens here, against ONE batched lookup of the target rows: no readable
     # target row → build; row present but its source_hash no longer matches the current
     # text → drift; otherwise skip.
     #
-    # @return [Array(Array<ActiveRecord::Base>, Integer)] [records to embed, drift count]
+    # @return [Array(Array<ActiveRecord::Base>, Array<String>)] [records to embed, drifted ids]
     def select_for_embedding(records, target)
-      return [records, 0] unless @delta
+      return [records, []] unless @delta
 
       hashes = target_source_hashes(records)
-      drifted = 0
+      drifted = []
       to_embed = records.select do |record|
         stored = hashes[record.id]
         next true if stored.nil? # no readable row in the target space → build
 
         current = ContentEmbedding.source_hash_for(record.public_send(target[:text]))
-        drifted += 1 if stored != current
+        drifted << record.id if stored != current
         stored != current
       end
       [to_embed, drifted]
@@ -356,28 +355,54 @@ module Embeddings
                          target_provider_name, target_model, target_dims)
     end
 
-    def reembed_batch(records, target)
+    def request_vectors(records, target)
       # model: is passed explicitly for the same reason Lalabase::QueryEmbedding passes
-      # it (sheet §0.1): OpenAiProvider and GoogleVertexProvider ignore the configured
-      # model and answer #default_embedding_model from a constant. On the configured
-      # path this is a no-op (the triple was derived from that very provider); on the
-      # roll-back path it is what makes the vectors actually belong to the space they
-      # are stamped with.
+      # it (sheet §0.1): what is asked for and what is stamped come from one triple.
+      # On the configured path this is a no-op (the triple was derived from that very
+      # provider); on the roll-back path it is what makes the vectors actually belong to
+      # the space they are stamped with, whatever the provider was built with.
       # The METERING variant since P4a+ (E6): P4a makes this path customer-
       # triggerable, and until now it spent tokens on the system credential
       # without writing an AiUsage row at all (plan §2.4 finding 1). Tokens are
       # summed here and booked ONCE in #record_run_usage — record_embedding is
       # built for one row per run (usage_tracking.rb), not one per batch.
+      matches_batch = true
       result = provider.embed_batch_with_usage(
         texts: records.map { |record| record.public_send(target[:text]) }, model: target_model
-      )
+      ) do |positions|
+        # Some compatible endpoints only promise response order. When positions
+        # are supplied, every input must be accounted for after adapter sorting.
+        matches_batch = Lalabase::Llm::Provider.embedding_positions_match?(positions, count: records.size, allow_missing: true)
+      end
       vectors = result[:embeddings]
       # Counted BEFORE the size check on purpose: a provider that returned the wrong
       # number of vectors still burned the tokens. #call books from an `ensure`, so
       # this count survives the raise below instead of being lost with the run.
       @total_tokens += result[:total_tokens].to_i
       raise count_mismatch(vectors, records, target) unless vectors.size == records.size
+      raise Lalabase::Llm::Provider::InvalidEmbeddingError, 'Embedding positions do not match the batch' unless matches_batch
 
+      vectors
+    rescue Lalabase::Llm::Provider::EmbeddingResponseError => e
+      @total_tokens += e.total_tokens.to_i
+      raise
+    end
+
+    def reembed_batch(records, target)
+      # Commit each request before the next one can fail. The next run skips
+      # completed rows, including earlier predictions in a Vertex batch.
+      requests = RequestBatch.split(records, provider: target_provider_name) { |record| record.public_send(target[:text]).to_s.bytesize }
+      requests.flat_map do |slice|
+        current = source_hashes(slice)
+        ready = slice.select { |record| current[record.id] == ContentEmbedding.source_hash_for(record.public_send(target[:text])) }
+        next [] if ready.empty?
+
+        reembed_slice(ready, target)
+      end
+    end
+
+    def reembed_slice(records, target)
+      vectors = request_vectors(records, target)
       triple = target_triple
       sidecar_rows = records.zip(vectors).map do |record, vector|
         {
@@ -393,13 +418,26 @@ module Embeddings
       # triple row, so re-embedding UPDATES it (vector/source_hash/embedded_at)
       # rather than colliding on the unique index.
       #
-      # No explicit transaction since PR 7: this batch used to write TWO places (the
-      # inline update_columns and the sidecar), and the m1 bracket held them together.
-      # One upsert_all is atomic by itself. embed_batch still runs ABOVE this, so the
-      # API latency never holds row locks; a restart stays idempotent via the stale skip.
-      ContentEmbedding.upsert_all(sidecar_rows, unique_by: :idx_content_embeddings_unique_space) if sidecar_rows.any?
-      @reindexed += records.size
-      records.size
+      # Lock only for the final comparison and write. An edit or purge
+      # during any request must not be undone by this older batch.
+      ContentEmbedding.transaction do
+        current = source_hashes(records, lock: true)
+        sidecar_rows.select! { |row| current[row[:embeddable_id]] == row[:source_hash] }
+        if sidecar_rows.any?
+          provider.verify_embedding_access!
+          ContentEmbedding.upsert_all(sidecar_rows, unique_by: :idx_content_embeddings_unique_space)
+        end
+      end
+      @reindexed += sidecar_rows.size
+      sidecar_rows.pluck(:embeddable_id)
+    end
+
+    def source_hashes(records, lock: false)
+      klass = records.first.class
+      klass.uncached do
+        scope(klass).where(id: records.map(&:id)).order(:id).lock(lock && 'FOR SHARE')
+                    .pluck(:id, self.class.source_hash_expression(klass)).to_h
+      end
     end
 
     # ONE AiUsage row for the whole reindex (E6, decision 2026-08-03: the CUSTOMER's

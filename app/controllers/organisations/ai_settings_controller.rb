@@ -184,11 +184,14 @@ module Organisations
       id = params[:ai_package_id]
       return invalid_package_selection unless valid_package_value?(id)
 
+      review = embedding_review
+      return if review && answered_by_review?(review)
+
       result = Actors::SelectAiPackage.call(
         organisation: @organisation,
         params: { ai_package_id: id, selection_token: params[:selection_token],
                   ai_package_tier_key: params[:ai_package_tier_key].presence },
-        current_user: current_user
+        current_user: current_user, review:
       )
 
       if result.success?
@@ -251,6 +254,7 @@ module Organisations
       # Blank id = back to "Eigene Konfiguration", the Actor's own convention
       # (E1-C), so the dialog speaks about the same two cases the write does.
       return invalid_package_selection if params.key?(:ai_package_id) && !valid_package_value?(params[:ai_package_id])
+      return check_model_change if embedding_review
 
       target_id = params[:ai_package_id].presence
       @target_package = target_id && published_package(target_id)
@@ -298,6 +302,77 @@ module Organisations
     end
 
     private
+
+    # Who reviews and approves a change of the embedding model apart from the
+    # package choice (Embeddings::Lifecycle::Review). Nobody: a package choice is a
+    # choice of the search as well, its page says what follows from it, and
+    # Actors::SelectAiPackage starts it.
+    #
+    # Only trusted code that brings approvals of its own hands one in, by
+    # overriding this method. No parameter, setting or row of the database does.
+    def embedding_review
+      nil
+    end
+
+    # GET confirm_package with a review: the page checks the one target that was
+    # asked about, also the package in force, whose own model may have changed.
+    # The field has to be there. An empty one names the own configuration.
+    def check_model_change
+      return unless load_reviewed_package
+
+      # The same refusal as in front of the standard page: the default tier of a new
+      # package cannot be used, and nothing about the search would change that.
+      if @target_package && @target_package.id != @organisation.ai_package_id && @target_package.selection_tier_unusable?
+        return redirect_to(organisation_ai_settings_path(@organisation, package_mode: @package_mode),
+                           alert: t('views.organisations.ai_settings.packages.switch.tier_unusable'))
+      end
+
+      @model_check = embedding_review.check(organisation: @organisation, user: current_user, package: @target_package)
+      load_reviewed_claims
+    end
+
+    # POST select_package with a review: an approval, or a choice that has to be
+    # checked first. Either is answered here and never reaches the package actor,
+    # whose jobs would build the standard index as well. What is left moves
+    # nothing for the search and is an ordinary choice.
+    def answered_by_review?(review)
+      return true unless load_reviewed_package
+
+      outcome = review.decide(organisation: @organisation, user: current_user, package: @target_package, token: params[:offer_token])
+      return false unless outcome
+
+      message = helpers.embedding_review_text("outcomes.#{outcome.state}", reason: (helpers.embedding_review_text("reasons.#{outcome.reason}") if outcome.reason))
+      if %i[approved unchanged].include?(outcome.state)
+        redirect_to organisation_ai_settings_path(@organisation, package_mode: permitted_package_mode), notice: message
+      else
+        redirect_to confirm_package_organisation_ai_settings_path(@organisation, ai_package_id: params[:ai_package_id], package_mode: permitted_package_mode),
+                    alert: message
+      end
+      true
+    end
+
+    # The package a review is about: one that is offered, or the one in force,
+    # which the operator may have withdrawn since. Answers the request itself and
+    # returns false where there is none.
+    def load_reviewed_package
+      id = params[:ai_package_id]
+      return true if id == ''
+
+      if valid_package_value?(id)
+        candidates = id == @organisation.ai_package_id ? AiPackage.where(kind: AiPackage::CURATED) : AiPackage.published
+        @target_package = candidates.includes(:embedding_credential, tiers: :chat_credential).find_by(id:)
+        return true if @target_package
+      end
+      invalid_package_selection
+      false
+    end
+
+    # The review distinguishes a package choice from a change of search model.
+    # The latter can have a different source, or one that is no longer known.
+    def load_reviewed_claims
+      @current_package = @model_check.source
+      compare_claims(known: @model_check.source_known?, target: @model_check.destination)
+    end
 
     # Membership-scoped lookup (overrides BaseController#set_organisation).
     # `current_user.organisations.find(...)` raises RecordNotFound for non-
@@ -493,18 +568,7 @@ module Organisations
         @organisation.association(:ai_package).target = package
         @current_package = package if package&.curated?
       end
-      @current_jurisdiction = @current_package&.effective_jurisdiction
-      @target_jurisdiction = @target_package&.effective_jurisdiction
-      @jurisdiction_change = jurisdiction_change
-      # T7: what happens to the content, not only where it is processed.
-      # `@current_package` is nil for "Eigene Konfiguration", `derived_*` returns
-      # nil for self_hosted. Both paths end the same way here, and the jurisdiction
-      # line already describes both. That is why nothing is derived from them.
-      @current_training = @current_package&.derived_training_usage
-      @target_training = @target_package&.derived_training_usage
-      @current_retention = @current_package&.derived_retention
-      @target_retention = @target_package&.derived_retention
-      @training_change = training_change
+      compare_claims
       return if @target_search_failure || !@organisation.ai_enabled?
 
       @estimate = ::Embeddings::SwitchEstimate.call(organisation: @organisation)
@@ -517,6 +581,26 @@ module Organisations
       @disclosure = ::Lalabase::Llm::Factory.routing_disclosure(@organisation)
       # LAST of the four, because it needs the quota answer above.
       @search_outcome = search_outcome
+    end
+
+    # What both sides claim, and how the claims move. known: false says that the
+    # package of today describes another access than the one in use: its claims
+    # would be about somebody else, so that side states nothing.
+    def compare_claims(known: true, target: @target_package)
+      today = @current_package if known
+      @target_package_name = (target || @target_package)&.name
+      @current_jurisdiction = today&.effective_jurisdiction
+      @target_jurisdiction = target&.effective_jurisdiction
+      @jurisdiction_change = known ? jurisdiction_change : :unstated
+      # T7: what happens to the content, not only where it is processed.
+      # `@current_package` is nil for "Eigene Konfiguration", `derived_*` returns
+      # nil for self_hosted. Both paths end the same way here, and the jurisdiction
+      # line already describes both. That is why nothing is derived from them.
+      @current_training = today&.derived_training_usage
+      @target_training = target&.derived_training_usage
+      @current_retention = today&.derived_retention
+      @target_retention = target&.derived_retention
+      @training_change = training_change
     end
 
     # A pointer alone cannot keep search running during a rebuild. The old
@@ -691,12 +775,15 @@ module Organisations
       # embedding lane just as much as selecting. It had no such check, so for every
       # org actually on a package the way back was rendered as an enabled button that
       # always bounced off the Actor. Same helper the cards ask, `package: nil`.
-      @custom_switch_blocked = ::Lalabase::Llm::Factory.embedding_switch?(@organisation, package: nil)
+      # With a review every choice leads through its page, which also says when a
+      # choice leaves the search alone.
+      @model_overview = embedding_review&.overview(organisation: @organisation)
+      @custom_switch_blocked = @model_overview.present? || ::Lalabase::Llm::Factory.embedding_switch?(@organisation, package: nil)
       # P4c: what a switch already underway is doing. Assigned HERE rather than in
       # #show for the reason the comment in #update names — this method is what both
       # the GET and the 422 re-render call, and the notice lives in the catalogue
       # partial. Cheap in the common case by construction (Embeddings::SwitchProgress).
-      @switch_progress = ::Embeddings::SwitchProgress.call(organisation: @organisation)
+      @switch_progress = ::Embeddings::SwitchProgress.call(organisation: @organisation) unless @model_overview
       # A package the org sits on but the filters (or the operator's unpublish) keep
       # out of the grid — E5. Resolved here so the view renders a decision rather
       # than making one.

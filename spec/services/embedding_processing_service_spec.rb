@@ -407,7 +407,7 @@ RSpec.describe EmbeddingProcessingService do
           include LlmHttpStatuses::OpenAiSocket
 
           before do
-            real = Lalabase::Llm::OpenAiProvider.new(api_key: 'sk-test-secret', organisation: organisation)
+            real = Lalabase::Llm::OpenAiProvider.new(api_key: 'sk-test-secret', organisation: organisation, embedding_model: 'text-embedding-3-small')
             allow(Lalabase::Llm::Factory).to receive(:for_embeddings).and_return(real)
             answer_open_ai_clients_from_the_socket
             open_ai_answers(:post, '/v1/embeddings', status: 404, body: { error: { message: words } })

@@ -51,6 +51,29 @@ RSpec.describe PriceHelper do
     end
   end
 
+  # An embedding price is named in millionths of a euro, and a few texts can cost
+  # a fraction of a cent: every decimal the amount carries stays.
+  describe '#format_price_micros' do
+    it 'keeps two decimals and every further one the amount carries, in German' do
+      I18n.with_locale(:de) do
+        expect([0, 1_250_000, 2_000_500, 1_234_567_891].map { |micros| helper.format_price_micros(micros) })
+          .to eq(['0,00 €', '1,25 €', '2,0005 €', '1.234,567891 €'])
+      end
+    end
+
+    it 'puts the unit first and uses a dot as the decimal separator in English' do
+      I18n.with_locale(:en) do
+        expect([1_250_000, 2_000_500, 1_234_567_891].map { |micros| helper.format_price_micros(micros) })
+          .to eq(['€1.25', '€2.0005', '€1,234.567891'])
+      end
+    end
+
+    it 'returns nil for a missing amount and honours a non-default currency' do
+      expect(helper.format_price_micros(nil)).to be_nil
+      I18n.with_locale(:de) { expect(helper.format_price_micros(2_900_000, 'CHF')).to eq('2,90 CHF') }
+    end
+  end
+
   describe '#format_monthly_equivalent' do
     around { |example| I18n.with_locale(:de) { example.run } }
 

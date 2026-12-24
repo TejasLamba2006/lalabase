@@ -13,7 +13,8 @@
 <%# nil for self_hosted, otherwise the STRICTEST value of the credentials involved:
     a package is only as good as its weakest credential (D3). %>
 <% training_usage = package.derived_training_usage %>
-<% blocked = package.embedding_switch_for?(@organisation) %>
+<%# With a review every choice leads through its page, so no card measures anything. %>
+<% blocked = @model_overview ? !package.selection_tier_unusable? : package.embedding_switch_for?(@organisation) %>
 
 <%# Flat like every box on the page (F28): the chosen card has an ink edge and the
     "Gewählt" label, no hard shadow (that shape means "press me"). %>
@@ -116,6 +117,7 @@
       <%= render Neo::Buttons::ButtonComponent.new(variant: :secondary, size: :medium, disabled: true) do %>
         <%= t('views.organisations.ai_settings.packages.card.selected_button') %>
       <% end %>
+      <%= render 'organisations/ai_settings/model_check_link', package: package if @model_overview %>
     <% elsif blocked %>
       <%# P4b OPENED this door — it did not delete the branch, which is the point.
           A lane-moving switch still may not fire from a bare button: it re-embeds
@@ -128,7 +130,7 @@
           package_mode travels into the dialog so its way back (the crumb "‹ Zugang")
           lands on the pane this card was rendered in, not on whatever the default
           happens to be. %>
-      <p class="text-sm text-cream-800 mb-3"><%= t('views.organisations.ai_settings.packages.card.switch_notice') %></p>
+      <p class="text-sm text-cream-800 mb-3"><%= @model_overview ? embedding_review_text('card_notice') : t('views.organisations.ai_settings.packages.card.switch_notice') %></p>
       <%= render Neo::Buttons::ButtonComponent.new(
         variant: :secondary,
         size: :medium,
@@ -136,7 +138,7 @@
         url: confirm_package_organisation_ai_settings_path(@organisation, ai_package_id: package.id,
                                                            package_mode: @package_mode)
       ) do %>
-        <%= t('views.organisations.ai_settings.packages.card.switch_button') %>
+        <%= @model_overview ? embedding_review_text('card_link') : t('views.organisations.ai_settings.packages.card.switch_button') %>
       <% end %>
     <% elsif package.selection_tier_unusable? %>
       <%# Door 1 of 2 for the OTHER Actor refusal on this button (P3): a fresh
@@ -157,7 +159,7 @@
         size: :medium,
         form: { action: select_package_organisation_ai_settings_path(@organisation),
                 method: :post,
-                params: Actors::SelectAiPackage.selection_params(@organisation, package:) }
+                params: ai_package_selection_fields(@organisation, package:, mode: @package_mode) }
       ) do %>
         <%= t('views.organisations.ai_settings.packages.card.select_button') %>
       <% end %>

@@ -66,7 +66,9 @@ module Embeddings
         Owners.new(organisation: @organisation, findings:, cuts: @cuts, only: @only && owners_of(ids('Fragment'))).each do |owner, assignment, status, reason|
           counts = owners.fetch(owner.class.name)
           (counts[status] ||= Hash.new(0))[reason] += 1
-          owner.fragments.sort_by(&:id).each do |part|
+          parts = owner.fragments
+          parts = parts.where(id: ids('Fragment')) if @only && !parts.loaded?
+          parts.sort_by(&:id).each do |part|
             next if @only && ids('Fragment').exclude?(part.id)
 
             binding = assignment.merge(owner_type: owner.class.name, owner_id: owner.id, version_token: part.version_token)

@@ -3,8 +3,8 @@
 # Display of the organisation's AI settings.
 module AiConfigurationHelper
   # Distinct processing regions must stay visible even for the same recipient.
-  def ai_activation_recipients(organisation, recipients)
-    regions = Lalabase::Llm::Factory.activation_regions(organisation)
+  def ai_activation_recipients(organisation, recipients, regions: nil)
+    regions ||= Lalabase::Llm::Factory.activation_regions(organisation)
     recipients.group_by { |task, label| [label, regions[task]] }.transform_values do |pairs|
       pairs.map { |task, _| t("views.organisations.ai_overview.activation.tasks.#{task}") }.join(', ')
     end
@@ -57,12 +57,21 @@ module AiConfigurationHelper
 
   def ai_package_selection_hint(package)
     tier = package.default_selection_tier
-    t('views.organisations.ai_settings.packages.card.selection_tier',
-      tier: tier.label, recipient: Lalabase::Llm::Factory.tier_recipient_label(tier), model: tier.effective_chat_model)
+    ai_chat_selection_hint(tier: tier.label, recipient: Lalabase::Llm::Factory.tier_recipient_label(tier), model: tier.effective_chat_model)
+  end
+
+  # A rejected selection returns to the pane that contained the form.
+  # The mode is only for navigation and never part of the choice itself.
+  def ai_package_selection_fields(organisation, package:, mode:, **options)
+    Actors::SelectAiPackage.selection_params(organisation, package:, **options).merge(package_mode: mode).compact
   end
 
   def ai_deselection_hint(organisation)
-    recipient = Lalabase::Llm::Factory.own_chat_recipient_label(organisation)
+    ai_chat_selection_hint(recipient: Lalabase::Llm::Factory.own_chat_recipient_label(organisation))
+  end
+
+  def ai_chat_selection_hint(recipient:, tier: nil, model: nil)
+    return t('views.organisations.ai_settings.packages.card.selection_tier', tier:, recipient:, model:) if tier
     return t('views.organisations.ai_settings.packages.custom.after_without_chat') if recipient.blank?
 
     t('views.organisations.ai_settings.packages.custom.after_with_chat', recipient: recipient)

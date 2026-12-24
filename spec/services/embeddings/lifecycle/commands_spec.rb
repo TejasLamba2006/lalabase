@@ -198,6 +198,20 @@ RSpec.describe Embeddings::Lifecycle, :ci_guard, :real_transactions, :chat_wire 
     expect(lifecycle.resolve.order).to eq(fresh)
   end
 
+  it 'reconciles an exact reservation when the order was paused without the sender knowing, and nothing else of that order' do
+    authority.price_record = authority.price_record.with(limit_units: 9)
+    reserved = step(:reserve, start(approve), units: 4)
+    id = reserved.inflight_batch.fetch('id')
+    paused = step(:pause, reserved, reason: 'provider')
+    expect_refusal(:stale) { step(:settle, reserved.with(attempt: 2), batch_id: id) }
+    expect_refusal(:stale) { step(:settle, reserved.with(inflight_batch: reserved.inflight_batch.merge('units' => 3)), batch_id: id) }
+    expect_refusal(:wrong_batch) { step(:settle, reserved, batch_id: SecureRandom.uuid) }
+    expect_refusal(:stale) { step(:abort, reserved, reason: 'operator') }
+    expect(step(:settle, reserved, batch_id: id)).to eq(paused.with(inflight_batch: nil))
+    expect_refusal(:stale) { step(:settle, reserved, batch_id: id) }
+    expect(lifecycle.resolve.order).to have_attributes(state: 'paused', reason: 'provider', reserved_units: 4)
+  end
+
   it 'reconciles an exact reservation after restart when the cancellation response was lost' do
     authority.price_record = authority.price_record.with(limit_units: 9)
     reserved = step(:reserve, start(approve), units: 4)

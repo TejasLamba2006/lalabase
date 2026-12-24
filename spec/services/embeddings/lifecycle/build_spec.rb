@@ -149,6 +149,22 @@ RSpec.describe Embeddings::Lifecycle::Build, :aggregate_failures, :chat_wire, :c
       expect(stored(target, type: 'ProjectCapability').transform_values(&:first)).to eq(kept => hash_of('kept'), changed => hash_of('after'))
     end
 
+    it 'resumes across source types even if the last settled input was deleted' do
+      scan_batches_apart
+      indexed_symbol('earlier')
+      ids = capabilities(%w[first middle last]).sort
+      ProjectCapability.where(id: ids.second).delete_all
+      later = ProjectCapability.find(ids.last).description
+      ticket_text('fragment')
+      sent = endpoint
+      place = Embeddings::Lifecycle::Place.for(order)
+      next_operation
+      Embeddings::Lifecycle::Build.call(organisation_id: org.id, authority:, place:, after: ['ProjectCapability', ids.second])
+
+      expect(sent).to eq([[later], ['fragment']])
+      expect(stored(target, type: 'ProjectCapability').keys).to eq([ids.last])
+    end
+
     it 'lets a single change of the ordinary way in between two requests, and does not repeat it' do
       part = ticket_text('text')
       sent = endpoint
@@ -294,6 +310,47 @@ RSpec.describe Embeddings::Lifecycle::Build, :aggregate_failures, :chat_wire, :c
     end
   end
 
+  describe 'a step in front of the request that refuses' do
+    before { ticket_text('text') }
+
+    it 'gives the reservation back when the permission to send goes, and names that as the reason' do
+      order
+      sent = endpoint
+      before_sending { authority.allow_delivery = false }
+      refused(:transport_disabled) { build_up }
+      expect(pending).to have_attributes(state: 'building', inflight_batch: nil, reserved_units: 0)
+      expect(sent).to eq([])
+
+      authority.allow_delivery = true
+      build_up(pending)
+      expect(sent).to eq([%w[text]])
+      expect(stored(target).size).to eq(1)
+    end
+
+    { 'paused' => :pause, 'cancelled' => :abort }.each do |name, command|
+      it "gives it back when the order was #{name} meanwhile, and leaves the order as it is" do
+        order
+        sent = endpoint
+        stopped = nil
+        before_sending { stopped = step(command, pending, reason: 'operator') }
+        refused(:stale) { build_up }
+        expect(stopped.inflight_batch).to be_present
+        row = db.select_one("SELECT state, reason, attempt, inflight_batch FROM embedding_transitions WHERE id = #{db.quote(order.id)}")
+        expect(row).to eq('state' => stopped.state, 'reason' => 'operator', 'attempt' => 1, 'inflight_batch' => nil)
+        expect(sent).to eq([])
+      end
+    end
+
+    it 'leaves the reservation to a command where the person who approved it may not settle any more' do
+      order
+      sent = endpoint
+      before_sending { membership.update!(active: false) }
+      refused(:stale) { build_up }
+      expect(pending.inflight_batch).to be_present
+      expect(sent).to eq([])
+    end
+  end
+
   describe 'a source that changes on the way' do
     let!(:ids) { capabilities(%w[one two]) }
 
@@ -338,5 +395,24 @@ RSpec.describe Embeddings::Lifecycle::Build, :aggregate_failures, :chat_wire, :c
     build_up
     expect(seen).to eq([%i[unsettled unsettled], :unsettled] * 2)
     expect(wire.calls.size).to eq(2)
+  end
+
+  it 'tells which ways open again after a request that is under way, and opens none of them by that' do
+    outlook = -> { lifecycle.resolve(outlook: true).outlook }
+    expect(lifecycle.resolve.outlook).to be_nil
+    running = start(approved)
+    expect(outlook.call).to eq(lifecycle.resolve.to_h.slice(:reader, :writer, :build))
+    reserved = step(:reserve, running, units: 0)
+    expect(lifecycle.resolve.then { |decision| [decision.writer.reason, decision.build.reason] }).to eq(%i[unsettled unsettled])
+    ahead = outlook.call
+    expect(ahead.transform_values(&:reason)).to eq(reader: nil, writer: nil, build: nil)
+    ahead.slice(:writer, :build).each_value do |route|
+      next_operation
+      expect(lifecycle.current?(route)).to be(false)
+      refused(:stale) { lifecycle.read(route) { raise 'opened' } }
+      refused(:stale) { lifecycle.commit(route) { raise 'opened' } }
+    end
+    step(:pause, reserved, reason: 'operator')
+    expect(outlook.call.transform_values(&:reason)).to eq(reader: nil, writer: :paused, build: :paused)
   end
 end

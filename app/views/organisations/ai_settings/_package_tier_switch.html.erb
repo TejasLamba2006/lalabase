@@ -84,7 +84,7 @@
     <% else %>
       <%= button_to select_package_organisation_ai_settings_path(@organisation),
                     method: :post,
-                    params: Actors::SelectAiPackage.selection_params(@organisation, package:, tier_key: tier.key),
+                    params: ai_package_selection_fields(@organisation, package:, tier_key: tier.key, mode: @package_mode),
                     class: 'inline-flex flex-col items-start px-3 py-2 rounded-md border border-cream-300 ' \
                            'bg-surface-raised text-left hover:bg-cream-100 hover:border-cream-400 transition-colors',
                     data: { tier_option: tier.key } do %>

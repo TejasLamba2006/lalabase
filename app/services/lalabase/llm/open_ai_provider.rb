@@ -9,9 +9,11 @@ module Lalabase
       # the former ada-002 ($0.02 vs $0.10 / 1M tokens), scores slightly higher on
       # MTEB, and returns 1536 dims natively — so it drops straight into the
       # existing vector(1536) columns/indexes with no schema change, only a
-      # re-index (ada-002 vectors live in an incompatible space). This constant is
-      # the single lever for the openai provider: #embed / #embed_batch default to
-      # it, and #default_embedding_model (the provenance stamp) reads it too.
+      # re-index (ada-002 vectors live in an incompatible space).
+      #
+      # The adapter does not read it: a request carries the model the adapter was
+      # built with. The factory does, for the standard way of an organisation and for
+      # an own access that names no model (Factory::STANDARD_EMBEDDING_MODELS).
       DEFAULT_EMBEDDING_MODEL = 'text-embedding-3-small'
 
       # Rough chars→tokens heuristic for the streaming fallback estimate.
@@ -34,6 +36,11 @@ module Lalabase
       # `dimensions:` ends at worst as a loud DimensionMismatchError, a wrongly sent
       # one as a loud 400, and nobody names a 3-family deployment "ada-002".
       EMBEDDING_DIMS_UNSUPPORTED_MODEL_MARKERS = %w[ada-002].freeze
+
+      # The two forms of a request for vectors that a bound adapter knows: without the
+      # `dimensions` field, whatever length is expected, or with it.
+      NATIVE_PROFILE = 'v1:native'
+      DIMENSIONS_PROFILE = 'v1:dimensions'
 
       # Reasoning models (GPT-5 and every later GPT generation, o1/o3/o4…) speak a
       # different wire dialect than the chat-completions models: they require
@@ -124,7 +131,15 @@ module Lalabase
       end
 
       def default_embedding_model
-        DEFAULT_EMBEDDING_MODEL
+        configured_embedding_model.presence || raise(missing_embedding_model)
+      end
+
+      def prepare_embedding_transport!
+        supported = embedding_profile == NATIVE_PROFILE ||
+                    (embedding_profile == DIMENSIONS_PROFILE && !blocklisted_for_dimensions?(default_embedding_model))
+        raise Error, 'The request profile does not fit this embedding model' unless supported
+
+        client
       end
 
       def chat(messages:, tools: nil, model: nil, max_tokens: 1500, temperature: 0.7, provider_options: {})
@@ -213,10 +228,6 @@ module Lalabase
         { content: captured_content, model_used: model, token_usage: usage }
       end
 
-      def embed(text:, model: nil)
-        embed_with_usage(text: text, model: model)[:embedding]
-      end
-
       # Metering variant (S3): returns the vector AND the API's total_tokens so the
       # caller can book credits. #embed delegates here, so there is ONE embeddings
       # API call site. Inherited by OpenAiCompatibleProvider.
@@ -227,18 +238,12 @@ module Lalabase
       # configured dim the expectation is the 1536 default, so the real OpenAI
       # endpoint (native 1536) passes byte-for-byte as before.
       def embed_with_usage(text:, model: nil)
-        # default_embedding_model (not the constant) so OpenAiCompatibleProvider's
-        # configured model is honoured when it inherits this method.
-        model ||= default_embedding_model
-        params = embedding_parameters(model: model, input: text)
-        verify_embedding_access!
+        params = embedding_parameters(model: embedding_model_for(model), input: text)
+        verify_embedding_dispatch!
         response = with_mapped_errors { client.embeddings(parameters: params) }
-        result = {
-          embedding: response.dig('data', 0, 'embedding'),
-          total_tokens: response.dig('usage', 'total_tokens').to_i
-        }
-        guard_dimensions(result[:embedding])
-        result
+        data, total_tokens = embedding_response(response, params[:model])
+        yield data.pluck('index') if block_given?
+        { embedding: guard_dimensions(data.dig(0, 'embedding'), total_tokens:), total_tokens: }
       end
 
       # Metering variant of the batch path (KI-Pakete P4a+), in the same shape as
@@ -258,16 +263,16 @@ module Lalabase
       def embed_batch_with_usage(texts:, model: nil)
         return { embeddings: [], total_tokens: 0 } if texts.empty?
 
-        model ||= default_embedding_model
-        params = embedding_parameters(model: model, input: texts)
-        verify_embedding_access!
+        params = embedding_parameters(model: embedding_model_for(model), input: texts)
+        verify_embedding_dispatch!
         response = with_mapped_errors { client.embeddings(parameters: params) }
-        data = response['data'] || []
-        # API guarantees order matches input order — but be defensive and sort by index.
-        sorted = data.sort_by { |row| row['index'].to_i }
+        data, total_tokens = embedding_response(response, params[:model])
+        # Preserve response order for unnumbered batches. Pass malformed
+        # positions through unchanged so callers can still book usage before
+        # rejecting the answer.
+        sorted = data.all? { |row| row['index'].is_a?(Integer) } ? data.sort_by { |row| row['index'] } : data
         yield sorted.pluck('index') if block_given?
-        { embeddings: sorted.map { |row| row['embedding'] }.each { |vector| guard_dimensions(vector) },
-          total_tokens: response.dig('usage', 'total_tokens').to_i }
+        { embeddings: sorted.map { |row| guard_dimensions(row['embedding'], total_tokens:) }, total_tokens: }
       end
 
       # Lightweight connectivity probe for the settings "test connection" button —
@@ -282,13 +287,40 @@ module Lalabase
 
       private
 
+      # Two native models can return vectors of the same length. A compatible
+      # endpoint may expose a deployment alias and report the underlying model.
+      def embedding_response(response, requested_model)
+        raise InvalidEmbeddingError, 'Invalid embedding response' unless response.is_a?(Hash)
+
+        total_tokens = embedding_token_count(response['usage'], 'total_tokens')
+        native_model = provider_name == AiCredential::PROVIDER_OPENAI && response.key?('model')
+        raise InvalidEmbeddingError.new('Embedding model differs from request', total_tokens:) if native_model && !answered_by?(response['model'], requested_model)
+
+        data = response['data'] || []
+        raise InvalidEmbeddingError.new('Invalid embedding rows', total_tokens:) unless data.is_a?(Array) && data.all?(Hash)
+
+        [data, total_tokens]
+      end
+
+      # OpenAI may name the version it served behind the requested model
+      # (text-embedding-ada-002 is answered as text-embedding-ada-002-v2).
+      def answered_by?(answered, requested_model)
+        answered == requested_model || (answered.is_a?(String) && answered.sub(/-v\d+\z/, '') == requested_model)
+      end
+
       # Builds the embeddings request params, appending `dimensions:` only when a
       # dim is EXPLICITLY configured and the model accepts it (see #send_dimensions?).
       # Shared by #embed_with_usage and #embed_batch so both call sites agree.
       def embedding_parameters(model:, input:)
         params = { model: model, input: input }
-        params[:dimensions] = configured_embedding_dims if send_dimensions?(model)
+        params[:dimensions] = configured_embedding_dims if dimensions_requested?(model)
         params
+      end
+
+      # A bound adapter repeats the form its target was approved with. Neither the
+      # settings of today nor the length decide it again.
+      def dimensions_requested?(model)
+        embedding_profile ? embedding_profile == DIMENSIONS_PROFILE : send_dimensions?(model)
       end
 
       # Send the Matryoshka `dimensions:` param only when a dim is EXPLICITLY

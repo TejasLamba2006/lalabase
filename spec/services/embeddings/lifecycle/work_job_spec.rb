@@ -140,6 +140,28 @@ RSpec.describe Embeddings::Lifecycle::WorkJob, :aggregate_failures, :chat_wire, 
       expect(filed(current)).to eq([hash_of('New words.')])
     end
 
+    it 'leaves a change between reading the message and locking the record to its own job' do
+      sent = endpoint
+      note = save_note('Old words.')
+      old = take(GenerationWork).sole
+      change = true
+      allow(EmbeddingProcessingService).to receive(:new).and_wrap_original do |original, source|
+        if change
+          change = false
+          save_note('New words.', id: note.id)
+        end
+        original.call(source)
+      end
+      work(old)
+      expect(sent).to eq([])
+      expect(Fragment.sole.plain_text_content).to eq('New words.')
+      expect(note.reload.embeddings_creation_flag).to be_nil
+      work_off
+      expect(sent).to eq([['New words.']])
+      expect(filed(current)).to eq([hash_of('New words.')])
+      expect(note.reload.embeddings_creation_flag).to be(true)
+    end
+
     it 'sends nothing for an input that changed, and the others of the same message' do
       symbol = indexed_symbol('def one')
       ProjectIndex.update_all(status: 'ready')
@@ -151,6 +173,59 @@ RSpec.describe Embeddings::Lifecycle::WorkJob, :aggregate_failures, :chat_wire, 
       work(entry)
       expect(sent).to eq([['def one']])
       expect(stored(current, type: 'CodeSymbol').keys).to eq([symbol.id])
+    end
+
+    it 'keeps an unsent symbol in the queue when its repository finishes while another symbol is away' do
+      first = indexed_symbol('def one')
+      second = indexed_symbol('def two')
+      taking_part { CodeSymbol.where(id: [first.id, second.id]).update_all('signature = signature') }
+      waiting = ProjectIndex.where(project_repository_id: second.project_repository_id)
+      waiting.update_all(status: 'indexing')
+      sent = endpoint do
+        waiting.update_all(status: 'ready')
+        0
+      end
+
+      work(take(GenerationWork).sole)
+      expect(sent).to eq([['def one']])
+      expect(messages.pluck('inputs')).to eq([[[second.id, hash_of('def two')]]])
+      work_off
+      expect(sent).to eq([['def one'], ['def two']])
+      expect(stored(current, type: 'CodeSymbol').keys).to contain_exactly(first.id, second.id)
+    end
+
+    it 'does not retry a symbol that became unverifiable after its text left' do
+      symbol = indexed_symbol('def one')
+      taking_part { CodeSymbol.find(symbol.id).update!(signature: 'def two') }
+      sent = endpoint do
+        ProjectIndex.update_all(status: 'indexing')
+        0
+      end
+
+      work(take(GenerationWork).sole)
+      expect(messages).to be_empty
+      ProjectIndex.update_all(status: 'ready')
+      work_off
+      expect(sent).to eq([['def two']])
+      expect(stored(current, type: 'CodeSymbol')).to be_empty
+    end
+
+    it 'retries only the unsent part when another repository starts indexing during the request' do
+      first = indexed_symbol('def one')
+      second = indexed_symbol('def two')
+      taking_part { CodeSymbol.where(id: [first.id, second.id]).update_all('signature = signature') }
+      ProjectIndex.where(project_repository_id: second.project_repository_id).update_all(status: 'indexing')
+      sent = endpoint do |text|
+        ProjectIndex.where(project_repository_id: first.project_repository_id).update_all(status: 'indexing') if text == 'def one'
+        0
+      end
+
+      work(take(GenerationWork).sole)
+      expect(messages.pluck('inputs')).to eq([[[second.id, hash_of('def two')]]])
+      ProjectIndex.update_all(status: 'ready')
+      work_off
+      expect(sent).to eq([['def one'], ['def two']])
+      expect(stored(current, type: 'CodeSymbol').keys).to eq([second.id])
     end
 
     it 'does nothing for a record that is gone or was taken out of the index' do
@@ -246,6 +321,23 @@ RSpec.describe Embeddings::Lifecycle::WorkJob, :aggregate_failures, :chat_wire, 
       expect(late(entries)).to eq([])
       expect([stored(current), stored(order.target_generation_id)]).to eq([{}, {}])
       expect(Fragment.sole.plain_text_content).to eq('Words.')
+    end
+
+    it 'keeps a completed revision when a message for the same words on the previous generation arrives late' do
+      note = save_note('Words.')
+      old = take(GenerationWork).sole
+      order = start(approved)
+      save_note('Different words.', id: note.id)
+      save_note('Words.', id: note.id)
+      sent = endpoint
+      work_off
+      expect(note.reload.embeddings_creation_flag).to be(true)
+
+      work(old)
+      expect(note.reload.embeddings_creation_flag).to be(true)
+      expect(sent).to eq([['Words.']])
+      expect(filed(order.target_generation_id)).to eq([hash_of('Words.')])
+      expect(stored(current)).to be_empty
     end
 
     it 'is not done in a pause, and not in the next attempt' do

@@ -15,7 +15,10 @@ class EmbeddingProcessingService
     @fragment_association = fragment_association || default_fragment_association
   end
 
-  def process
+  def process(expected_hash: nil)
+    @processed_hash = nil
+    @processed_version = nil
+    @renewed = false
     # A queued job may outlive the opt-in. Even settling an empty record
     # would overwrite the cleared status left by the opt-out.
     return if superseded_version? || opted_out?
@@ -34,7 +37,10 @@ class EmbeddingProcessingService
     # regardless of the AI opt-in — the gate governs a transfer, and there is nothing to
     # transfer. If text arrives later the record is saved, its actor enqueues a fresh
     # job, and this run's verdict is simply replaced.
-    unless record.respond_to?(:plain_text_version) && record.plain_text_version.present?
+    # Every worker checks for an empty source under the same lock
+    # as a replacement. Its initial read may predate a newer transcript.
+    participating = Embeddings::SourceChanges.current
+    unless record.is_a?(ApplicationRecord) || (record.respond_to?(:plain_text_version) && record.plain_text_version.present?)
       settle_as_nothing_to_index('no extractable text')
       return
     end
@@ -48,40 +54,22 @@ class EmbeddingProcessingService
       # content_embeddings. Writing it after the embedding call is what turned an AI
       # outage into a full-text outage — measured 2026-08-30, 69 production posts held
       # text and no fragment at all, 43 of them lost to a transient HTTP 429.
-      version_token = Embeddings::SourceChanges.current ? swap_fragments : write_fragments
-      if version_token.nil?
-        # Text present, but the splitter produced no chunk from it. Same verdict as the
-        # blank-text branch above and settled through the same method — the two used to
-        # disagree, one marking done only for an AI-on organisation and the other not
-        # writing anything at all, which is two answers to one question.
-        #
-        # The opt-out re-check runs FIRST and is not an ornament on an empty run: before
-        # the split this path fell through to it, and an opt-out landing mid-run has
-        # earlier fragments of this record to purge whether or not THIS run wrote any.
-        # Returning past it would have quietly narrowed the #247 promise.
-        return if purge_if_opted_out_or_gone?
-
-        settle_as_nothing_to_index('nothing to split')
-        return
-      end
+      @processed_version = record.is_a?(ApplicationRecord) ? swap_fragments : write_fragments
+      return unless @processed_version
+      return hand_over(@processed_version, expected_hash:) if participating
 
       # STEP 2 — the transfer, and ONLY the transfer is gated. This is the GDPR opt-in
       # (audit 2026-07-03 item 1.2) doing exactly its job: no tenant content reaches an
       # LLM provider without org-level activation. It no longer decides whether the
       # content is searchable at all.
       return pause_embeddings unless record.organisation&.ai_enabled?
-      return hand_over(version_token) if Embeddings::SourceChanges.current
 
-      embed_fragments(version_token)
-
-      # Post-run opt-in re-check (review PR #247), now covering BOTH steps — see the
-      # method for why, and why it is a method at all since the split.
-      return if purge_if_opted_out_or_gone?
+      embed_fragments(@processed_version)
 
       # "Done" keeps meaning EMBEDDED, never merely extracted (plan risk 3). An AI-off
       # organisation extracts and stays pending, so the day it opts in, the catch-up
       # still finds every record — Embeddings::PendingEmbeddings selects on this flag.
-      mark_embeddings_as_successful if fully_embedded?(version_token)
+      with_processed_text { mark_embeddings_as_successful if fully_embedded?(@processed_version) }
     rescue Lalabase::Llm::Factory::MissingCredentialError, Lalabase::Llm::Provider::NotSupportedError, Lalabase::Llm::AiDisabledError
       # Local extraction has succeeded. Keep the record eligible for a later
       # catch-up without reporting a failed provider request that never ran.
@@ -135,7 +123,17 @@ class EmbeddingProcessingService
   end
 
   def pause_embeddings
-    return if purge_if_opted_out_or_gone?
+    with_processed_text { clear_embedding_status unless completed_concurrently? }
+  end
+
+  # A second run can finish the same fragments while this one waits. Do
+  # not replace its success with a late error or pause. An old flag alone
+  # does not prove that the vectors in our target space are complete.
+  def completed_concurrently?
+    @embed_provider && @processed_version && record.try(:embeddings_creation_flag) && fully_embedded?(@processed_version)
+  end
+
+  def clear_embedding_status
     return unless record.respond_to?(:embeddings_creation_flag)
 
     attributes = { embeddings_creation_flag: nil }
@@ -169,8 +167,12 @@ class EmbeddingProcessingService
   # a broader catch would misread a foreign error as "record gone".
   #
   # @return [Boolean] true when the caller must stop.
-  def purge_if_opted_out_or_gone?
-    record.reload if record.respond_to?(:create_embeddings) || record.is_a?(DocumentationPage)
+  def purge_if_opted_out_or_gone?(lock: false)
+    if lock
+      record.lock!
+    elsif record.respond_to?(:create_embeddings) || record.is_a?(DocumentationPage)
+      record.reload
+    end
     return true if superseded_version?
 
     if opted_out?
@@ -283,8 +285,8 @@ class EmbeddingProcessingService
 
   # Returns [embedding, total_tokens] via the metering-aware provider method so the
   # run can sum tokens for ONE aggregated usage row.
-  def generate_embedding(text)
-    result = embed_provider.embed_with_usage(text: text)
+  def generate_embedding(text, &)
+    result = embed_provider.embed_with_usage(text:, &)
     [result[:embedding], result[:total_tokens].to_i]
   end
 
@@ -294,7 +296,7 @@ class EmbeddingProcessingService
     Lalabase::Llm::UsageTracking.record_embedding(
       organisation: record.organisation, provider: embed_provider,
       total_tokens: total_tokens, action: Lalabase::Llm::ActionRegistry::DOCUMENT_INDEXING,
-      subject: record, fragment_count: fragment_count
+      model: embed_provider.default_embedding_model, subject: record, fragment_count: fragment_count
     )
   end
 
@@ -315,6 +317,7 @@ class EmbeddingProcessingService
   # in §3 of the plan. The atomicity was protecting nothing and cost the full-text index.
   def create_fragment(fragment_text, version_token)
     record.send(fragment_association).create!(
+      organisation: record.organisation,
       plain_text_content: fragment_text,
       version_token: version_token
     )
@@ -398,33 +401,76 @@ class EmbeddingProcessingService
     new_version_token
   end
 
-  # While somebody takes part in the changes of the sources, two versions of a text
-  # never stand side by side, and a run that began with an older text cannot bring it
-  # back: the owner is read again under its lock, and the swap is one transaction.
+  # Neither index may bring an old text back. Read the owner again under
+  # its lock and replace the fragments in the same transaction.
   def swap_fragments
     record.class.transaction do
-      record.lock!
-      write_fragments unless superseded_version? || opted_out? || record.plain_text_version.blank?
+      next if purge_if_opted_out_or_gone?(lock: true)
+
+      @processed_hash = ContentEmbedding.source_hash_for(record.plain_text_version)
+      token = write_fragments if record.plain_text_version.present?
+      settle_as_nothing_to_index('nothing to split') unless token
+      @owner_version = record.class.uncached { owner_version(record.class.where(id: record.id)) } if token && !Embeddings::SourceChanges.current
+      token
     end
-  rescue ActiveRecord::RecordNotFound
-    nil
+  end
+
+  # A newer job can finish while this one waits for the provider. Its result
+  # must survive a late success, pause or failure of the previous text.
+  def with_processed_text
+    return yield unless @processed_hash
+
+    record.class.transaction do
+      next if purge_if_opted_out_or_gone?(lock: true)
+      next unless ContentEmbedding.source_hash_for(record.plain_text_version) == @processed_hash
+      # Undo can restore the same words on a completely new set of fragments.
+      next if @processed_version && !fragments_of(@processed_version).exists?
+
+      yield
+    end
   end
 
   # Then the vectors are theirs too: which index they are written to, and whether
   # anything may be sent. The standard index is neither asked nor written.
-  def hand_over(version_token)
-    written = Embeddings::SourceChanges.current.write(record.organisation_id, 'Fragment', fragments_of(version_token).ids)
-    return if purge_if_opted_out_or_gone?
-    return mark_embeddings_as_successful if written
+  def hand_over(version_token, expected_hash:)
+    # swap_fragments reloaded the owner under its lock. An older message can
+    # prepare the new words for full-text search, but only their own message
+    # may send them.
+    requested = expected_hash.nil? || @processed_hash == expected_hash
+    enabled = record.organisation&.ai_enabled?
+    written = Embeddings::SourceChanges.current.write(record.organisation_id, 'Fragment', fragments_of(version_token).ids) if requested && enabled
+    with_processed_text do
+      # Work without a place of its own says nothing about vectors that are there.
+      next if enabled && written.nil? && !@renewed
 
-    # Work without a place of its own says nothing about vectors that are there.
-    pause_embeddings unless written.nil? && !@renewed
+      written ? mark_embeddings_as_successful : clear_embedding_status
+    end
   end
 
-  # Reuse the catch-up rules for each transfer without loading the entire
-  # transcript or file again. A job may span several requests and the
-  # query cache must not preserve the first permission across them.
-  def transfer_allowed?
+  # PostgreSQL changes the tuple on every update, including update_columns
+  # with an unchanged timestamp. Only use this marker within the run to
+  # avoid reading the entire document again for each fragment.
+  def owner_version(scope)
+    table = record.class.quoted_table_name
+    scope.pick(Arel.sql("ROW(#{table}.xmin, #{table}.ctid)::text"))
+  end
+
+  def current_text?(scope)
+    version = owner_version(scope)
+    return false unless version
+    return true if version == @owner_version
+
+    # A title-only edit can leave the text of a note untouched.
+    current = scope.first
+    return false unless current && ContentEmbedding.source_hash_for(current.plain_text_version) == @processed_hash
+
+    @owner_version = version
+    true
+  end
+
+  # Reuse the catch-up rules for each transfer. A job may span several
+  # requests and the cache must not preserve the first permission across them.
+  def transfer_allowed?(fragment, lock: false)
     return true unless record.is_a?(ApplicationRecord)
 
     entry = Embeddings::ContentTypes.entry_for(record.class.table_name)
@@ -432,7 +478,12 @@ class EmbeddingProcessingService
 
     scope = record.class.where(id: record.id)
     scope = scope.joins(entry.join) if entry.join
-    record.class.uncached { scope.where(entry.opt_in).exists? }
+    record.class.uncached do
+      next false unless current_text?(scope.where(entry.opt_in).lock(lock && 'FOR SHARE'))
+
+      current = fragments_of(@processed_version).where(id: fragment.id).lock(lock && 'FOR SHARE')
+      current.pick(:plain_text_content) == fragment.plain_text_content
+    end
   end
 
   # Embeds exactly the fragments of this version that have no vector yet. On a first run
@@ -445,22 +496,34 @@ class EmbeddingProcessingService
     sent = 0
     begin
       pending.each do |fragment|
-        break unless transfer_allowed?
+        break unless transfer_allowed?(fragment)
 
-        embedding, tokens = generate_embedding(fragment.plain_text_content)
+        matches_fragment = true
+        embedding, tokens = generate_embedding(fragment.plain_text_content) do |positions|
+          matches_fragment = Lalabase::Llm::Provider.embedding_positions_match?(positions, count: 1, allow_missing: true)
+        end
+        raise Lalabase::Llm::Provider::InvalidEmbeddingError.new('Expected one embedding for the fragment', total_tokens: tokens) unless matches_fragment
+
         total_tokens += tokens
         sent += 1
+
         # A privacy change during the request may have removed the fragment.
         # Meter the completed call, discard its result and stop the batch.
-        break unless transfer_allowed?
+        written = ContentEmbedding.transaction do
+          next false unless transfer_allowed?(fragment, lock: true)
 
-        # If the destination changed in flight, leave the fragment pending
-        # rather than making an obsolete vector look current.
-        embed_provider.verify_embedding_access!
-        attach_embedding(fragment, embedding)
+          embed_provider.verify_embedding_access!
+          attach_embedding(fragment, embedding)
+          true
+        end
+        break unless written
       end
-      # ONE aggregated metering row per run (decision 1A): summed tokens over the fragments
-      # this run actually embedded, subject = the indexed record. Never raises.
+    rescue Lalabase::Llm::Provider::EmbeddingResponseError => e
+      if e.total_tokens
+        total_tokens += e.total_tokens
+        sent += 1
+      end
+      raise
     ensure
       # Revocation can stop a later fragment. Account for successful calls
       # on their original access even when the remaining work has to wait.
@@ -535,10 +598,14 @@ class EmbeddingProcessingService
 
   def handle_embedding_error(error)
     if record.respond_to?(:embedding_creation_error) && record.respond_to?(:embeddings_creation_flag)
-      record.update_columns(
-        embeddings_creation_flag: false,
-        embedding_creation_error: stored_error_text(error)
-      )
+      with_processed_text do
+        next if completed_concurrently?
+
+        record.update_columns(
+          embeddings_creation_flag: false,
+          embedding_creation_error: stored_error_text(error)
+        )
+      end
     end
     Rails.logger.error "Error creating embeddings for #{record.class.name} with ID #{record.id}: #{error.message}"
   end

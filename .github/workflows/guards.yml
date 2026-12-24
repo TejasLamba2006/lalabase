@@ -621,6 +621,7 @@ jobs:
           spec/requests/organisations/ai_search_setup_spec.rb
           spec/requests/organisations/project_repositories_reindex_spec.rb
           spec/requests/organisations/ai_settings_activation_spec.rb
+          spec/requests/organisations/ai_settings_model_review_spec.rb
           spec/requests/organisations/ai_sync_statuses_spec.rb
           spec/requests/organisations/ai_overview_query_budget_spec.rb
           spec/requests/organisations/assistant_chats_spec.rb
@@ -954,8 +955,10 @@ jobs:
           spec/requests/organisations/meeting_suggestion_matching_spec.rb
           spec/services/embeddings/embedding_lifecycle_access_spec.rb
           spec/services/lalabase/llm/embedding_transport_spec.rb
+          spec/services/lalabase/llm/embedding_model_spec.rb
           spec/system/meeting_suggestion_matching_spec.rb
           spec/system/semantic_search_availability_spec.rb
+          spec/system/ai_settings_model_review_spec.rb
           spec/services/lalabase/llm/connection_check_spec.rb
           spec/services/lalabase/llm/model_catalogue_spec.rb
           spec/services/lalabase/llm/provider_isolation_spec.rb

@@ -87,6 +87,87 @@ RSpec.describe 'Embedding destinations', :ci_guard, :chat_wire, :aggregate_failu
     end
   end
 
+  it 'discards a matching-length vector with a null component instead of indexing it as zero' do
+    use_package
+    create(:fragment, :for_ticket, organisation:)
+    wire.on_request = lambda do |_call|
+      vector = Array.new(1536, 0.1)
+      vector[2] = nil
+      { data: [{ index: 0, embedding: vector }], usage: { total_tokens: 7 } }
+    end
+
+    expect { Embeddings::OrganisationReindexer.call(organisation:, metered: true) }
+      .to raise_error(Lalabase::Llm::Provider::InvalidEmbeddingError)
+    expect(ContentEmbedding.all).to be_empty
+    expect(AiUsage.sole).to have_attributes(tokens_used: 7, metadata: include('fragment_count' => 0))
+  end
+
+  it 'reports a null result row as a provider error and meters the query' do
+    own_access
+    wire.on_request = ->(_call) { { data: [nil], usage: { total_tokens: 7 } } }
+
+    expect { query }.to raise_error(Lalabase::Llm::Provider::InvalidEmbeddingError)
+    expect(AiUsage.sole.tokens_used).to eq(7)
+  end
+
+  it 'rejects a malformed batch before assigning its first vector and retains its usage' do
+    use_package
+    ticket = create(:ticket, organisation:)
+    %w[first second].each { |text| create(:fragment, organisation:, fragmentable: ticket, plain_text_content: text) }
+    wire.on_request = lambda do |_call|
+      { data: [{ index: 0, embedding: Array.new(1536, 0.1) }, nil], usage: { total_tokens: 9 } }
+    end
+
+    expect { Embeddings::OrganisationReindexer.call(organisation:, metered: true) }
+      .to raise_error(Lalabase::Llm::Provider::InvalidEmbeddingError)
+    expect(ContentEmbedding.all).to be_empty
+    expect(AiUsage.sole).to have_attributes(tokens_used: 9, metadata: include('fragment_count' => 0))
+  end
+
+  it 'does not use a query vector from a different native model even at matching length' do
+    use_package
+    wire.on_request = lambda do |_call|
+      { model: 'text-embedding-3-large', data: [{ index: 0, embedding: Array.new(1536, 0.1) }], usage: { total_tokens: 7 } }
+    end
+
+    expect { query }.to raise_error(Lalabase::Llm::Provider::InvalidEmbeddingError)
+    expect(AiUsage.sole.tokens_used).to eq(7)
+  end
+
+  it 'accepts a compatible deployment reporting the underlying model instead of its alias' do
+    own_access
+    wire.on_request = lambda do |_call|
+      { model: 'vectors-internal', data: [{ index: 0, embedding: Array.new(1536, 0.1) }], usage: { total_tokens: 4 } }
+    end
+
+    expect(query).to eq(Array.new(1536, 0.1))
+    expect(wire.calls.sole[3]).to eq('emb-own')
+    expect(AiUsage.sole.tokens_used).to eq(4)
+  end
+
+  it 'counts an unusable fragment response without silently writing a string component as a number' do
+    use_package
+    note = create(:note, organisation:, project: create(:project, organisation:), content: 'Some words.')
+    wire.on_request = lambda do |_call|
+      vector = Array.new(1536, 0.1)
+      vector[2] = 'garbage'
+      { data: [{ index: 0, embedding: vector }], usage: { total_tokens: 7 } }
+    end
+
+    EmbeddingProcessingService.new(note).process
+    expect(note.reload.embeddings_creation_flag).to be(false)
+    expect(note.fragments.sole.plain_text_content).to eq('Some words.')
+    expect(ContentEmbedding.all).to be_empty
+    expect(AiUsage.sole.tokens_used).to eq(7)
+  end
+
+  it 'bills a short answer without accepting it as a valid vector' do
+    use_package
+    wire.dimensions = 768
+    expect { query }.to raise_error(Lalabase::Llm::Provider::DimensionMismatchError)
+    expect(AiUsage.sole.tokens_used).to eq(3)
+  end
+
   it 'does not fill an unbound row from a new package with the same triple' do
     use_package
     row = serve

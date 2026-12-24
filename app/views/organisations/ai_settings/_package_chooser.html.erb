@@ -77,7 +77,11 @@
     the search still reads from the old space until the flip.
 
     ABOVE the chooser, not inside a pane: it holds whichever way is open. %>
-<%= render 'organisations/ai_settings/switch_progress' %>
+<% if @model_overview %>
+  <%= render 'organisations/ai_settings/model_change', overview: @model_overview %>
+<% else %>
+  <%= render 'organisations/ai_settings/switch_progress' %>
+<% end %>
 
 <div class="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-2" id="ai_package_chooser">
   <%# ⚠️ The custom tile's chip asks TWO things, not one (D7). A blank ai_package_id means

@@ -26,6 +26,7 @@ RSpec.describe Embeddings::OrganisationReindexer do
   # ever writing a row. nil is the BYOK reading (logged, costs us nothing).
   def fake_provider(name: 'openai_compatible', model: 'bge-1536')
     instance_double(Lalabase::Llm::OpenAiCompatibleProvider,
+                    verify_embedding_access!: nil,
                     provider_name: name,
                     default_embedding_model: model,
                     billing_credential: nil,
@@ -374,6 +375,7 @@ RSpec.describe Embeddings::OrganisationReindexer do
 
     def provider1024(name: 'openai', model: 'text-embedding-3-small')
       instance_double(Lalabase::Llm::OpenAiProvider,
+                      verify_embedding_access!: nil,
                       provider_name: name, default_embedding_model: model,
                       billing_credential: nil,
                       expected_embedding_dims: 1024).tap do |p|
@@ -504,6 +506,25 @@ RSpec.describe Embeddings::OrganisationReindexer do
       expect(result.stale_reembedded).to eq(1)
       expect(ContentEmbedding.find_by(embeddable_id: drifted.id).source_hash)
         .to eq(ContentEmbedding.source_hash_for('edited text'))
+    end
+
+    it 'keeps a newer vector and excludes a discarded answer from the drift count' do
+      changed = create(:fragment, :for_ticket, organisation:, plain_text_content: 'first edit')
+      vector = create(:content_embedding, organisation:, embeddable: changed, embedding_provider: 'openai_compatible',
+                                          embedding_model: 'bge-1536', embedding_dims: 1536, indexed: true,
+                                          source_hash: ContentEmbedding.source_hash_for('original'))
+      missing = create(:fragment, :for_ticket, organisation:, plain_text_content: 'other text')
+      provider = fake_provider
+      allow(provider).to receive(:embed_batch_with_usage) do |texts:, **|
+        changed.update!(plain_text_content: 'second edit')
+        vector.update!(source_hash: ContentEmbedding.source_hash_for(changed.plain_text_content), embedding: Array.new(1536, 0.75))
+        { embeddings: texts.map { target_vector }, total_tokens: tokens_per_text * texts.size }
+      end
+
+      expect(delta_run(provider).fetch('Fragment')).to have_attributes(reindexed: 1, skipped: 1, stale_reembedded: 0)
+      expect(vector.reload.source_hash).to eq(ContentEmbedding.source_hash_for('second edit'))
+      expect(vector.embedding.first).to eq(0.75)
+      expect(ContentEmbedding.find_by!(embeddable_id: missing.id).embedding.first).to eq(0.5)
     end
 
     it 'also picks up records with NO readable row in the target space (superset of build)' do

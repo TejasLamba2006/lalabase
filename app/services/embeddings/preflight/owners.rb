@@ -64,7 +64,10 @@ module Embeddings
       # the active tenant to every hop. Keep the registry's opt-in in the
       # projection so a rejected record can still be counted and explained.
       def relation(type)
-        scope = type.model.where(organisation_id: @organisation.id).preload(:fragments)
+        scope = type.model.where(organisation_id: @organisation.id)
+        # One owner may be checked again for each of its fragments. Let
+        # FragmentCheck decide when all its parts need to be loaded again.
+        scope = scope.preload(:fragments) unless @only&.one? && @only.fetch(type.model_name).one?
         scope = scope.where(id: @only.fetch(type.model_name)) if @only
         scope = scope.select("#{type.table}.*", 'projects.id AS local_project_id', "(#{type.opt_in}) AS opted_in")
         case type.key

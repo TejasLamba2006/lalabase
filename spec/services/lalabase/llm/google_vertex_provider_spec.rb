@@ -46,8 +46,8 @@ RSpec.describe Lalabase::Llm::GoogleVertexProvider do
     allow(fake_creds).to receive(:expires_within?).and_return(false)
   end
 
-  def build_provider(config: default_config, chat_model: 'gemini-2.5-flash', **kwargs)
-    described_class.new(api_key: sa_json, additional_config: config, chat_model:, **kwargs)
+  def build_provider(config: default_config, chat_model: 'gemini-2.5-flash', embedding_model: 'gemini-embedding-001', **kwargs)
+    described_class.new(api_key: sa_json, additional_config: config, chat_model:, embedding_model:, **kwargs)
   end
 
   # Stubs connection.post: runs the request-configuration block against a fake
@@ -115,8 +115,13 @@ RSpec.describe Lalabase::Llm::GoogleVertexProvider do
       expect(build_provider(chat_model: 'gemini-2.5-pro').default_chat_model).to eq('gemini-2.5-pro')
     end
 
-    it 'pins the embedding model constant regardless of configuration (a google credential default_model is its CHAT model)' do
-      expect(build_provider(embedding_model: 'gemini-2.0-flash').default_embedding_model).to eq('gemini-embedding-001')
+    # What an organisation gets when its package names another model is the factory's
+    # answer (embedding_model_spec.rb), not this adapter's.
+    it 'names the embedding model it was built with, never its chat model and never one of its own' do
+      expect(build_provider(embedding_model: 'text-multilingual-embedding-002').default_embedding_model)
+        .to eq('text-multilingual-embedding-002')
+      expect { build_provider(embedding_model: nil, chat_model: 'gemini-2.0-flash').default_embedding_model }
+        .to raise_error(Lalabase::Llm::Provider::Error, I18n.t('shared.ai.unavailable.missing_embedding_model'))
     end
   end
 
@@ -922,6 +927,25 @@ RSpec.describe Lalabase::Llm::GoogleVertexProvider do
       expect(result[:total_tokens]).to eq(9)
     end
 
+    it 'reports a malformed prediction as a provider error' do
+      stub_post(body: JSON.generate(predictions: [{ embeddings: 'unavailable' }]))
+      expect { provider.embed_with_usage(text: 'hello') }.to raise_error(described_class::InvalidEmbeddingError)
+    end
+
+    it 'keeps integral token counts reported as JSON floats' do
+      stub_post(body: predict_body(values: Array.new(1536, 0.5), token_count: 7.0))
+      expect(provider.embed_with_usage(text: 'hello')[:total_tokens]).to eql(7)
+    end
+
+    it 'keeps the usage of an invalid prediction and rejects it before normalisation' do
+      values = Array.new(1536, 0.5)
+      values[3] = nil
+      stub_post(body: predict_body(values:, token_count: 7))
+      expect { provider.embed_with_usage(text: 'hello') }.to raise_error(described_class::InvalidEmbeddingError) do |error|
+        expect(error.total_tokens).to eq(7)
+      end
+    end
+
     it 'L2-normalises the truncated vector (gemini-embedding-001 only normalises native 3072 output)' do
       stub_post(body: predict_body(values: Array.new(1536, 0.5)))
       vector = provider.embed_with_usage(text: 'hello')[:embedding]
@@ -959,6 +983,19 @@ RSpec.describe Lalabase::Llm::GoogleVertexProvider do
   end
 
   describe '#embed' do
+    it 'refuses multiple predictions for one project text, including in a batch of symbols' do
+      stub_post(body: JSON.generate(predictions: Array.new(2) { { embeddings: { values: Array.new(1536, 0.1) } } }))
+      expect { provider.embed(text: 'vision') }.to raise_error(described_class::InvalidEmbeddingError)
+      expect { provider.embed_batch(texts: %w[alpha beta]) }.to raise_error(described_class::InvalidEmbeddingError)
+    end
+
+    it 'stops sending project symbols once a prediction has an ambiguous number of vectors' do
+      stub_post(body: JSON.generate(predictions: Array.new(2) { { embeddings: { values: Array.new(1536, 0.1) } } }))
+      expect { provider.embed_batch(texts: %w[alpha beta gamma]) }.to raise_error(described_class::InvalidEmbeddingError)
+      expect(captured.size).to eq(1)
+      expect(last_payload.fetch('instances')).to eq([{ 'content' => 'alpha' }])
+    end
+
     it 'delegates to embed_with_usage and returns only the vector' do
       values = Array.new(1536) { |i| i.zero? ? 1.0 : 0.0 }
       allow(connection).to receive(:post) do |_path, &block|

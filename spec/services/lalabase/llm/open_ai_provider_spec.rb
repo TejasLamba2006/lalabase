@@ -4,8 +4,10 @@ require 'rails_helper'
 
 RSpec.describe Lalabase::Llm::OpenAiProvider do
   let(:fake_client) { instance_double(OpenAI::Client) }
-  let(:provider)    { described_class.new(api_key: 'sk-test', organisation_id_param: nil, chat_model: 'gpt-test-selected') }
-  let(:messages)    { [{ role: 'system', content: 'Du bist ein Assistent.' }, { role: 'user', content: 'Hallo' }] }
+  let(:provider) do
+    described_class.new(api_key: 'sk-test', organisation_id_param: nil, chat_model: 'gpt-test-selected', embedding_model: 'text-embedding-3-small')
+  end
+  let(:messages) { [{ role: 'system', content: 'Du bist ein Assistent.' }, { role: 'user', content: 'Hallo' }] }
 
   before { allow(OpenAI::Client).to receive(:new).and_return(fake_client) }
 
@@ -476,6 +478,46 @@ RSpec.describe Lalabase::Llm::OpenAiProvider do
   # embed
   # -------------------------------------------------------------------------
   describe '#embed_batch' do
+    it 'checks a native answer against the requested model even when it overrides the default' do
+      model = 'text-embedding-3-large'
+      vector = Array.new(1536, 0.1)
+      response = { 'model' => model, 'data' => [{ 'index' => 0, 'embedding' => vector }] }
+      allow(fake_client).to receive(:embeddings).and_return(response, response.merge('model' => 'text-embedding-3-small'))
+      expect(provider.embed_batch(texts: ['alpha'], model:)).to eq([vector])
+      expect { provider.embed_batch(texts: ['alpha'], model:) }.to raise_error(described_class::InvalidEmbeddingError)
+    end
+
+    # OpenAI names the version it served behind the model that was asked for: a
+    # request for text-embedding-ada-002 is answered as text-embedding-ada-002-v2.
+    it 'takes a version suffix behind the requested model as that model, and nothing else' do
+      model = 'text-embedding-ada-002'
+      vector = Array.new(1536, 0.1)
+      response = { 'model' => "#{model}-v2", 'data' => [{ 'index' => 0, 'embedding' => vector }] }
+      allow(fake_client).to receive(:embeddings).and_return(response)
+      expect(provider.embed_batch(texts: ['alpha'], model:)).to eq([vector])
+      expect(provider.embed_with_usage(text: 'alpha', model:)).to include(embedding: vector)
+
+      %W[text-embedding-3-small-v2 #{model}-v2-large text-embedding-v2-ada-002 #{model}v2 #{model}-v].each do |answered|
+        allow(fake_client).to receive(:embeddings).and_return(response.merge('model' => answered))
+        expect { provider.embed_batch(texts: ['alpha'], model:) }.to raise_error(described_class::InvalidEmbeddingError)
+        expect { provider.embed_with_usage(text: 'alpha', model:) }.to raise_error(described_class::InvalidEmbeddingError)
+      end
+    end
+
+    it 'rejects repeated, missing or foreign positions even with one vector per symbol' do
+      [[0, 0], [0, nil], [0, 2]].each do |positions|
+        rows = positions.map { |index| { 'index' => index, 'embedding' => Array.new(1536, 0.1) } }
+        allow(fake_client).to receive(:embeddings).and_return('data' => rows)
+        expect { provider.embed_batch(texts: %w[alpha beta]) }.to raise_error(described_class::InvalidEmbeddingError)
+      end
+    end
+
+    it 'still accepts an ordered batch without index fields' do
+      vectors = [Array.new(1536, 0.1), Array.new(1536, 0.2)]
+      allow(fake_client).to receive(:embeddings).and_return('data' => vectors.map { |vector| { 'embedding' => vector } })
+      expect(provider.embed_batch(texts: %w[alpha beta])).to eq(vectors)
+    end
+
     it 'sends the input array to the OpenAI API as-is' do
       vecs = [[0.1] * 1536, [0.2] * 1536]
       response = { 'data' => [{ 'index' => 0, 'embedding' => vecs[0] },
@@ -499,7 +541,7 @@ RSpec.describe Lalabase::Llm::OpenAiProvider do
       expect(provider.embed_batch(texts: [])).to eq([])
     end
 
-    it 'uses the hardcoded default embedding model unless overridden' do
+    it 'names the embedding model it was built with unless overridden' do
       allow(fake_client).to receive(:embeddings).and_return({ 'data' => [] })
       provider.embed_batch(texts: ['x'])
       expect(fake_client).to have_received(:embeddings)
@@ -531,6 +573,17 @@ RSpec.describe Lalabase::Llm::OpenAiProvider do
   # usage block was in this response all along and nothing read it, which is exactly
   # how the reindex became a blind cost path.
   describe '#embed_batch_with_usage' do
+    it 'preserves string counts and rejects malformed usage instead of charging zero or a negative amount' do
+      row = { 'data' => [{ 'index' => 0, 'embedding' => Array.new(1536, 0.1) }] }
+      replies = ['7', -1, {}, 2.5].map { |count| row.merge('usage' => { 'total_tokens' => count }) }
+      allow(fake_client).to receive(:embeddings).and_return(*replies)
+
+      expect(provider.embed_batch_with_usage(texts: ['x'])[:total_tokens]).to eql(7)
+      3.times do
+        expect { provider.embed_batch_with_usage(texts: ['x']) }.to raise_error(described_class::InvalidEmbeddingError)
+      end
+    end
+
     it 'returns the vectors AND the total_tokens the API reported' do
       vecs = [[0.1] * 1536, [0.2] * 1536]
       response = { 'data' => [{ 'index' => 0, 'embedding' => vecs[0] },
@@ -559,13 +612,21 @@ RSpec.describe Lalabase::Llm::OpenAiProvider do
   end
 
   describe '#embed' do
+    it 'refuses a vector for another position or multiple answers for one project text' do
+      [[1], [0, 1]].each do |positions|
+        rows = positions.map { |index| { 'index' => index, 'embedding' => Array.new(1536, 0.1) } }
+        allow(fake_client).to receive(:embeddings).and_return('data' => rows)
+        expect { provider.embed(text: 'vision') }.to raise_error(described_class::InvalidEmbeddingError)
+      end
+    end
+
     it 'returns the embedding vector' do
       vec = Array.new(1536, &:to_f)
       allow(fake_client).to receive(:embeddings).and_return({ 'data' => [{ 'embedding' => vec }] })
       expect(provider.embed(text: 'hello')).to eq(vec)
     end
 
-    it 'uses the hardcoded default embedding model unless overridden' do
+    it 'names the embedding model it was built with unless overridden' do
       # 1536-dim stub so the base dimension guard (embedding v2 PR 2) passes — this
       # case only asserts the request params, the vector content is irrelevant.
       allow(fake_client).to receive(:embeddings)
@@ -624,6 +685,10 @@ RSpec.describe Lalabase::Llm::OpenAiProvider do
   # configured AND the model accepts it (ada-002 rejects it, 400).
   # -------------------------------------------------------------------------
   describe 'dimensions: request parameter (v2 §3.2)' do
+    def adapter(**)
+      described_class.new(api_key: 'sk-test', embedding_model: 'text-embedding-3-small', **)
+    end
+
     before do
       allow(fake_client).to receive(:embeddings)
         .and_return({ 'data' => [{ 'index' => 0, 'embedding' => Array.new(1536, 0.1) }],
@@ -631,13 +696,13 @@ RSpec.describe Lalabase::Llm::OpenAiProvider do
     end
 
     it 'omits dimensions: when no dim is configured (byte-identical to pre-v2)' do
-      described_class.new(api_key: 'sk-test').embed(text: 'x')
+      adapter.embed(text: 'x')
       expect(fake_client).to have_received(:embeddings)
         .with(parameters: { model: 'text-embedding-3-small', input: 'x' })
     end
 
     it 'sends dimensions: when a dim is explicitly configured (text-embedding-3-small accepts it)' do
-      described_class.new(api_key: 'sk-test', embedding_dims: 1536).embed(text: 'x')
+      adapter(embedding_dims: 1536).embed(text: 'x')
       expect(fake_client).to have_received(:embeddings)
         .with(parameters: { model: 'text-embedding-3-small', input: 'x', dimensions: 1536 })
     end
@@ -647,7 +712,7 @@ RSpec.describe Lalabase::Llm::OpenAiProvider do
     # then got a param they 400 on. All four names below carry the ada-002 marker.
     %w[text-embedding-ada-002 ada-002-prod my-ada-002 azure-ada-002-eastus].each do |model|
       it "NEVER sends dimensions: for #{model} even when a dim is configured (ada-002 400s on it)" do
-        described_class.new(api_key: 'sk-test', embedding_dims: 1536).embed(text: 'x', model: model)
+        adapter(embedding_dims: 1536).embed(text: 'x', model: model)
         expect(fake_client).to have_received(:embeddings)
           .with(parameters: { model: model, input: 'x' })
       end
@@ -656,14 +721,13 @@ RSpec.describe Lalabase::Llm::OpenAiProvider do
     # Counter-control: the marker must not swallow the 3-family. Without it, a
     # `include?('ada')` mutation would look green on every example above.
     it 'still sends dimensions: for a model that merely LOOKS similar' do
-      described_class.new(api_key: 'sk-test', embedding_dims: 1536)
-                     .embed(text: 'x', model: 'text-embedding-3-large-ada')
+      adapter(embedding_dims: 1536).embed(text: 'x', model: 'text-embedding-3-large-ada')
       expect(fake_client).to have_received(:embeddings)
         .with(parameters: { model: 'text-embedding-3-large-ada', input: 'x', dimensions: 1536 })
     end
 
     it 'threads dimensions: through embed_batch too' do
-      described_class.new(api_key: 'sk-test', embedding_dims: 1536).embed_batch(texts: %w[a b])
+      adapter(embedding_dims: 1536).embed_batch(texts: %w[a b])
       expect(fake_client).to have_received(:embeddings)
         .with(parameters: { model: 'text-embedding-3-small', input: %w[a b], dimensions: 1536 })
     end

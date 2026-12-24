@@ -29,7 +29,7 @@ module Embeddings
         offer.with(seal: verifier.generate(offer.to_json))
       end
 
-      def approve(offer:, actor:)
+      def approve(offer:, actor:, disclosure: nil)
         raise Refused, :invalid_offer unless offer.is_a?(Offer) && offer.seal.is_a?(String) &&
                                              verifier.verified(offer.seal) == offer.with(seal: nil).to_json
 
@@ -37,11 +37,27 @@ module Embeddings
         raise Refused, :stale unless subject.organisation_id == @org.id && offer.selection == @org.ai_package_id &&
                                      subject.from_activation_id == @store.active&.id
         raise Refused, :unauthorized unless principal(actor) == [subject.approver_kind, subject.approved_by_id]
+        # A settings offer names the tier in force on the selected package.
+        # It may have changed while the request waited for the organisation.
+        raise Refused, :stale if disclosure && offer.tier_key != @store.selection_tier_key
         raise Refused, :stale unless review!(subject, offer.tier_key, :approve) == offer.price
+
+        if disclosure
+          comparison = { source: @store.active_disclosure.to_h, destination: @store.disclosure(subject.package_id, subject.target).to_h }
+          raise Refused, :stale unless comparison.as_json == disclosure
+        end
         raise Refused, :consumed if @store.history.where.not(id: @store.pending&.id).exists?(id: offer.id)
 
         if @store.pending
+          # Two looks may name the same order. A replacement after an
+          # intervening cancellation is a different confirmation.
+          raise Refused, :stale if @store.history_size > offer.history_size + 1
+
           existing = validate_order!(@store.pending, action: :continue)
+          # A settings confirmation describes one particular package, even
+          # where an internal command could reuse an equivalent deployment.
+          raise Refused, :conflict if disclosure && existing.package_id != subject.package_id
+
           equivalent = existing.with(package_id: subject.package_id) == subject && price_of(@store.pending) == offer.price
           raise Refused, :conflict unless equivalent && (@store.pending.id != offer.id || existing == subject)
 
@@ -121,7 +137,7 @@ module Embeddings
         raise Refused, :stale unless row && STATES.fetch(action, []).include?(row.state)
 
         current = row.receipt
-        raise Refused, :stale unless order == current || cancelled_reservation?(action, current, order)
+        raise Refused, :stale unless order == current || halted_reservation?(action, current, order)
 
         role, id = principal(actor)
         raise Refused, :unauthorized unless role == 'operator' || [role, id] == [row.approver_kind, row.approved_by_id]
@@ -144,11 +160,11 @@ module Embeddings
         row.update!(state: 'completed', finished_at: Time.current)
       end
 
-      # An independent cancellation may have committed without the sender
+      # An independent pause or cancellation may have committed without the sender
       # receiving its receipt. Only reconcile the very same outstanding batch.
-      def cancelled_reservation?(action, current, order)
-        action == :settle && current.state == 'aborted' && current.inflight_batch &&
-          %w[building paused].include?(order.state) && current == order.with(state: 'aborted', reason: current.reason)
+      def halted_reservation?(action, current, order)
+        action == :settle && %w[paused aborted].include?(current.state) && current.inflight_batch &&
+          %w[building paused].include?(order.state) && current == order.with(state: current.state, reason: current.reason)
       end
 
       def authorize_command!(row, action, command)
